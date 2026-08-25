@@ -39,6 +39,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
+import 'assignment_list_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DESIGN TOKENS (matches OrderReturnScreen / LiveOrdersListScreen)
@@ -63,7 +64,8 @@ const Color _danger = Color(0xFFEF4444);
 // ─────────────────────────────────────────────────────────────────────────────
 class ManualCluster {
   final int id;
-  final String manualClusterId; // e.g. "MCL_00018" — used as cluster_id in update_manual_cluster
+  final String
+  manualClusterId; // e.g. "MCL_00018" — used as cluster_id in update_manual_cluster
   final String manualClusterName;
   final String employeeId;
   final String employeeName;
@@ -136,13 +138,13 @@ class ManualCluster {
     manualClusterId: j['manual_cluster_id']?.toString() ?? '',
     manualClusterName: j['manual_cluster_name']?.toString() ?? '',
     employeeId:
-    (j['employee_id']?.toString().isNotEmpty ?? false)
-        ? j['employee_id'].toString()
-        : '',
+        (j['employee_id']?.toString().isNotEmpty ?? false)
+            ? j['employee_id'].toString()
+            : '',
     employeeName:
-    (j['employee_name']?.toString().isNotEmpty ?? false)
-        ? j['employee_name'].toString()
-        : '',
+        (j['employee_name']?.toString().isNotEmpty ?? false)
+            ? j['employee_name'].toString()
+            : '',
     department: j['department']?.toString() ?? '',
     date: j['date']?.toString() ?? '',
     createdAt: j['created_at']?.toString() ?? '',
@@ -152,7 +154,7 @@ class ManualCluster {
     // orders are assigned) and assigned_order_count/assigned_item_count —
     // prefer the "assigned_*" figures since those reflect actual assignment.
     orderCount:
-    int.tryParse(j['assigned_order_count']?.toString() ?? '') ??
+        int.tryParse(j['assigned_order_count']?.toString() ?? '') ??
         int.tryParse(j['order_count']?.toString() ?? '') ??
         0,
     itemCount: int.tryParse(j['assigned_item_count']?.toString() ?? '') ?? 0,
@@ -200,9 +202,9 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
 
   bool get _hasActiveFilters =>
       _filterFromDate != null ||
-          _filterToDate != null ||
-          _filterEmployeeId.isNotEmpty ||
-          _filterDepartment != 'All';
+      _filterToDate != null ||
+      _filterEmployeeId.isNotEmpty ||
+      _filterDepartment != 'All';
 
   int _currentPage = 1;
   int _totalPages = 1;
@@ -310,7 +312,8 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       if (content['error'] == true) {
         setState(() {
           _errorMessage =
-              content['message']?.toString() ?? 'Failed to load manual clusters';
+              content['message']?.toString() ??
+              'Failed to load manual clusters';
           _isLoading = false;
           _clusters = [];
         });
@@ -333,12 +336,12 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
         _clusters = clusters;
         _currentPage =
             int.tryParse(pagination['current_page']?.toString() ?? '') ??
-                _currentPage;
+            _currentPage;
         _totalPages =
             int.tryParse(pagination['total_pages']?.toString() ?? '') ?? 1;
         _totalRecords =
             int.tryParse(pagination['total_records']?.toString() ?? '') ??
-                clusters.length;
+            clusters.length;
 
         // Server defaults to "today" the first time no date is chosen —
         // reflect that back into the date picker so the UI + query line up.
@@ -462,9 +465,9 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   // cluster name/department/date are sent back alongside the new employee.
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _assignEmployee(
-      ManualCluster cluster,
-      Map<String, dynamic> employee,
-      ) async {
+    ManualCluster cluster,
+    Map<String, dynamic> employee,
+  ) async {
     final employeeId = employee['employee_id']?.toString() ?? '';
     setState(() => _processingClusterId = cluster.id);
     try {
@@ -493,8 +496,8 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
 
       final updatedName =
           content['employee_name']?.toString() ??
-              employee['employee_name']?.toString() ??
-              '';
+          employee['employee_name']?.toString() ??
+          '';
       final updatedId = content['employee_id']?.toString() ?? employeeId;
 
       setState(() {
@@ -559,224 +562,224 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       backgroundColor: Colors.transparent,
       builder:
           (_) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          final filtered =
-          _employeeList.where((e) {
-            if (query.isEmpty) return true;
-            final name =
-            (e['employee_name'] ?? '').toString().toLowerCase();
-            final mobile =
-            (e['employee_mobile_number'] ?? '').toString();
-            return name.contains(query.toLowerCase()) ||
-                mobile.contains(query);
-          }).toList();
+            builder: (ctx, setModal) {
+              final filtered =
+                  _employeeList.where((e) {
+                    if (query.isEmpty) return true;
+                    final name =
+                        (e['employee_name'] ?? '').toString().toLowerCase();
+                    final mobile =
+                        (e['employee_mobile_number'] ?? '').toString();
+                    return name.contains(query.toLowerCase()) ||
+                        mobile.contains(query);
+                  }).toList();
 
-          return Container(
-            height: MediaQuery.of(ctx).size.height * 0.75,
-            decoration: const BoxDecoration(
-              color: _white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: _border)),
-                  ),
-                  child: Column(
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: _border,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
+              return Container(
+                height: MediaQuery.of(ctx).size.height * 0.75,
+                decoration: const BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: _border)),
                       ),
-                      const SizedBox(height: 14),
-                      Row(
+                      child: Column(
                         children: [
-                          const Expanded(
-                            child: Text(
-                              'Select Delivery Employee',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: _ink,
+                          Center(
+                            child: Container(
+                              width: 36,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: _border,
+                                borderRadius: BorderRadius.circular(2),
                               ),
                             ),
                           ),
-                          GestureDetector(
-                            onTap: () => Navigator.pop(ctx),
-                            child: const Icon(
-                              Icons.close_rounded,
-                              color: _inkLight,
-                              size: 22,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: TextField(
-                    autofocus: false,
-                    style: const TextStyle(fontSize: 14, color: _ink),
-                    decoration: InputDecoration(
-                      hintText: 'Search by name or mobile…',
-                      hintStyle: const TextStyle(
-                        color: _inkLight,
-                        fontSize: 14,
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: _inkLight,
-                        size: 18,
-                      ),
-                      filled: true,
-                      fillColor: _surface,
-                      contentPadding: const EdgeInsets.symmetric(
-                        vertical: 8,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: _border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: _border),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
-                          color: _accent,
-                          width: 1.5,
-                        ),
-                      ),
-                    ),
-                    onChanged: (v) => setModal(() => query = v),
-                  ),
-                ),
-                Expanded(
-                  child:
-                  _employeeListLoading
-                      ? const Center(
-                    child: CircularProgressIndicator(
-                      color: _accent,
-                      strokeWidth: 2,
-                    ),
-                  )
-                      : filtered.isEmpty
-                      ? const Center(
-                    child: Text(
-                      'No employees found',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: _inkLight,
-                      ),
-                    ),
-                  )
-                      : ListView.builder(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 4,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (_, i) {
-                      final e = filtered[i];
-                      final id = e['employee_id']?.toString() ?? '';
-                      final name =
-                          e['employee_name']?.toString() ?? '';
-                      final mobile =
-                          e['employee_mobile_number']?.toString() ??
-                              '';
-                      final designation =
-                          e['designation_name']?.toString() ?? '';
-                      final active = id == currentEmployeeId;
-                      return GestureDetector(
-                        onTap: () => Navigator.pop(ctx, e),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          decoration: BoxDecoration(
-                            color: active ? _accentSoft : _white,
-                            border: const Border(
-                              bottom: BorderSide(
-                                color: Color(0xFFF3F4F6),
-                              ),
-                            ),
-                          ),
-                          child: Row(
+                          const SizedBox(height: 14),
+                          Row(
                             children: [
-                              CircleAvatar(
-                                radius: 18,
-                                backgroundColor:
-                                active ? _accent : _accentSoft,
+                              const Expanded(
                                 child: Text(
-                                  name.isNotEmpty
-                                      ? name[0].toUpperCase()
-                                      : '?',
+                                  'Select Delivery Employee',
                                   style: TextStyle(
-                                    fontSize: 14,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.w800,
-                                    color:
-                                    active ? _white : _accent,
+                                    color: _ink,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      name,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: _ink,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      [designation, mobile]
-                                          .where(
-                                            (s) => s.isNotEmpty,
-                                      )
-                                          .join(' · '),
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: _inkLight,
-                                      ),
-                                    ),
-                                  ],
+                              GestureDetector(
+                                onTap: () => Navigator.pop(ctx),
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  color: _inkLight,
+                                  size: 22,
                                 ),
                               ),
-                              if (active)
-                                const Icon(
-                                  Icons.check_circle_rounded,
-                                  color: _accent,
-                                  size: 20,
-                                ),
                             ],
                           ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      child: TextField(
+                        autofocus: false,
+                        style: const TextStyle(fontSize: 14, color: _ink),
+                        decoration: InputDecoration(
+                          hintText: 'Search by name or mobile…',
+                          hintStyle: const TextStyle(
+                            color: _inkLight,
+                            fontSize: 14,
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            color: _inkLight,
+                            size: 18,
+                          ),
+                          filled: true,
+                          fillColor: _surface,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 8,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: _border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: _border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: _accent,
+                              width: 1.5,
+                            ),
+                          ),
                         ),
-                      );
-                    },
-                  ),
+                        onChanged: (v) => setModal(() => query = v),
+                      ),
+                    ),
+                    Expanded(
+                      child:
+                          _employeeListLoading
+                              ? const Center(
+                                child: CircularProgressIndicator(
+                                  color: _accent,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                              : filtered.isEmpty
+                              ? const Center(
+                                child: Text(
+                                  'No employees found',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: _inkLight,
+                                  ),
+                                ),
+                              )
+                              : ListView.builder(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
+                                itemCount: filtered.length,
+                                itemBuilder: (_, i) {
+                                  final e = filtered[i];
+                                  final id = e['employee_id']?.toString() ?? '';
+                                  final name =
+                                      e['employee_name']?.toString() ?? '';
+                                  final mobile =
+                                      e['employee_mobile_number']?.toString() ??
+                                      '';
+                                  final designation =
+                                      e['designation_name']?.toString() ?? '';
+                                  final active = id == currentEmployeeId;
+                                  return GestureDetector(
+                                    onTap: () => Navigator.pop(ctx, e),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 12,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: active ? _accentSoft : _white,
+                                        border: const Border(
+                                          bottom: BorderSide(
+                                            color: Color(0xFFF3F4F6),
+                                          ),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          CircleAvatar(
+                                            radius: 18,
+                                            backgroundColor:
+                                                active ? _accent : _accentSoft,
+                                            child: Text(
+                                              name.isNotEmpty
+                                                  ? name[0].toUpperCase()
+                                                  : '?',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w800,
+                                                color:
+                                                    active ? _white : _accent,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  name,
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: _ink,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  [designation, mobile]
+                                                      .where(
+                                                        (s) => s.isNotEmpty,
+                                                      )
+                                                      .join(' · '),
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    color: _inkLight,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (active)
+                                            const Icon(
+                                              Icons.check_circle_rounded,
+                                              color: _accent,
+                                              size: 20,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
     );
   }
 
@@ -796,300 +799,300 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       barrierDismissible: true,
       builder:
           (_) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          return Dialog(
-            backgroundColor: Colors.transparent,
-            insetPadding: const EdgeInsets.symmetric(
-              horizontal: 24,
-              vertical: 24,
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                decoration: BoxDecoration(
-                  color: _white,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.15),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
+            builder: (ctx, setModal) {
+              return Dialog(
+                backgroundColor: Colors.transparent,
+                insetPadding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 24,
                 ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                    decoration: BoxDecoration(
+                      color: _white,
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.15),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Expanded(
-                            child: Text(
-                              'Create Manual Cluster',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: _ink,
-                              ),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () => Navigator.pop(ctx),
-                            child: const Icon(
-                              Icons.close_rounded,
-                              color: _inkLight,
-                              size: 20,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Department: Delivery / Purchase
-                      const Text(
-                        'Department',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _inkLight,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _radioOption(
-                              label: 'Delivery',
-                              selected: selectedDepartment == 'Delivery',
-                              onTap:
-                                  () => setModal(
-                                    () => selectedDepartment = 'Delivery',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _radioOption(
-                              label: 'Purchase',
-                              selected: selectedDepartment == 'Purchase',
-                              onTap:
-                                  () => setModal(
-                                    () => selectedDepartment = 'Purchase',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Cluster name
-                      const Text(
-                        'Cluster Name',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _inkLight,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: nameController,
-                        style: const TextStyle(fontSize: 14, color: _ink),
-                        decoration: InputDecoration(
-                          hintText: 'e.g. Morning Delivery Round 1',
-                          hintStyle: const TextStyle(
-                            color: _inkLighter,
-                            fontSize: 13,
-                          ),
-                          filled: true,
-                          fillColor: _surface,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: _border),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: _border),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(
-                              color: _accent,
-                              width: 1.5,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Cluster date
-                      const Text(
-                        'Cluster Date',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _inkLight,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      GestureDetector(
-                        onTap: () async {
-                          final picked = await showDatePicker(
-                            context: ctx,
-                            initialDate: clusterDate,
-                            firstDate: DateTime.now().subtract(
-                              const Duration(days: 7),
-                            ),
-                            lastDate: DateTime.now().add(
-                              const Duration(days: 60),
-                            ),
-                            builder:
-                                (dctx, child) => Theme(
-                              data: Theme.of(dctx).copyWith(
-                                colorScheme: const ColorScheme.light(
-                                  primary: _accent,
-                                  onPrimary: _white,
-                                  surface: _white,
-                                  onSurface: _ink,
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'Create Manual Cluster',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: _ink,
+                                  ),
                                 ),
                               ),
-                              child: child!,
-                            ),
-                          );
-                          if (picked != null) {
-                            setModal(() => clusterDate = picked);
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _surface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: _border),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.calendar_today_rounded,
-                                size: 16,
-                                color: _accent,
-                              ),
-                              const SizedBox(width: 10),
-                              Text(
-                                _fmtDisplay(_fmtApi(clusterDate)),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: _ink,
+                              GestureDetector(
+                                onTap: () => Navigator.pop(ctx),
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  color: _inkLight,
+                                  size: 20,
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
+                          const SizedBox(height: 16),
 
-                      // Employee — dropdown with autocomplete
-                      Row(
-                        children: const [
-                          Text(
-                            'Assign Employee',
+                          // Department: Delivery / Purchase
+                          const Text(
+                            'Department',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: _inkLight,
                             ),
                           ),
-                          SizedBox(width: 6),
-                          Text(
-                            '(optional)',
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _radioOption(
+                                  label: 'Delivery',
+                                  selected: selectedDepartment == 'Delivery',
+                                  onTap:
+                                      () => setModal(
+                                        () => selectedDepartment = 'Delivery',
+                                      ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _radioOption(
+                                  label: 'Purchase',
+                                  selected: selectedDepartment == 'Purchase',
+                                  onTap:
+                                      () => setModal(
+                                        () => selectedDepartment = 'Purchase',
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Cluster name
+                          const Text(
+                            'Cluster Name',
                             style: TextStyle(
-                              fontSize: 11,
-                              color: _inkLighter,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: _inkLight,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: nameController,
+                            style: const TextStyle(fontSize: 14, color: _ink),
+                            decoration: InputDecoration(
+                              hintText: 'e.g. Morning Delivery Round 1',
+                              hintStyle: const TextStyle(
+                                color: _inkLighter,
+                                fontSize: 13,
+                              ),
+                              filled: true,
+                              fillColor: _surface,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(color: _border),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(color: _border),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: _accent,
+                                  width: 1.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Cluster date
+                          const Text(
+                            'Cluster Date',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: _inkLight,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          GestureDetector(
+                            onTap: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: clusterDate,
+                                firstDate: DateTime.now().subtract(
+                                  const Duration(days: 7),
+                                ),
+                                lastDate: DateTime.now().add(
+                                  const Duration(days: 60),
+                                ),
+                                builder:
+                                    (dctx, child) => Theme(
+                                      data: Theme.of(dctx).copyWith(
+                                        colorScheme: const ColorScheme.light(
+                                          primary: _accent,
+                                          onPrimary: _white,
+                                          surface: _white,
+                                          onSurface: _ink,
+                                        ),
+                                      ),
+                                      child: child!,
+                                    ),
+                              );
+                              if (picked != null) {
+                                setModal(() => clusterDate = picked);
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _surface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: _border),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.calendar_today_rounded,
+                                    size: 16,
+                                    color: _accent,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    _fmtDisplay(_fmtApi(clusterDate)),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: _ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Employee — dropdown with autocomplete
+                          Row(
+                            children: const [
+                              Text(
+                                'Assign Employee',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _inkLight,
+                                ),
+                              ),
+                              SizedBox(width: 6),
+                              Text(
+                                '(optional)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: _inkLighter,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          _employeeAutocompleteField(
+                            selectedEmployee: selectedEmployee,
+                            onChanged:
+                                (e) => setModal(() => selectedEmployee = e),
+                          ),
+                          const SizedBox(height: 20),
+
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed:
+                                  submitting
+                                      ? null
+                                      : () async {
+                                        final name = nameController.text.trim();
+                                        if (name.isEmpty) {
+                                          _showSnack(
+                                            'Cluster name is required',
+                                            success: false,
+                                          );
+                                          return;
+                                        }
+                                        setModal(() => submitting = true);
+                                        await _createManualCluster(
+                                          clusterName: name,
+                                          date: clusterDate,
+                                          department: selectedDepartment,
+                                          employeeId:
+                                              selectedEmployee?['employee_id']
+                                                  ?.toString(),
+                                        );
+                                      },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _accent,
+                                foregroundColor: _white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                elevation: 0,
+                              ),
+                              child:
+                                  submitting
+                                      ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          color: _white,
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                      : const Text(
+                                        'Create Manual Cluster',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      _employeeAutocompleteField(
-                        selectedEmployee: selectedEmployee,
-                        onChanged:
-                            (e) => setModal(() => selectedEmployee = e),
-                      ),
-                      const SizedBox(height: 20),
-
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed:
-                          submitting
-                              ? null
-                              : () async {
-                            final name = nameController.text.trim();
-                            if (name.isEmpty) {
-                              _showSnack(
-                                'Cluster name is required',
-                                success: false,
-                              );
-                              return;
-                            }
-                            setModal(() => submitting = true);
-                            await _createManualCluster(
-                              clusterName: name,
-                              date: clusterDate,
-                              department: selectedDepartment,
-                              employeeId:
-                              selectedEmployee?['employee_id']
-                                  ?.toString(),
-                            );
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _accent,
-                            foregroundColor: _white,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 14,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            elevation: 0,
-                          ),
-                          child:
-                          submitting
-                              ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              color: _white,
-                              strokeWidth: 2,
-                            ),
-                          )
-                              : const Text(
-                            'Create Manual Cluster',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
     );
   }
 
@@ -1162,13 +1165,13 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
             _buildFilterBar(),
             Expanded(
               child:
-              _isLoading
-                  ? _buildShimmer()
-                  : _errorMessage.isNotEmpty
-                  ? _buildError()
-                  : _clusters.isEmpty
-                  ? _buildEmpty()
-                  : _buildList(),
+                  _isLoading
+                      ? _buildShimmer()
+                      : _errorMessage.isNotEmpty
+                      ? _buildError()
+                      : _clusters.isEmpty
+                      ? _buildEmpty()
+                      : _buildList(),
             ),
           ],
         ),
@@ -1241,9 +1244,9 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                 color: _currentPage > 1 ? _accent : _inkLighter,
               ),
               onPressed:
-              _currentPage > 1 && !_isLoading
-                  ? () => _goToPage(_currentPage - 1)
-                  : null,
+                  _currentPage > 1 && !_isLoading
+                      ? () => _goToPage(_currentPage - 1)
+                      : null,
             ),
             Text(
               '$_currentPage/$_totalPages',
@@ -1262,9 +1265,9 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                 color: _currentPage < _totalPages ? _accent : _inkLighter,
               ),
               onPressed:
-              _currentPage < _totalPages && !_isLoading
-                  ? () => _goToPage(_currentPage + 1)
-                  : null,
+                  _currentPage < _totalPages && !_isLoading
+                      ? () => _goToPage(_currentPage + 1)
+                      : null,
             ),
             const SizedBox(width: 8),
           ],
@@ -1298,12 +1301,12 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
     DateTime? toDate = _filterToDate;
     String department = _filterDepartment;
     Map<String, dynamic>? employee =
-    _filterEmployeeId.isNotEmpty
-        ? {
-      'employee_id': _filterEmployeeId,
-      'employee_name': _filterEmployeeName,
-    }
-        : null;
+        _filterEmployeeId.isNotEmpty
+            ? {
+              'employee_id': _filterEmployeeId,
+              'employee_name': _filterEmployeeName,
+            }
+            : null;
     int employeeFieldResetKey = 0;
 
     showModalBottomSheet(
@@ -1312,322 +1315,322 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       backgroundColor: Colors.transparent,
       builder:
           (_) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          Future<void> pickDate({required bool isFrom}) async {
-            final initial = (isFrom ? fromDate : toDate) ?? DateTime.now();
-            final picked = await showDatePicker(
-              context: ctx,
-              initialDate: initial,
-              firstDate: DateTime(2024),
-              lastDate: DateTime.now().add(const Duration(days: 60)),
-              builder:
-                  (dctx, child) => Theme(
-                data: Theme.of(dctx).copyWith(
-                  colorScheme: const ColorScheme.light(
-                    primary: _accent,
-                    onPrimary: _white,
-                    surface: _white,
-                    onSurface: _ink,
-                  ),
-                ),
-                child: child!,
-              ),
-            );
-            if (picked != null) {
-              setModal(() {
-                if (isFrom) {
-                  fromDate = picked;
-                  if (toDate != null && toDate!.isBefore(picked)) {
-                    toDate = picked;
-                  }
-                } else {
-                  toDate = picked;
-                  if (fromDate != null && fromDate!.isAfter(picked)) {
-                    fromDate = picked;
-                  }
+            builder: (ctx, setModal) {
+              Future<void> pickDate({required bool isFrom}) async {
+                final initial = (isFrom ? fromDate : toDate) ?? DateTime.now();
+                final picked = await showDatePicker(
+                  context: ctx,
+                  initialDate: initial,
+                  firstDate: DateTime(2024),
+                  lastDate: DateTime.now().add(const Duration(days: 60)),
+                  builder:
+                      (dctx, child) => Theme(
+                        data: Theme.of(dctx).copyWith(
+                          colorScheme: const ColorScheme.light(
+                            primary: _accent,
+                            onPrimary: _white,
+                            surface: _white,
+                            onSurface: _ink,
+                          ),
+                        ),
+                        child: child!,
+                      ),
+                );
+                if (picked != null) {
+                  setModal(() {
+                    if (isFrom) {
+                      fromDate = picked;
+                      if (toDate != null && toDate!.isBefore(picked)) {
+                        toDate = picked;
+                      }
+                    } else {
+                      toDate = picked;
+                      if (fromDate != null && fromDate!.isAfter(picked)) {
+                        fromDate = picked;
+                      }
+                    }
+                  });
                 }
-              });
-            }
-          }
+              }
 
-          Widget dateBox({
-            required String label,
-            required DateTime? value,
-            required VoidCallback onTap,
-          }) {
-            return Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: _inkLight,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  GestureDetector(
-                    onTap: onTap,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 12,
+              Widget dateBox({
+                required String label,
+                required DateTime? value,
+                required VoidCallback onTap,
+              }) {
+                return Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _inkLight,
+                        ),
                       ),
-                      decoration: BoxDecoration(
-                        color: _surface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _border),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.calendar_today_rounded,
-                            size: 14,
-                            color: _accent,
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: onTap,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              value != null
-                                  ? _fmtDisplay(_fmtApi(value))
-                                  : 'Any',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: value != null ? _ink : _inkLighter,
+                          decoration: BoxDecoration(
+                            color: _surface,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _border),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.calendar_today_rounded,
+                                size: 14,
+                                color: _accent,
                               ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  value != null
+                                      ? _fmtDisplay(_fmtApi(value))
+                                      : 'Any',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: value != null ? _ink : _inkLighter,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
+                    ],
+                  ),
+                );
+              }
+
+              return Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom,
+                ),
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: _white,
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(24),
                     ),
                   ),
-                ],
-              ),
-            );
-          }
-
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom,
-            ),
-            child: Container(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-              ),
-              decoration: const BoxDecoration(
-                color: _white,
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(24),
-                ),
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: _border,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Expanded(
-                          child: Text(
-                            'Filter Manual Clusters',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: _ink,
+                        Center(
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: _border,
+                              borderRadius: BorderRadius.circular(2),
                             ),
                           ),
                         ),
-                        GestureDetector(
-                          onTap: () => Navigator.pop(ctx),
-                          child: const Icon(
-                            Icons.close_rounded,
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Filter Manual Clusters',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: _ink,
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () => Navigator.pop(ctx),
+                              child: const Icon(
+                                Icons.close_rounded,
+                                color: _inkLight,
+                                size: 20,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+
+                        // From / To date
+                        Row(
+                          children: [
+                            dateBox(
+                              label: 'From Date',
+                              value: fromDate,
+                              onTap: () => pickDate(isFrom: true),
+                            ),
+                            const SizedBox(width: 10),
+                            dateBox(
+                              label: 'To Date',
+                              value: toDate,
+                              onTap: () => pickDate(isFrom: false),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Department filter
+                        const Text(
+                          'Department',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
                             color: _inkLight,
-                            size: 20,
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-
-                    // From / To date
-                    Row(
-                      children: [
-                        dateBox(
-                          label: 'From Date',
-                          value: fromDate,
-                          onTap: () => pickDate(isFrom: true),
-                        ),
-                        const SizedBox(width: 10),
-                        dateBox(
-                          label: 'To Date',
-                          value: toDate,
-                          onTap: () => pickDate(isFrom: false),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Department filter
-                    const Text(
-                      'Department',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _inkLight,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _radioOption(
-                            label: 'All',
-                            selected: department == 'All',
-                            onTap: () => setModal(() => department = 'All'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _radioOption(
-                            label: 'Delivery',
-                            selected: department == 'Delivery',
-                            onTap:
-                                () =>
-                                setModal(() => department = 'Delivery'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _radioOption(
-                            label: 'Purchase',
-                            selected: department == 'Purchase',
-                            onTap:
-                                () =>
-                                setModal(() => department = 'Purchase'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Employee filter
-                    const Text(
-                      'Employee',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: _inkLight,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    _employeeAutocompleteField(
-                      resetKey: ValueKey(employeeFieldResetKey),
-                      selectedEmployee: employee,
-                      onChanged: (e) => setModal(() => employee = e),
-                    ),
-                    const SizedBox(height: 22),
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () {
-                              setModal(() {
-                                fromDate = null;
-                                toDate = null;
-                                employee = null;
-                                department = 'All';
-                                employeeFieldResetKey++;
-                              });
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: _inkLight,
-                              side: const BorderSide(color: _border),
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 14,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _radioOption(
+                                label: 'All',
+                                selected: department == 'All',
+                                onTap: () => setModal(() => department = 'All'),
                               ),
                             ),
-                            child: const Text(
-                              'Clear',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _radioOption(
+                                label: 'Delivery',
+                                selected: department == 'Delivery',
+                                onTap:
+                                    () =>
+                                        setModal(() => department = 'Delivery'),
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _radioOption(
+                                label: 'Purchase',
+                                selected: department == 'Purchase',
+                                onTap:
+                                    () =>
+                                        setModal(() => department = 'Purchase'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        // Employee filter
+                        const Text(
+                          'Employee',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _inkLight,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: 2,
-                          child: ElevatedButton(
-                            onPressed: () {
-                              setState(() {
-                                _filterFromDate = fromDate;
-                                _filterToDate = toDate;
-                                _filterDepartment = department;
-                                _filterEmployeeId =
-                                    employee?['employee_id']?.toString() ??
+                        const SizedBox(height: 6),
+                        _employeeAutocompleteField(
+                          resetKey: ValueKey(employeeFieldResetKey),
+                          selectedEmployee: employee,
+                          onChanged: (e) => setModal(() => employee = e),
+                        ),
+                        const SizedBox(height: 22),
+
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () {
+                                  setModal(() {
+                                    fromDate = null;
+                                    toDate = null;
+                                    employee = null;
+                                    department = 'All';
+                                    employeeFieldResetKey++;
+                                  });
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: _inkLight,
+                                  side: const BorderSide(color: _border),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                child: const Text(
+                                  'Clear',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: ElevatedButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _filterFromDate = fromDate;
+                                    _filterToDate = toDate;
+                                    _filterDepartment = department;
+                                    _filterEmployeeId =
+                                        employee?['employee_id']?.toString() ??
                                         '';
-                                _filterEmployeeName =
-                                    employee?['employee_name']
-                                        ?.toString() ??
+                                    _filterEmployeeName =
+                                        employee?['employee_name']
+                                            ?.toString() ??
                                         '';
-                                if (fromDate != null && toDate != null) {
-                                  _selectedDate = null;
-                                }
-                                _currentPage = 1;
-                              });
-                              Navigator.pop(ctx);
-                              _loadManualClusters();
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _accent,
-                              foregroundColor: _white,
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 14,
+                                    if (fromDate != null && toDate != null) {
+                                      _selectedDate = null;
+                                    }
+                                    _currentPage = 1;
+                                  });
+                                  Navigator.pop(ctx);
+                                  _loadManualClusters();
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _accent,
+                                  foregroundColor: _white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  elevation: 0,
+                                ),
+                                child: const Text(
+                                  'Apply Filters',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              elevation: 0,
                             ),
-                            child: const Text(
-                              'Apply Filters',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
     );
   }
 
@@ -1654,8 +1657,8 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                       GestureDetector(
                         onTap:
                             () => _changeDate(
-                          date.subtract(const Duration(days: 1)),
-                        ),
+                              date.subtract(const Duration(days: 1)),
+                            ),
                         child: const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 10),
                           child: Icon(
@@ -1678,16 +1681,16 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                               ),
                               builder:
                                   (ctx, child) => Theme(
-                                data: Theme.of(ctx).copyWith(
-                                  colorScheme: const ColorScheme.light(
-                                    primary: _accent,
-                                    onPrimary: _white,
-                                    surface: _white,
-                                    onSurface: _ink,
+                                    data: Theme.of(ctx).copyWith(
+                                      colorScheme: const ColorScheme.light(
+                                        primary: _accent,
+                                        onPrimary: _white,
+                                        surface: _white,
+                                        onSurface: _ink,
+                                      ),
+                                    ),
+                                    child: child!,
                                   ),
-                                ),
-                                child: child!,
-                              ),
                             );
                             if (picked != null) _changeDate(picked);
                           },
@@ -1737,7 +1740,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                       GestureDetector(
                         onTap:
                             () =>
-                            _changeDate(date.add(const Duration(days: 1))),
+                                _changeDate(date.add(const Duration(days: 1))),
                         child: const Padding(
                           padding: EdgeInsets.symmetric(horizontal: 10),
                           child: Icon(
@@ -1806,20 +1809,20 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                 size: 18,
               ),
               suffixIcon:
-              _search.isNotEmpty
-                  ? IconButton(
-                icon: const Icon(
-                  Icons.close_rounded,
-                  size: 16,
-                  color: _inkLight,
-                ),
-                onPressed: () {
-                  _searchController.clear();
-                  setState(() => _search = '');
-                  _loadManualClusters();
-                },
-              )
-                  : null,
+                  _search.isNotEmpty
+                      ? IconButton(
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: _inkLight,
+                        ),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _search = '');
+                          _loadManualClusters();
+                        },
+                      )
+                      : null,
               filled: true,
               fillColor: _surface,
               contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -1879,7 +1882,18 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
           borderRadius: BorderRadius.circular(16),
           onTap: () {
             HapticFeedback.lightImpact();
-            _showClusterDetailsDialog(cluster);
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder:
+                    (_) => AssignmentListScreen(
+                      initialDate:
+                          DateTime.tryParse(cluster.date) ?? _selectedDate,
+                      clusterId: cluster.manualClusterId,
+                      clusterName: cluster.manualClusterName,
+                    ),
+              ),
+            );
           },
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -1913,6 +1927,29 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    // Info icon — opens the cluster-details popup (TAT, weight,
+                    // value, distance, counts). Sits in its own tap target so
+                    // it wins the gesture arena over the card's own onTap
+                    // (which now navigates to the Assignment List screen).
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        _showClusterDetailsDialog(cluster);
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Icon(
+                          Icons.info_outline_rounded,
+                          size: 16,
+                          color: _inkLight,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     if (cluster.department.isNotEmpty)
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -1977,23 +2014,27 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                 const SizedBox(height: 10),
                 GestureDetector(
                   onTap:
-                  isProcessing
-                      ? null
-                      : () async {
-                    HapticFeedback.lightImpact();
-                    final picked = await _showEmployeePicker(
-                      currentEmployeeId: cluster.employeeId,
-                    );
-                    if (picked != null) await _assignEmployee(cluster, picked);
-                  },
+                      isProcessing
+                          ? null
+                          : () async {
+                            HapticFeedback.lightImpact();
+                            final picked = await _showEmployeePicker(
+                              currentEmployeeId: cluster.employeeId,
+                            );
+                            if (picked != null)
+                              await _assignEmployee(cluster, picked);
+                          },
                   child: Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
                     decoration: BoxDecoration(
                       color:
-                      cluster.hasEmployee
-                          ? const Color(0xFFD1FAE5)
-                          : const Color(0xFFFEF3C7),
+                          cluster.hasEmployee
+                              ? const Color(0xFFD1FAE5)
+                              : const Color(0xFFFEF3C7),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
@@ -2015,9 +2056,9 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
                               color:
-                              cluster.hasEmployee
-                                  ? const Color(0xFF047857)
-                                  : const Color(0xFF92400E),
+                                  cluster.hasEmployee
+                                      ? const Color(0xFF047857)
+                                      : const Color(0xFF92400E),
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -2070,229 +2111,229 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       barrierDismissible: true,
       builder:
           (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(
-          horizontal: 26,
-          vertical: 24,
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-            decoration: BoxDecoration(
-              color: _white,
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.18),
-                  blurRadius: 28,
-                  offset: const Offset(0, 10),
-                ),
-              ],
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 26,
+              vertical: 24,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+                decoration: BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.18),
+                      blurRadius: 28,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(9),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [_accent, _accentDeep],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(
-                        Icons.alt_route_rounded,
-                        size: 18,
-                        color: _white,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            cluster.manualClusterName,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: _ink,
-                              letterSpacing: -0.2,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [_accent, _accentDeep],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            [
-                              cluster.department,
-                              _fmtDisplay(cluster.date),
-                            ].where((s) => s.isNotEmpty).join(' · '),
-                            style: const TextStyle(
-                              fontSize: 11.5,
+                          child: const Icon(
+                            Icons.alt_route_rounded,
+                            size: 18,
+                            color: _white,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                cluster.manualClusterName,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: _ink,
+                                  letterSpacing: -0.2,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                [
+                                  cluster.department,
+                                  _fmtDisplay(cluster.date),
+                                ].where((s) => s.isNotEmpty).join(' · '),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: _inkLight,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: () => Navigator.pop(ctx),
+                          child: const Padding(
+                            padding: EdgeInsets.only(left: 6, top: 2),
+                            child: Icon(
+                              Icons.close_rounded,
                               color: _inkLight,
-                              fontWeight: FontWeight.w600,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            cluster.hasEmployee
+                                ? const Color(0xFFD1FAE5)
+                                : const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            cluster.hasEmployee
+                                ? Icons.person_rounded
+                                : Icons.person_off_rounded,
+                            size: 14,
+                            color: cluster.hasEmployee ? _success : _warning,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              cluster.hasEmployee
+                                  ? cluster.employeeName
+                                  : 'Unassigned',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color:
+                                    cluster.hasEmployee
+                                        ? const Color(0xFF047857)
+                                        : const Color(0xFF92400E),
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    GestureDetector(
-                      onTap: () => Navigator.pop(ctx),
-                      child: const Padding(
-                        padding: EdgeInsets.only(left: 6, top: 2),
-                        child: Icon(
-                          Icons.close_rounded,
-                          color: _inkLight,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color:
-                    cluster.hasEmployee
-                        ? const Color(0xFFD1FAE5)
-                        : const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        cluster.hasEmployee
-                            ? Icons.person_rounded
-                            : Icons.person_off_rounded,
-                        size: 14,
-                        color: cluster.hasEmployee ? _success : _warning,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          cluster.hasEmployee
-                              ? cluster.employeeName
-                              : 'Unassigned',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color:
-                            cluster.hasEmployee
-                                ? const Color(0xFF047857)
-                                : const Color(0xFF92400E),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _statTile(
+                            icon: Icons.timer_outlined,
+                            label: 'TAT',
+                            value: _fmtStat(cluster.tat, suffix: ' min'),
+                            color: _accent,
                           ),
-                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _statTile(
+                            icon: Icons.scale_outlined,
+                            label: 'Weight',
+                            value: _fmtStat(cluster.weight, suffix: ' kg'),
+                            color: _warning,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _statTile(
+                            icon: Icons.currency_rupee_rounded,
+                            label: 'Value',
+                            value:
+                                cluster.value == null
+                                    ? '—'
+                                    : '₹${_fmtStat(cluster.value)}',
+                            color: _success,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _statTile(
+                            icon: Icons.social_distance_outlined,
+                            label: 'Distance',
+                            value: _fmtStat(cluster.distance, suffix: ' km'),
+                            color: _accentDeep,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _statTile(
+                            icon: Icons.groups_outlined,
+                            label: 'Customers',
+                            value: '${cluster.customerCount}',
+                            color: _accent,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _statTile(
+                            icon: Icons.receipt_long_rounded,
+                            label: 'Orders',
+                            value: '${cluster.orderCount}',
+                            color: _accentDeep,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (cluster.createdByName.isNotEmpty ||
+                        cluster.updatedAt.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(height: 1, color: _border),
+                      const SizedBox(height: 10),
+                      if (cluster.createdByName.isNotEmpty)
+                        Text(
+                          'Created by ${cluster.createdByName}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: _inkLight,
+                          ),
+                        ),
+                      if (cluster.updatedAt.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          'Updated ${cluster.updatedAt}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: _inkLight,
+                          ),
+                        ),
+                      ],
                     ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _statTile(
-                        icon: Icons.timer_outlined,
-                        label: 'TAT',
-                        value: _fmtStat(cluster.tat, suffix: ' min'),
-                        color: _accent,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _statTile(
-                        icon: Icons.scale_outlined,
-                        label: 'Weight',
-                        value: _fmtStat(cluster.weight, suffix: ' kg'),
-                        color: _warning,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _statTile(
-                        icon: Icons.currency_rupee_rounded,
-                        label: 'Value',
-                        value:
-                        cluster.value == null
-                            ? '—'
-                            : '₹${_fmtStat(cluster.value)}',
-                        color: _success,
-                      ),
-                    ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _statTile(
-                        icon: Icons.social_distance_outlined,
-                        label: 'Distance',
-                        value: _fmtStat(cluster.distance, suffix: ' km'),
-                        color: _accentDeep,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _statTile(
-                        icon: Icons.groups_outlined,
-                        label: 'Customers',
-                        value: '${cluster.customerCount}',
-                        color: _accent,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _statTile(
-                        icon: Icons.receipt_long_rounded,
-                        label: 'Orders',
-                        value: '${cluster.orderCount}',
-                        color: _accentDeep,
-                      ),
-                    ),
-                  ],
-                ),
-                if (cluster.createdByName.isNotEmpty ||
-                    cluster.updatedAt.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Container(height: 1, color: _border),
-                  const SizedBox(height: 10),
-                  if (cluster.createdByName.isNotEmpty)
-                    Text(
-                      'Created by ${cluster.createdByName}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: _inkLight,
-                      ),
-                    ),
-                  if (cluster.updatedAt.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      'Updated ${cluster.updatedAt}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: _inkLight,
-                      ),
-                    ),
-                  ],
-                ],
-              ],
+              ),
             ),
           ),
-        ),
-      ),
     );
   }
 
@@ -2514,9 +2555,9 @@ class _EmployeePickerFieldState extends State<_EmployeePickerField> {
           onChanged: (_) => setState(() => _showOptions = true),
           decoration: InputDecoration(
             hintText:
-            widget.loading
-                ? 'Loading employees…'
-                : 'Search employee by name or mobile…',
+                widget.loading
+                    ? 'Loading employees…'
+                    : 'Search employee by name or mobile…',
             hintStyle: const TextStyle(color: _inkLighter, fontSize: 12.5),
             prefixIcon: Icon(
               Icons.person_outline_rounded,
@@ -2524,19 +2565,19 @@ class _EmployeePickerFieldState extends State<_EmployeePickerField> {
               color: _selected != null ? _accent : _inkLight,
             ),
             suffixIcon:
-            _selected != null
-                ? GestureDetector(
-              onTap: _clear,
-              child: const Icon(
-                Icons.close_rounded,
-                size: 16,
-                color: _inkLight,
-              ),
-            )
-                : const Icon(
-              Icons.arrow_drop_down_rounded,
-              color: _inkLight,
-            ),
+                _selected != null
+                    ? GestureDetector(
+                      onTap: _clear,
+                      child: const Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: _inkLight,
+                      ),
+                    )
+                    : const Icon(
+                      Icons.arrow_drop_down_rounded,
+                      color: _inkLight,
+                    ),
             filled: true,
             fillColor: _surface,
             contentPadding: const EdgeInsets.symmetric(
@@ -2567,68 +2608,68 @@ class _EmployeePickerFieldState extends State<_EmployeePickerField> {
               border: Border.all(color: _border),
             ),
             child:
-            widget.loading
-                ? const Padding(
-              padding: EdgeInsets.all(14),
-              child: Center(
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: _accent,
-                  ),
-                ),
-              ),
-            )
-                : _filtered.isEmpty
-                ? const Padding(
-              padding: EdgeInsets.all(14),
-              child: Text(
-                'No employees found',
-                style: TextStyle(fontSize: 12.5, color: _inkLight),
-              ),
-            )
-                : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              shrinkWrap: true,
-              itemCount: _filtered.length,
-              itemBuilder: (_, i) {
-                final e = _filtered[i];
-                final name = e['employee_name']?.toString() ?? '';
-                final designation =
-                    e['designation_name']?.toString() ?? '';
-                final mobile =
-                    e['employee_mobile_number']?.toString() ?? '';
-                final active =
-                    _selected != null &&
-                        _selected!['employee_id']?.toString() ==
-                            e['employee_id']?.toString();
-                return ListTile(
-                  dense: true,
-                  tileColor: active ? _accentSoft : null,
-                  title: Text(
-                    name,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: _ink,
+                widget.loading
+                    ? const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Center(
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: _accent,
+                          ),
+                        ),
+                      ),
+                    )
+                    : _filtered.isEmpty
+                    ? const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: Text(
+                        'No employees found',
+                        style: TextStyle(fontSize: 12.5, color: _inkLight),
+                      ),
+                    )
+                    : ListView.builder(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      shrinkWrap: true,
+                      itemCount: _filtered.length,
+                      itemBuilder: (_, i) {
+                        final e = _filtered[i];
+                        final name = e['employee_name']?.toString() ?? '';
+                        final designation =
+                            e['designation_name']?.toString() ?? '';
+                        final mobile =
+                            e['employee_mobile_number']?.toString() ?? '';
+                        final active =
+                            _selected != null &&
+                            _selected!['employee_id']?.toString() ==
+                                e['employee_id']?.toString();
+                        return ListTile(
+                          dense: true,
+                          tileColor: active ? _accentSoft : null,
+                          title: Text(
+                            name,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: _ink,
+                            ),
+                          ),
+                          subtitle: Text(
+                            [
+                              designation,
+                              mobile,
+                            ].where((s) => s.isNotEmpty).join(' · '),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: _inkLight,
+                            ),
+                          ),
+                          onTap: () => _select(e),
+                        );
+                      },
                     ),
-                  ),
-                  subtitle: Text(
-                    [
-                      designation,
-                      mobile,
-                    ].where((s) => s.isNotEmpty).join(' · '),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: _inkLight,
-                    ),
-                  ),
-                  onTap: () => _select(e),
-                );
-              },
-            ),
           ),
         ],
       ],
@@ -2676,11 +2717,11 @@ class _ShimmerCardState extends State<_ShimmerCard>
       animation: _anim,
       builder: (_, __) {
         final c =
-        Color.lerp(
-          const Color(0xFFE4E8F0),
-          const Color(0xFFF6F7FA),
-          _anim.value,
-        )!;
+            Color.lerp(
+              const Color(0xFFE4E8F0),
+              const Color(0xFFF6F7FA),
+              _anim.value,
+            )!;
         return Container(
           height: 130,
           decoration: BoxDecoration(

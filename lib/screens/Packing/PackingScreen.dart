@@ -4,15 +4,17 @@
 // PACKING SCREEN
 //
 // APIs used:
-//   • get_packing_history       → paginated packing list (20/page)
+//   • get_packing_history       → paginated packing list (default page size)
+//   • get_slots                 → list of delivery slots, powers the slot dropdown
 //   • PackingImageUpload.php    → multipart image upload (with ImageResizer logic)
 //   • update_packing_image_name → save uploaded image name to DB
 //   • update_packing_qty        → save packed quantity to DB
 //
 // Features:
-//   • Date picker + AM/PM session toggle (auto-defaults to current session)
+//   • Date picker + Slot dropdown (loaded from get_slots, auto-defaults to
+//     whichever slot the current time falls into)
 //   • Real-time search with 500ms debounce → triggers backend search + resets page
-//   • Packed / Unpacked filter chip
+//   • Packed / Unpacked filter chip (defaults to Unpacked on load)
 //   • Paginated card list (prev / next)
 //   • "Pack Now" bottom sheet: qty input + image picker with compress/resize
 //   • Image thumbnail viewer (full-screen dialog)
@@ -48,6 +50,51 @@ const String _kPackingImageUploadUrl =
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA MODELS
 // ─────────────────────────────────────────────────────────────────────────────
+
+class Slot {
+  final String id;
+  final String slotId;
+  final String slotName;
+  final String startTime;
+  final String endTime;
+  final String startTimeFormatted;
+  final String endTimeFormatted;
+
+  const Slot({
+    required this.id,
+    required this.slotId,
+    required this.slotName,
+    required this.startTime,
+    required this.endTime,
+    required this.startTimeFormatted,
+    required this.endTimeFormatted,
+  });
+
+  factory Slot.fromJson(Map<String, dynamic> j) {
+    return Slot(
+      id: j['id']?.toString() ?? '',
+      slotId: j['slot_id']?.toString() ?? '',
+      slotName: j['slot_name']?.toString() ?? '',
+      startTime: j['start_time']?.toString() ?? '',
+      endTime: j['end_time']?.toString() ?? '',
+      startTimeFormatted: j['start_time_formatted']?.toString() ?? '',
+      endTimeFormatted: j['end_time_formatted']?.toString() ?? '',
+    );
+  }
+
+  /// Minutes-since-midnight for [startTime] (HH:MM:SS), used to figure out
+  /// which slot the current time falls into.
+  int get startMinutes => _hmsToMinutes(startTime);
+  int get endMinutes => _hmsToMinutes(endTime);
+
+  static int _hmsToMinutes(String hms) {
+    final parts = hms.split(':');
+    if (parts.length < 2) return 0;
+    final h = int.tryParse(parts[0]) ?? 0;
+    final m = int.tryParse(parts[1]) ?? 0;
+    return h * 60 + m;
+  }
+}
 
 class PackingEntry {
   final String changeLogId;
@@ -356,8 +403,13 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
 
   // Filter state
   DateTime _selectedDate = DateTime.now();
-  String _session = DateTime.now().hour < 12 ? 'AM' : 'PM'; // default
-  String _packedFilter = 'all'; // all | packed | unpacked
+  String _packedFilter =
+      'unpacked'; // all | packed | unpacked — default: unpacked
+
+  // Slot state (replaces the old AM/PM session toggle)
+  List<Slot> _slots = [];
+  String _selectedSlotId = ''; // '' = All Slots
+  bool _slotsLoading = false;
 
   // Data
   List<PackingOrderGroup> _groups = [];
@@ -378,7 +430,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
   void initState() {
     super.initState();
     _loadEmployeeProfile();
-    _fetchEntries();
+    _loadSlots();
   }
 
   @override
@@ -396,6 +448,63 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
       _employeeId = profile['employee_id'] ?? '';
       _employeeName = profile['name'] ?? '';
     } catch (_) {}
+  }
+
+  // ── Slots (dropdown replacing the old AM/PM toggle) ────────────────────────
+  Future<void> _loadSlots() async {
+    if (!mounted) return;
+    setState(() => _slotsLoading = true);
+    try {
+      final data = await _api.callApi(
+        requestTag: 'get_slots',
+        vcon: const {},
+        requireAuth: true,
+      );
+      final contentMap = data['content'] as Map<String, dynamic>? ?? {};
+      final rawList =
+          (contentMap['data'] as List? ?? []).whereType<Map<String, dynamic>>();
+      final slots = rawList.map((j) => Slot.fromJson(j)).toList();
+      if (mounted) {
+        setState(() {
+          _slots = slots;
+          _selectedSlotId = _resolveCurrentSlotId(slots);
+          _slotsLoading = false;
+        });
+      }
+    } catch (_) {
+      // If slots fail to load, fall back to "All Slots" so packing still works.
+      if (mounted) setState(() => _slotsLoading = false);
+    }
+    _fetchEntries();
+  }
+
+  /// Picks the slot that "now" falls inside; if now is between slots, picks
+  /// the most recently started one; if before every slot, picks the earliest.
+  String _resolveCurrentSlotId(List<Slot> slots) {
+    if (slots.isEmpty) return '';
+    final now = DateTime.now();
+    final nowMinutes = now.hour * 60 + now.minute;
+
+    for (final s in slots) {
+      if (nowMinutes >= s.startMinutes && nowMinutes < s.endMinutes) {
+        return s.slotId;
+      }
+    }
+
+    Slot? mostRecentlyStarted;
+    for (final s in slots) {
+      if (s.startMinutes <= nowMinutes) {
+        if (mostRecentlyStarted == null ||
+            s.startMinutes > mostRecentlyStarted.startMinutes) {
+          mostRecentlyStarted = s;
+        }
+      }
+    }
+    if (mostRecentlyStarted != null) return mostRecentlyStarted.slotId;
+
+    final sorted = [...slots]
+      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+    return sorted.first.slotId;
   }
 
   // ── Fetch packing history ───────────────────────────────────────────────────
@@ -418,15 +527,16 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
 
       final vcon = <String, dynamic>{
         'packing_date': dateStr,
-        'packing_noon': _session,
         'page': _currentPage,
         'per_page': _perPage,
       };
 
+      if (_selectedSlotId.isNotEmpty) vcon['slot_id'] = _selectedSlotId;
+
       final search = _searchCtrl.text.trim();
       if (search.isNotEmpty) vcon['search'] = search;
 
-      if (_packedFilter != 'all') vcon['packed_filter'] = _packedFilter;
+      if (_packedFilter != 'all') vcon['status_filter'] = _packedFilter;
 
       // FIX: callApi throws Exception for error:true responses (including
       // "no records found"). Catch those and show _EmptyState, not _ErrorState.
@@ -616,15 +726,17 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
         children: [
           _FilterBar(
             selectedDate: _selectedDate,
-            session: _session,
+            slots: _slots,
+            selectedSlotId: _selectedSlotId,
+            slotsLoading: _slotsLoading,
             packedFilter: _packedFilter,
             searchCtrl: _searchCtrl,
             onPickDate: _pickDate,
             onPrevDate: _prevDate,
             onNextDate: _nextDate,
-            onSessionChange: (v) {
+            onSlotChange: (v) {
               setState(() {
-                _session = v;
+                _selectedSlotId = v;
                 _currentPage = 1;
               });
               _fetchEntries();
@@ -776,28 +888,38 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
 
 class _FilterBar extends StatelessWidget {
   final DateTime selectedDate;
-  final String session;
+  final List<Slot> slots;
+  final String selectedSlotId;
+  final bool slotsLoading;
   final String packedFilter;
   final TextEditingController searchCtrl;
   final VoidCallback onPickDate;
   final VoidCallback onPrevDate;
   final VoidCallback onNextDate;
-  final ValueChanged<String> onSessionChange;
+  final ValueChanged<String> onSlotChange;
   final ValueChanged<String> onFilterChange;
   final ValueChanged<String> onSearchChanged;
 
   const _FilterBar({
     required this.selectedDate,
-    required this.session,
+    required this.slots,
+    required this.selectedSlotId,
+    required this.slotsLoading,
     required this.packedFilter,
     required this.searchCtrl,
     required this.onPickDate,
     required this.onPrevDate,
     required this.onNextDate,
-    required this.onSessionChange,
+    required this.onSlotChange,
     required this.onFilterChange,
     required this.onSearchChanged,
   });
+
+  String get _selectedSlotLabel {
+    if (selectedSlotId.isEmpty) return 'All Slots';
+    final match = slots.where((s) => s.slotId == selectedSlotId);
+    return match.isNotEmpty ? match.first.slotName : 'All Slots';
+  }
 
   String get _dateLabel {
     final months = [
@@ -903,44 +1025,92 @@ class _FilterBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              // AM / PM toggle
-              Container(
-                decoration: BoxDecoration(
-                  border: Border.all(color: _kBorder),
+              // Slot dropdown (replaces the old AM/PM toggle)
+              PopupMenuButton<String>(
+                enabled: !slotsLoading,
+                onSelected: onSlotChange,
+                offset: const Offset(0, 44),
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
-                  color: _kBg,
                 ),
-                child: Row(
-                  children:
-                      ['AM', 'PM']
-                          .map(
-                            (s) => GestureDetector(
-                              onTap: () => onSessionChange(s),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 160),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 9,
-                                ),
-                                decoration: BoxDecoration(
-                                  color:
-                                      session == s
-                                          ? _kPrimary
-                                          : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: Text(
-                                  s,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: session == s ? _kWhite : _kSubtext,
-                                  ),
-                                ),
-                              ),
+                itemBuilder: (ctx) {
+                  return [
+                    PopupMenuItem<String>(
+                      value: '',
+                      child: Text(
+                        'All Slots',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              selectedSlotId.isEmpty
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                          color: selectedSlotId.isEmpty ? _kPrimary : _kInk,
+                        ),
+                      ),
+                    ),
+                    for (final s in slots)
+                      PopupMenuItem<String>(
+                        value: s.slotId,
+                        child: Text(
+                          '${s.slotName} (${s.startTimeFormatted} – ${s.endTimeFormatted})',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                selectedSlotId == s.slotId
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                            color:
+                                selectedSlotId == s.slotId ? _kPrimary : _kInk,
+                          ),
+                        ),
+                      ),
+                  ];
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: _kBorder),
+                    borderRadius: BorderRadius.circular(10),
+                    color: _kBg,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      slotsLoading
+                          ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.5,
+                              color: _kPrimary,
                             ),
                           )
-                          .toList(),
+                          : const Icon(
+                            Icons.schedule_rounded,
+                            size: 15,
+                            color: _kPrimary,
+                          ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _selectedSlotLabel,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _kInk,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(
+                        Icons.expand_more_rounded,
+                        size: 16,
+                        color: _kSubtext,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1352,6 +1522,8 @@ class _PackingItemTileState extends State<_PackingItemTile> {
   // • Calls smartProcess: resize if >1080px, white bg, staff badge, JPEG q70
   // • Uploads processed bytes to PackingImageUpload.php
   // • Accepts XFile so it works on both mobile (File) and web (bytes)
+  // In _PackingItemTileState - Replace the entire _uploadImage method
+
   Future<String> _uploadImage(XFile xfile) async {
     final entry = widget.entry;
 
@@ -1360,41 +1532,72 @@ class _PackingItemTileState extends State<_PackingItemTile> {
     );
     debugPrint('[Packing] kIsWeb=$kIsWeb  path=${xfile.path}');
 
-    final location = await ImageProcessor.getCurrentLocation();
+    // ✅ Add GPS timeout (prevents waiting 5-10 seconds)
+    final location = await ImageProcessor.getCurrentLocation().timeout(
+      Duration(seconds: 3),
+      onTimeout: () => 'N/A',
+    );
+
     final timestamp = ImageProcessor.formatTimestamp(DateTime.now());
 
     debugPrint('[Packing] GPS: $location');
 
-    // On web File() is not available — read bytes directly from XFile
-    final File? file = kIsWeb ? null : File(xfile.path);
-    final rawBytes = await xfile.readAsBytes();
+    // ✅ Use smartProcess for mobile (exactly like StockEntryScreen)
+    // ✅ Use smartProcessBytes only for web
+    if (kIsWeb) {
+      // Web: read bytes and process
+      final rawBytes = await xfile.readAsBytes();
+      debugPrint('[Packing] Raw bytes: ${rawBytes.length ~/ 1024} KB');
 
-    debugPrint('[Packing] Raw bytes: ${rawBytes.length ~/ 1024} KB');
+      final result = await ImageProcessor.smartProcessBytes(
+        bytes: rawBytes,
+        originalName: xfile.name,
+        productId: entry.changeLogId,
+        staff: StaffDetails(
+          employeeId: widget.employeeId,
+          employeeName: widget.employeeName,
+          timestamp: timestamp,
+          location: location,
+        ),
+      );
 
-    final result = await ImageProcessor.smartProcessBytes(
-      bytes: rawBytes,
-      originalName: xfile.name,
-      productId: entry.changeLogId,
-      staff: StaffDetails(
-        employeeId: widget.employeeId,
-        employeeName: widget.employeeName,
-        timestamp: timestamp,
-        location: location,
-      ),
-    );
+      debugPrint(
+        '[ImageProcessor/Packing] actions=${result.actions} '
+        '${result.originalSize ~/ 1024}KB → ${result.outputSize ~/ 1024}KB',
+      );
 
-    debugPrint(
-      '[ImageProcessor/Packing] actions=${result.actions} '
-      '${result.originalSize ~/ 1024}KB → ${result.outputSize ~/ 1024}KB',
-    );
-    debugPrint(
-      '[ImageProcessor/Packing] suggestedFileName=${result.suggestedFileName}',
-    );
+      return await widget.api.uploadPackingImage(
+        result.bytes,
+        result.suggestedFileName,
+      );
+    } else {
+      // ✅ MOBILE: Use File directly (FAST - exactly like StockEntryScreen)
+      final file = File(xfile.path);
 
-    return await widget.api.uploadPackingImage(
-      result.bytes,
-      result.suggestedFileName,
-    );
+      final result = await ImageProcessor.smartProcess(
+        file: file,
+        productId: entry.changeLogId,
+        staff: StaffDetails(
+          employeeId: widget.employeeId,
+          employeeName: widget.employeeName,
+          timestamp: timestamp,
+          location: location,
+        ),
+      );
+
+      debugPrint(
+        '[ImageProcessor/Packing] actions=${result.actions} '
+        '${result.originalSize ~/ 1024}KB → ${result.outputSize ~/ 1024}KB',
+      );
+      debugPrint(
+        '[ImageProcessor/Packing] suggestedFileName=${result.suggestedFileName}',
+      );
+
+      return await widget.api.uploadPackingImage(
+        result.bytes,
+        result.suggestedFileName,
+      );
+    }
   }
 
   Future<void> _save() async {
@@ -2317,7 +2520,7 @@ class _EmptyState extends StatelessWidget {
           ),
           SizedBox(height: 4),
           Text(
-            'Try adjusting the date, session, or search.',
+            'Try adjusting the date, slot, or search.',
             style: TextStyle(fontSize: 12, color: _kSubtext),
           ),
         ],
