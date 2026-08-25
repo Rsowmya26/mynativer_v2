@@ -1,0 +1,961 @@
+// lib/services/api_service.dart
+import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/catalog_models.dart';
+import '../models/customer_model.dart';
+import '../models/filter_model.dart';
+import '../models/notification_model.dart';
+import '../main.dart'; // for navigatorKey
+
+//http://localhost/crista/WEB_API.php
+//https://ni.nativer.in/ac/gamma/crista/WEB_API.php
+// ─────────────────────────────────────────────────────────────────────────────
+// SESSION EXPIRED EXCEPTION
+// Thrown by callApi whenever the server returns the "Session Expired" error.
+// Screens catch this and redirect to /login automatically.
+// ─────────────────────────────────────────────────────────────────────────────
+class SessionExpiredException implements Exception {
+  final String message;
+  const SessionExpiredException([
+    this.message = 'Session Expired! Please Login Again!',
+  ]);
+  @override
+  String toString() => message;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SESSION WATCHDOG
+// Periodically pings the server while the app is in the foreground.
+// The moment the server says "Session Expired" (e.g. another device logged in),
+// ApiService.callApi() catches it, clears local session, and redirects to
+// /login automatically — even if the user is just sitting idle.
+//
+// Usage:
+//   Start in HomeScreen.initState()  → SessionWatchdog.instance.start()
+//   Stop  in HomeScreen.dispose()    → SessionWatchdog.instance.stop()
+// ─────────────────────────────────────────────────────────────────────────────
+class SessionWatchdog {
+  SessionWatchdog._();
+  static final instance = SessionWatchdog._();
+
+  Timer? _timer;
+  static const _interval = Duration(seconds: 30);
+
+  /// Start the watchdog. Safe to call multiple times — won't double-start.
+  void start(ApiService apiService) {
+    if (_timer?.isActive == true) return;
+    _timer = Timer.periodic(_interval, (_) async {
+      try {
+        // We reuse getRevenueDashboard as a lightweight session-validity ping.
+        // Any authenticated endpoint works — callApi handles expiry centrally.
+        await apiService.pingSession();
+      } catch (_) {
+        // SessionExpiredException is already handled inside callApi.
+        // Any other error (network down, etc.) is silently ignored here.
+      }
+    });
+  }
+
+  /// Stop the watchdog (call from dispose so it doesn't leak).
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+class ApiService {
+  static const String baseUrl =
+      'https://ni.nativer.in/ac/gamma/crista/WEB_API.php';
+
+  // Generic image upload (notifications etc.)
+  static const String imageUploadUrl =
+      'https://inferon.in/poc/spotcat/api/StockReport/StockImageUpload.php';
+
+  // Stock image upload — dedicated endpoint
+  static const String stockImageUploadUrl =
+      'https://inferon.in/poc/spotcat/api/StockReport/StockImageUpload.php';
+
+  // Build display URL for a saved stock image.
+  // PHP saves to: crums/stock/YYYY/MM/DD/<fileName>
+  static String stockImageUrl(String fileName) {
+    final now = DateTime.now();
+    final y = now.year;
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    return 'https://inferon.in/poc/crums/\$fileName';
+  }
+
+  final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
+
+  // ── GLOBAL SESSION-EXPIRY REDIRECT ───────────────────────────────────────
+  // Uses the app-level navigatorKey — no Flutter UI imports needed here.
+  // The login screen reads 'session_expired' from SharedPreferences and
+  // shows a banner itself, keeping ApiService free of widget dependencies.
+  Future<void> _redirectToLogin() async {
+    // Flag so LoginScreen can show "Session expired" message on arrival
+    await _prefs.setBool('session_expired', true);
+
+    // pushNamedAndRemoveUntil clears the entire back-stack so the user
+    // cannot press Back to return to a screen with stale/empty data.
+    navigatorKey.currentState?.pushNamedAndRemoveUntil(
+      '/login',
+      (route) => false,
+    );
+  }
+
+  // ============ AUTHENTICATION METHODS ============
+
+  Future<Map<String, String>> getAuthContext() async {
+    final employeeId = await _prefs.getString('employee_id') ?? '';
+    final sessionId = await _prefs.getString('session_id') ?? '';
+
+    print('🔐 Auth Context - Employee ID: $employeeId');
+    print('🔐 Auth Context - Session ID: $sessionId');
+
+    return {'employee_id': employeeId, 'session_id': sessionId};
+  }
+
+  Future<bool> isLoggedIn() async {
+    final isLoggedIn = await _prefs.getBool('is_logged_in') ?? false;
+    final employeeId = await _prefs.getString('employee_id') ?? '';
+    final sessionId = await _prefs.getString('session_id') ?? '';
+
+    print(
+      '🔍 isLoggedIn: $isLoggedIn, Employee: $employeeId, Session: $sessionId',
+    );
+
+    return isLoggedIn && employeeId.isNotEmpty && sessionId.isNotEmpty;
+  }
+
+  Future<void> logout() async {
+    await _prefs.remove('employee_id');
+    await _prefs.remove('session_id');
+    await _prefs.remove('employee_name');
+    await _prefs.remove('employee_email');
+    await _prefs.remove('employee_designation');
+    await _prefs.remove('active_modules');
+    await _prefs.setBool('is_logged_in', false);
+    print('🚪 Logged out - Session cleared');
+  }
+
+  Future<void> saveSession({
+    required String employeeId,
+    required String sessionId,
+    required String employeeName,
+    String employeeEmail = '',
+    String employeeDesignation = '',
+  }) async {
+    await _prefs.setString('employee_id', employeeId);
+    await _prefs.setString('session_id', sessionId);
+    await _prefs.setString('employee_name', employeeName);
+    await _prefs.setString('employee_email', employeeEmail);
+    await _prefs.setString('employee_designation', employeeDesignation);
+    await _prefs.setBool('is_logged_in', true);
+
+    print('💾 Session saved - Employee ID: $employeeId');
+    print('💾 Session saved - Session ID: $sessionId');
+    print('💾 Session saved - Employee Name: $employeeName');
+    print('💾 Session saved - Employee Email: $employeeEmail');
+    print('💾 Session saved - Designation: $employeeDesignation');
+  }
+
+  // ============ ACTIVE MODULES / ACCESS CONTROL ============
+
+  /// Fetches accessible modules for the logged-in employee from the API
+  /// and persists them to SharedPreferences.
+  /// Call this immediately after a successful login.
+  Future<List<String>> fetchAndSaveActiveModules() async {
+    try {
+      final authContext = await getAuthContext();
+      final employeeId = authContext['employee_id'] ?? '';
+
+      // vcon must include employee_id so the server knows which employee
+      // to look up — matching the required format:
+      // { "redir": {...}, "acon": { "employee_id": "...", "session_id": "..." }, "vcon": { "employee_id": "..." } }
+      final response = await callApi(
+        requestTag: 'user_management',
+        vcon: {'employee_id': employeeId},
+        requireAuth: true,
+      );
+      final content = response['content'];
+      if (content != null && content['error'] == false) {
+        final modules = List<String>.from(content['active_modules'] ?? []);
+        // Persist as a comma-separated string
+        await _prefs.setString('active_modules', modules.join(','));
+        print('✅ Active modules saved: ${modules.length} modules');
+        return modules;
+      }
+    } catch (e) {
+      print('❌ Failed to fetch active modules: $e');
+    }
+    return [];
+  }
+
+  /// Returns the cached list of active modules from SharedPreferences.
+  Future<List<String>> getActiveModules() async {
+    final raw = await _prefs.getString('active_modules') ?? '';
+    if (raw.isEmpty) return [];
+    return raw.split(',');
+  }
+
+  /// Returns true if the given module tag is in the user's active modules.
+  Future<bool> hasAccess(String moduleTag) async {
+    final modules = await getActiveModules();
+    return modules.contains(moduleTag);
+  }
+
+  /// Clears active modules on logout.
+  Future<void> clearActiveModules() async {
+    await _prefs.remove('active_modules');
+  }
+
+  /// Get full employee profile from session (used by the sidebar)
+  Future<Map<String, String>> getEmployeeProfile() async {
+    return {
+      'name': await _prefs.getString('employee_name') ?? '',
+      'email': await _prefs.getString('employee_email') ?? '',
+      'designation': await _prefs.getString('employee_designation') ?? '',
+      'employee_id': await _prefs.getString('employee_id') ?? '',
+    };
+  }
+
+  // ============ LOGIN API ============
+
+  Future<Map<String, dynamic>> login({
+    required String mobileNumber,
+    required String password,
+  }) async {
+    print('📞 Attempting login for: $mobileNumber');
+
+    final vcon = {
+      'mobile_number': mobileNumber,
+      'password': password,
+      'app': 'web_console',
+      'is_web_console': true,
+    };
+
+    final response = await callApi(
+      requestTag: 'staff_login',
+      vcon: vcon,
+      requireAuth: false,
+    );
+
+    final content = response['content'];
+
+    print('📦 Login response content: $content');
+
+    if (content != null && content['error'] == false) {
+      final employeeId = content['employee_id']?.toString() ?? '';
+      final sessionId = content['session_id']?.toString() ?? '';
+      final employeeName = content['employee_name']?.toString() ?? '';
+      final employeeEmail = content['employee_email']?.toString() ?? '';
+      final employeeDesignation =
+          content['designation']?.toString() ??
+          content['employee_designation']?.toString() ??
+          '';
+
+      print('✅ Login successful - Employee ID: $employeeId');
+      print('✅ Session ID: $sessionId');
+      print('✅ Employee Name: $employeeName');
+
+      if (employeeId.isNotEmpty && sessionId.isNotEmpty) {
+        await saveSession(
+          employeeId: employeeId,
+          sessionId: sessionId,
+          employeeName: employeeName,
+          employeeEmail: employeeEmail,
+          employeeDesignation: employeeDesignation,
+        );
+        print('✅ Session saved successfully');
+        // Fetch and cache active modules right after login
+        await fetchAndSaveActiveModules();
+        print('✅ Active modules loaded after login');
+      } else {
+        print('❌ Warning: Employee ID or Session ID is empty!');
+      }
+    } else {
+      print('❌ Login failed: ${content?['message']}');
+    }
+
+    return response;
+  }
+
+  // Add these methods to ApiService class in api_service.dart
+
+  // ============ REVENUE DASHBOARD API ============
+
+  Future<Map<String, dynamic>> getRevenueDashboard() async {
+    final response = await callApi(
+      requestTag: 'get_revenue',
+      vcon: {},
+      requireAuth: true,
+    );
+    return response;
+  }
+
+  // ── SESSION PING (used by SessionWatchdog) ────────────────────────────────
+  // Calls a lightweight authenticated endpoint just to check if the session
+  // is still valid. If the server returns "Session Expired", callApi handles
+  // the redirect automatically. Uses get_revenue since it's already available;
+  // replace with any cheap endpoint if you have one.
+  Future<void> pingSession() async {
+    await callApi(requestTag: 'get_revenue', vcon: {}, requireAuth: true);
+  }
+
+  // ============ WEB LOGOUT API ============
+
+  // lib/services/api_service.dart
+
+  // Replace your existing logoutWeb method with this:
+
+  Future<Map<String, dynamic>> logoutWeb() async {
+    print('🚪 Logging out...');
+
+    // Make sure we have auth context before calling
+    final authContext = await getAuthContext();
+    print('📤 Logout Auth Context: $authContext');
+
+    // Even if auth context is empty, we should still try to logout
+    // But let's pass whatever we have
+
+    final response = await callApi(
+      requestTag: 'staff_logout_web',
+      vcon: {}, // Empty vcon is fine
+      requireAuth: true, // This will include aкон
+    );
+
+    print('📥 Logout response: $response');
+
+    // Clear local session regardless of API response
+    // This ensures user is logged out locally even if API fails
+    await logout(); // Call existing logout method to clear prefs
+
+    return response;
+  }
+  // In the callApi method, add special handling for logout:
+
+  Future<Map<String, dynamic>> callApi({
+    required String requestTag,
+    required Map<String, dynamic> vcon,
+    String forType = 'web',
+    bool requireAuth = true,
+  }) async {
+    Map<String, dynamic> requestBody = {
+      'redir': {'for': forType, 'request': requestTag},
+      'vcon': vcon,
+    };
+
+    if (requireAuth) {
+      final authContext = await getAuthContext();
+
+      // For logout, we should still try to send auth context if available
+      if (authContext['employee_id']?.isNotEmpty == true &&
+          authContext['session_id']?.isNotEmpty == true) {
+        requestBody['acon'] = authContext;
+        print('🔐 Auth context added for $requestTag');
+      } else if (requestTag != 'staff_logout_web') {
+        // Only warn for non-logout requests
+        print('⚠️ Warning: No valid auth context for $requestTag');
+      }
+    }
+
+    print('📤 API Call: $requestTag');
+    print('📤 Request Body: ${jsonEncode(requestBody)}');
+
+    try {
+      final response = await http.post(
+        Uri.parse(baseUrl),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(requestBody),
+      );
+
+      print('📥 Response Status: ${response.statusCode}');
+      print('📥 Response Body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+
+        // ── SESSION EXPIRY DETECTION ──────────────────────────────────────────
+        // Any response with error:true and a "Session Expired" message means
+        // the server invalidated the session (e.g. login on another device).
+        // We clear local storage and redirect to /login globally via
+        // navigatorKey — no per-screen handling needed anywhere in the app.
+        if (requestTag != 'staff_logout_web' &&
+            data['content']?['error'] == true) {
+          final msg = (data['content']['message'] ?? '') as String;
+          if (msg.toLowerCase().contains('session expired')) {
+            await logout(); // wipe local session
+            await _redirectToLogin(); // global redirect — works from any screen
+            throw const SessionExpiredException();
+          }
+          throw Exception(msg.isEmpty ? 'API Error' : msg);
+        }
+        return data;
+      } else {
+        throw Exception('HTTP Error: ${response.statusCode}');
+      }
+    } catch (e) {
+      print('❌ API Error: $e');
+      // For logout, don't rethrow - just return a response
+      if (requestTag == 'staff_logout_web') {
+        return {
+          'content': {'error': false, 'message': 'Logged out locally'},
+        };
+      }
+      rethrow;
+    }
+  }
+  // Add these methods to ApiService class
+
+  // ============ CLUSTER LIST API ============
+
+  Future<List<Map<String, dynamic>>> getClusterList() async {
+    final response = await callApi(
+      requestTag: 'get_cluster_list',
+      vcon: {},
+      requireAuth: true,
+    );
+
+    final clusters = response['content']?['clusters'] as List? ?? [];
+    return clusters.map((c) => Map<String, dynamic>.from(c)).toList();
+  }
+
+  // ============ ALERT USER LIST API ============
+
+  Future<Map<String, dynamic>> getAlertUserList({
+    int page = 1,
+    int perPage = 25,
+    String? search,
+    String? clusterId,
+    bool? isActive,
+    bool? hasFcm,
+    List<int>? customerGroups,
+    List<String>? subscriptionTiers,
+    List<String>? packageTiers,
+    double? minBalance,
+    double? maxBalance,
+  }) async {
+    final vcon = {
+      'page': page,
+      'per_page': perPage,
+      'pass': 'both',
+      'user_ids': [],
+      if (search != null && search.isNotEmpty) 'search': search,
+      if (clusterId != null && clusterId.isNotEmpty) 'cluster_id': [clusterId],
+      if (isActive != null) 'is_active': isActive ? 1 : 0,
+      if (hasFcm != null) 'has_fcm': hasFcm,
+      if (customerGroups != null && customerGroups.isNotEmpty)
+        'customer_group': customerGroups,
+      if (subscriptionTiers != null && subscriptionTiers.isNotEmpty)
+        'subscription_tier': subscriptionTiers,
+      if (packageTiers != null && packageTiers.isNotEmpty)
+        'package_tier': packageTiers,
+      if (minBalance != null) 'min_balance': minBalance,
+      if (maxBalance != null) 'max_balance': maxBalance,
+    };
+
+    final response = await callApi(
+      requestTag: 'user_alert_list',
+      vcon: vcon,
+      requireAuth: true,
+    );
+
+    return {
+      'data': response['content']?['data'] as List? ?? [],
+      'pagination': response['content']?['pagination'] as Map? ?? {},
+    };
+  }
+
+  // ============ USER ALERT NOTIFICATION API ============
+
+  Future<Map<String, dynamic>> sendUserAlertNotification({
+    required List<String> userIds,
+    required String sentById,
+    required String sentByName,
+  }) async {
+    final vcon = {
+      'user_ids': userIds,
+      'pass': 'both',
+      'sent_by_id': sentById,
+      'sent_by_name': sentByName,
+    };
+
+    final response = await callApi(
+      requestTag: 'user_alert_notification',
+      vcon: vcon,
+      requireAuth: true,
+    );
+
+    return response;
+  }
+
+  // ============ NOTIFICATION DASHBOARD APIs ============
+  // Note: notification_dashboard returns { "error": false, "data": {...} }
+  // directly at the top level — NOT wrapped under "content" like other APIs.
+
+  /// Overview stats — total notifications, open rates, FCM/Email breakdown
+  Future<Map<String, dynamic>> getNotificationOverview({
+    required String dateFrom,
+    required String dateTo,
+    String categoryType = '',
+    String sentById = '',
+  }) async {
+    final response = await callApi(
+      requestTag: 'notification_dashboard',
+      vcon: {
+        'view': 'overview',
+        'date_from': dateFrom,
+        'date_to': dateTo,
+        if (categoryType.isNotEmpty) 'category_type': categoryType,
+        if (sentById.isNotEmpty) 'sent_by_id': sentById,
+      },
+      requireAuth: true,
+    );
+    return response['data'] ?? response['content']?['data'] ?? {};
+  }
+
+  /// Paginated notification list
+  Future<Map<String, dynamic>> getNotificationList({
+    required String dateFrom,
+    required String dateTo,
+    int page = 1,
+    int perPage = 20,
+    String categoryType = '',
+    String sentById = '',
+  }) async {
+    final response = await callApi(
+      requestTag: 'notification_dashboard',
+      vcon: {
+        'view': 'notification_list',
+        'date_from': dateFrom,
+        'date_to': dateTo,
+        'page': page,
+        'per_page': perPage,
+        if (categoryType.isNotEmpty) 'category_type': categoryType,
+        if (sentById.isNotEmpty) 'sent_by_id': sentById,
+      },
+      requireAuth: true,
+    );
+    return response['data'] ?? response['content']?['data'] ?? {};
+  }
+
+  /// Per-user notification detail
+  Future<Map<String, dynamic>> getUserNotificationDetail({
+    required String userId,
+    required String dateFrom,
+    required String dateTo,
+  }) async {
+    final response = await callApi(
+      requestTag: 'notification_dashboard',
+      vcon: {
+        'view': 'user_detail',
+        'user_id': userId,
+        'date_from': dateFrom,
+        'date_to': dateTo,
+      },
+      requireAuth: true,
+    );
+    return response['data'] ?? response['content']?['data'] ?? {};
+  }
+
+  // ============ USER DROPDOWN API ============
+
+  /// Flat list of all users for autocomplete/search
+  /// Response: { "content": { "users": [{ "user_id": "TFMU_...", "first_name": "..." }] } }
+  Future<List<Map<String, dynamic>>> getUserDropdownList() async {
+    final response = await callApi(
+      requestTag: 'user_dropdown_list',
+      vcon: {},
+      requireAuth: true,
+    );
+    final users = response['content']?['users'] as List? ?? [];
+    return users.map((u) => Map<String, dynamic>.from(u as Map)).toList();
+  }
+  // ============ CUSTOMER APIs ============
+
+  Future<CustomerResponse> getCustomers({
+    required int page,
+    required int limit,
+    String search = '',
+    FilterState? filters,
+  }) async {
+    final vcon = {
+      'page': page,
+      'limit': limit,
+      'search': search,
+      ...?filters?.toJson(),
+    };
+
+    final response = await callApi(requestTag: 'get_user_filter', vcon: vcon);
+    return CustomerResponse.fromJson(response['content']);
+  }
+
+  // ============ CATEGORY APIs ============
+
+  Future<List<Category>> getCategories() async {
+    final response = await callApi(
+      requestTag: 'get_product_category_list',
+      vcon: {},
+    );
+    final List<dynamic> categories =
+        response['content']['product_category'] ?? [];
+    return categories.map((json) => Category.fromJson(json)).toList();
+  }
+
+  // ============ PRODUCT APIs ============
+
+  Future<List<Product>> getSPUProducts({
+    String? currentDate,
+    String? categoryId,
+  }) async {
+    final response = await callApi(
+      requestTag: 'get_spu',
+      vcon: {
+        'current_date':
+            currentDate ?? DateTime.now().toIso8601String().split('T')[0],
+      },
+    );
+
+    List<dynamic> products = response['content']['spu_list'] ?? [];
+    if (categoryId != null && categoryId.isNotEmpty) {
+      products =
+          products
+              .where((p) => p['category_id']?.toString() == categoryId)
+              .toList();
+    }
+    return products.map((json) => Product.fromJson(json)).toList();
+  }
+
+  Future<List<OfferProduct>> getOfferProducts({
+    String? startDate,
+    String? categoryId,
+  }) async {
+    final response = await callApi(
+      requestTag: 'get_offer_list',
+      vcon: {
+        'start_date':
+            startDate ?? DateTime.now().toIso8601String().split('T')[0],
+      },
+    );
+
+    List<dynamic> offers = response['content']['offers_list'] ?? [];
+    if (categoryId != null && categoryId.isNotEmpty) {
+      offers =
+          offers
+              .where((o) => o['category_id']?.toString() == categoryId)
+              .toList();
+    }
+    return offers.map((json) => OfferProduct.fromJson(json)).toList();
+  }
+
+  // ============ TEAMS & CLUSTERS APIs ============
+
+  Future<List<Team>> getTeams() async {
+    final response = await callApi(
+      requestTag: 'get_team',
+      vcon: {
+        'page': 1,
+        'limit': 1000,
+        'sort_by': 'team_name',
+        'sort_order': 'ASC',
+      },
+    );
+    final List<dynamic> teams = response['content']['teams'] ?? [];
+    return teams.map((json) => Team.fromJson(json)).toList();
+  }
+
+  Future<List<Cluster>> getClusters() async {
+    final response = await callApi(
+      requestTag: 'get_clusters',
+      vcon: {'page': 1, 'limit': 1000, 'sort_by': 'name', 'sort_order': 'ASC'},
+    );
+    final List<dynamic> clusters = response['content']['data'] ?? [];
+    return clusters.map((json) => Cluster.fromJson(json)).toList();
+  }
+
+  Future<List<Product>> getAllProducts() async {
+    final response = await callApi(
+      requestTag: 'get_product_dropdown_list',
+      vcon: {},
+    );
+    final List<dynamic> products = response['content']['products'] ?? [];
+    return products
+        .map(
+          (json) => Product(
+            spuId: json['product_id']?.toString() ?? '',
+            productId: json['product_id']?.toString() ?? '',
+            name: json['product_name'] ?? '',
+          ),
+        )
+        .toList();
+  }
+
+  // ============ SAVED FILTERS APIs ============
+
+  Future<List<SavedFilter>> getSavedFilters() async {
+    final response = await callApi(
+      requestTag: 'get_saved_filter',
+      vcon: {'page_name': 'user_frequency'},
+    );
+    final List<dynamic> filters = response['content']['data'] ?? [];
+    return filters.map((json) => SavedFilter.fromJson(json)).toList();
+  }
+
+  Future<void> saveFilter(String name, FilterState filters) async {
+    await callApi(
+      requestTag: 'save_filter',
+      vcon: {
+        'filter_name': name,
+        'page_name': 'user_frequency',
+        'filter_data': filters.toJson(),
+      },
+    );
+  }
+
+  Future<void> deleteFilter(String filterId) async {
+    await callApi(requestTag: 'delete_filter', vcon: {'filter_id': filterId});
+  }
+
+  // ============ NOTIFICATION APIs ============
+
+  Future<void> sendNotification(NotificationData notification) async {
+    await callApi(
+      requestTag: 'push_notification',
+      vcon: {
+        'notifications': [notification.toJson()],
+      },
+    );
+  }
+
+  // ============ IMAGE UPLOAD ============
+  // 👇 FIXED: Using live server URL
+
+  Future<String> uploadImage(List<int> imageBytes, String fileName) async {
+    var request = http.MultipartRequest(
+      'POST',
+      Uri.parse(imageUploadUrl), // Now using the correct live URL
+    );
+
+    request.files.add(
+      http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
+    );
+
+    try {
+      final response = await request.send();
+      if (response.statusCode == 200) {
+        final responseData = await response.stream.bytesToString();
+        final jsonData = jsonDecode(responseData);
+        if (jsonData['error'] == true) {
+          throw Exception(jsonData['message'] ?? 'Upload failed');
+        }
+        // Use filename returned by PHP (may differ if duplicate was renamed)
+        return (jsonData['fileName'] as String?) ?? fileName;
+      } else {
+        throw Exception('Upload failed: ${response.statusCode}');
+      }
+    } catch (e) {
+      print('❌ Image upload error: $e');
+      rethrow; // Let caller handle — don't silently swallow upload failures
+    }
+  }
+
+  // ============ STOCK IMAGE UPLOAD ============
+  // Dedicated method for StockEntryScreen.
+  // Calls StockImageUpload.php and returns the ACTUAL fileName from PHP response.
+  Future<String> uploadStockImage(List<int> imageBytes, String fileName) async {
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse(stockImageUploadUrl),
+    );
+    request.files.add(
+      http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
+    );
+
+    final streamed = await request.send();
+    final responseData = await streamed.stream.bytesToString();
+
+    print('📤 Stock image upload response: $responseData');
+
+    if (streamed.statusCode != 200) {
+      throw Exception('Image upload HTTP error: \${streamed.statusCode}');
+    }
+
+    final jsonData = jsonDecode(responseData);
+    if (jsonData['error'] == true) {
+      throw Exception(jsonData['message'] ?? 'Image upload failed');
+    }
+
+    // PHP returns the actual saved fileName (may be renamed if duplicate)
+    final saved = (jsonData['fileName'] as String?)?.trim();
+    if (saved == null || saved.isEmpty) {
+      throw Exception('PHP did not return a fileName');
+    }
+    return saved;
+  }
+
+  // Add these methods to ApiService class in api_service.dart
+
+  // lib/services/api_service.dart - Add/Update these methods
+
+  // ============ NATO STAT API ============
+  // Use the correct API tag from your routing.php
+
+  Future<Map<String, dynamic>> getNatoStat() async {
+    // Based on your routing.php, the correct tag might be 'natostat'
+    // If that doesn't work, try 'get_user_metrics' or 'sales_stat'
+    final response = await callApi(
+      requestTag: 'natostat', // Try this first
+      vcon: {},
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  // Alternative: Use sales_stat if natostat doesn't work
+  Future<Map<String, dynamic>> getSalesStat() async {
+    final response = await callApi(
+      requestTag: 'sales_stat',
+      vcon: {},
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  // For user metrics
+  Future<Map<String, dynamic>> getUserMetrics() async {
+    final response = await callApi(
+      requestTag: 'get_user_metrics', // Check if this exists in routing.php
+      vcon: {},
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  Future<Map<String, dynamic>> getUserMetricsThree() async {
+    final response = await callApi(
+      requestTag: 'get_user_metrics_three',
+      vcon: {},
+      requireAuth: true,
+    );
+    return response['content']?['analytics'] ?? {};
+  }
+  // ============ DAILY REPORT API ============
+
+  Future<Map<String, dynamic>> getDailyReport() async {
+    final response = await callApi(
+      requestTag: 'get_daily_report',
+      vcon: {},
+      requireAuth: true,
+      // heavy DB query needs extra time
+    );
+    return response;
+  }
+  // ============ SALES DETAILS API ============
+
+  Future<Map<String, dynamic>> getSalesDetails(String userId) async {
+    final response = await callApi(
+      requestTag: 'get_crm_user_sales_details',
+      vcon: {'user_id': userId},
+    );
+    return response['content']?['data'] ?? {};
+  }
+
+  // ============ CRM CALL LOG APIs ============
+
+  /// Fetch call log history for a user.
+  /// Mirrors PHP: redir.request = 'get_call_logs', vcon.user_id
+  Future<Map<String, dynamic>> getCallLogs(String userId) async {
+    final response = await callApi(
+      requestTag: 'get_call_logs',
+      vcon: {'user_id': userId},
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  // ============ EMPLOYEE APIs ============
+
+  Future<List<Map<String, dynamic>>> getEmployees() async {
+    final response = await callApi(
+      requestTag: 'get_employees',
+      vcon: {},
+      requireAuth: true,
+    );
+
+    final data = response['content']?['data'] as List? ?? [];
+    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> getAllTaskReport({
+    required String fromDate,
+    required String toDate,
+  }) async {
+    final response = await callApi(
+      requestTag: 'all_task_report',
+      vcon: {'from_date': fromDate, 'to_date': toDate},
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  // Flattens a nested map into PHP-style form data keys
+  // e.g. {'redir': {'for': 'web'}} → {'redir[for]': 'web'}
+  Map<String, String> _flattenToFormData(
+    Map<String, dynamic> map, [
+    String prefix = '',
+  ]) {
+    final result = <String, String>{};
+    map.forEach((key, value) {
+      final fullKey = prefix.isEmpty ? key : '$prefix[$key]';
+      if (value is Map<String, dynamic>) {
+        result.addAll(_flattenToFormData(value, fullKey));
+      } else if (value is List) {
+        for (int i = 0; i < value.length; i++) {
+          final item = value[i];
+          if (item is Map<String, dynamic>) {
+            result.addAll(_flattenToFormData(item, '$fullKey[$i]'));
+          } else {
+            result['$fullKey[$i]'] = item.toString();
+          }
+        }
+      } else {
+        result[fullKey] = value.toString();
+      }
+    });
+    return result;
+  }
+
+  /// Add a new call log entry.
+  /// Mirrors PHP: redir.request = 'add_crm_call_logs', vcon = form data
+  Future<Map<String, dynamic>> addCallLog(Map<String, dynamic> data) async {
+    final response = await callApi(
+      requestTag: 'add_crm_call_logs',
+      vcon: data,
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  // ============ EMPLOYEE BULK REPORT (Yesterday Task Snapshot) ============
+
+  /// Fetches the logged-in employee's task report for a given date.
+  /// Used by the Home screen to show yesterday's performance snapshot.
+  Future<Map<String, dynamic>> getEmployeeBulkReport({
+    required String employeeId,
+    required String fromDate,
+    required String toDate,
+  }) async {
+    final response = await callApi(
+      requestTag: 'get_employee_bulk_report',
+      vcon: {
+        'employee_id': employeeId,
+        'from_date': fromDate,
+        'to_date': toDate,
+      },
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+}

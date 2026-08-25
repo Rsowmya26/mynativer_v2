@@ -1,0 +1,3 @@
+class StockEntryScreen {
+  const StockEntryScreen();
+}
