@@ -1650,7 +1650,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
               children: [
                 Expanded(
                   child: _actionButton(
-                    icon: FontAwesomeIcons.bell,
+                    icon: FontAwesomeIcons.bell, // Use icon parameter
                     color: const Color(0xFF8B5CF6),
                     tooltip: 'Notification',
                     count: c.pushCount,
@@ -1717,7 +1717,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   }
 
   Widget _actionButton({
-    required IconData icon,
+    required dynamic icon,
     required Color color,
     required String tooltip,
     required VoidCallback onTap,
@@ -1931,7 +1931,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   }
 
   Widget _buildEmptyState({
-    required IconData icon,
+    required dynamic icon,
     required String title,
     required String subtitle,
   }) {
@@ -2905,7 +2905,7 @@ class _ContentTemplateDialogState extends State<_ContentTemplateDialog> {
     );
   }
 
-  Widget _typeChip(String label, IconData icon, int index, Color color) {
+  Widget _typeChip(String label, dynamic icon, int index, Color color) {
     final selected = _selectedType == index;
     return Expanded(
       child: GestureDetector(
@@ -4249,7 +4249,7 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
   // selected), with a label underneath since there's no tooltip here.
   // Fires the relevant flow immediately on tap, same as before.
   Widget _addLogButton({
-    required IconData icon,
+    required dynamic icon,
     required Color color,
     required String label,
     required String value,
@@ -4459,7 +4459,7 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
   }
 
   Widget _historyChannelButton({
-    required IconData icon,
+    required dynamic icon,
     required Color color,
     required String tooltip,
     required String channel,
@@ -4940,7 +4940,7 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
   // Small "icon + label: value" row used to display saved remarks / the
   // follow-up date inline on a history card.
   Widget _historyFeedbackRow({
-    required IconData icon,
+    required dynamic icon,
     required String label,
     required String value,
   }) {

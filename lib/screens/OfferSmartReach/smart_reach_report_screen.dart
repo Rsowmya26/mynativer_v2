@@ -1223,7 +1223,7 @@ class _SmartReachReportScreenState extends State<SmartReachReportScreen> {
             color: meta.color.withOpacity(0.12),
             borderRadius: BorderRadius.circular(12),
           ),
-          child: FaIcon(meta.icon, size: 17, color: meta.color),
+          child: FaIcon(meta.icon as FaIconData?, size: 17, color: meta.color),
         ),
         const SizedBox(height: 6),
         SizedBox(
@@ -1867,7 +1867,7 @@ class _RowCard extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      FaIcon(m.icon, size: 11, color: m.color),
+                      FaIcon(m.icon as FaIconData?, size: 11, color: m.color),
                       const SizedBox(width: 5),
                       Text(
                         '$count',
@@ -1933,19 +1933,14 @@ class _RowCard extends StatelessWidget {
 class _ChannelMeta {
   final String key;
   final String label;
-  final IconData icon;
+  final FaIconData icon; // <-- Change here
   final Color color;
   const _ChannelMeta(this.key, this.label, this.icon, this.color);
 }
 
 const List<_ChannelMeta> _channelMeta = [
   _ChannelMeta('push', 'Push', FontAwesomeIcons.bell, Color(0xFF8B5CF6)),
-  _ChannelMeta(
-    'whatsapp',
-    'WhatsApp',
-    FontAwesomeIcons.whatsapp,
-    Color(0xFF25D366),
-  ),
+  _ChannelMeta('whatsapp', 'WhatsApp', FontAwesomeIcons.whatsapp, Color(0xFF25D366)),
   _ChannelMeta('sms', 'SMS', FontAwesomeIcons.commentSms, Color(0xFF10B981)),
   _ChannelMeta('email', 'Email', FontAwesomeIcons.envelope, Color(0xFFF59E0B)),
   _ChannelMeta('call', 'Call', FontAwesomeIcons.phone, Color(0xFF3B82F6)),

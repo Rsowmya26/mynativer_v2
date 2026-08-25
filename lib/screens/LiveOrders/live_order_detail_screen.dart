@@ -112,6 +112,7 @@ class OrderItem {
   final String assignedDeliveryPersonId;
   final String assignedDeliveryPersonName;
   final String assignedDeliveryPersonAt;
+  final String deliveryClusterName;
   // ── Who approved this order item — distinct from approvedStaffName above,
   // this is the dedicated order_approved_by_id/name pair from the API.
   final String orderApprovedById;
@@ -154,6 +155,7 @@ class OrderItem {
     this.assignedDeliveryPersonId = '',
     this.assignedDeliveryPersonName = '',
     this.assignedDeliveryPersonAt = '',
+    this.deliveryClusterName = '',
     this.orderApprovedById = '',
     this.orderApprovedByName = '',
     this.orderApprovedAt = '',
@@ -177,17 +179,17 @@ class OrderItem {
       slotId: s('slot_id'),
       status: s('status'),
       isApproved:
-          j['is_approved'] is int
-              ? j['is_approved']
-              : int.tryParse(j['is_approved']?.toString() ?? '0') ?? 0,
+      j['is_approved'] is int
+          ? j['is_approved']
+          : int.tryParse(j['is_approved']?.toString() ?? '0') ?? 0,
       packed:
-          j['packed'] is int
-              ? j['packed']
-              : int.tryParse(j['packed']?.toString() ?? '9') ?? 9,
+      j['packed'] is int
+          ? j['packed']
+          : int.tryParse(j['packed']?.toString() ?? '9') ?? 9,
       canceled:
-          j['canceled'] is int
-              ? j['canceled']
-              : int.tryParse(j['canceled']?.toString() ?? '0') ?? 0,
+      j['canceled'] is int
+          ? j['canceled']
+          : int.tryParse(j['canceled']?.toString() ?? '0') ?? 0,
       canceledByName: s('canceled_by_name'),
       cancelReason: s('cancel_reason'),
       canceledAt: s('canceled_at'),
@@ -206,14 +208,15 @@ class OrderItem {
       assignedDeliveryPersonId: s('assigned_delivery_person_id'),
       assignedDeliveryPersonName: s('assigned_delivery_person_name'),
       assignedDeliveryPersonAt: s('assigned_delivery_person_at'),
+      deliveryClusterName: s('delivery_cluster_name'),
       orderApprovedById: s('order_approved_by_id'),
       orderApprovedByName: s('order_approved_by_name'),
       orderApprovedAt: s('order_approved_at'),
       tracking:
-          (j['tracking'] as List? ?? [])
-              .whereType<Map>()
-              .map((e) => TrackingStep.fromJson(Map<String, dynamic>.from(e)))
-              .toList(),
+      (j['tracking'] as List? ?? [])
+          .whereType<Map>()
+          .map((e) => TrackingStep.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
     );
   }
 
@@ -226,7 +229,7 @@ class OrderItem {
   /// since billing can complete even when change_log.is_approved wasn't
   /// updated in sync — this is the reliable "fully done" signal).
   bool get isFinalized => tracking.any(
-    (s) => (s.stage == 'Delivered' || s.stage == 'Billed') && s.completed,
+        (s) => (s.stage == 'Delivered' || s.stage == 'Billed') && s.completed,
   );
 
   bool get canApprove =>
@@ -335,6 +338,7 @@ class OrderDetail {
   final String paymentMode;
   final String transactionId;
   final String tripName;
+  final String deliveryClusterName;
   // ── Delivery assignment — ONE delivery person covers the whole order
   // (every item), not assigned per item. ──
   final String assignedDeliveryPersonId;
@@ -371,6 +375,7 @@ class OrderDetail {
     this.paymentMode = '',
     this.transactionId = '',
     this.tripName = '',
+    this.deliveryClusterName = '',
     this.assignedDeliveryPersonId = '',
     this.assignedDeliveryPersonName = '',
     this.assignedDeliveryPersonAt = '',
@@ -406,18 +411,19 @@ class OrderDetail {
       orderValue: double.tryParse(j['order_value']?.toString() ?? '0') ?? 0,
       orderType: s('order_type'),
       paymentStatus:
-          s('payment_status').isEmpty ? 'unpaid' : s('payment_status'),
+      s('payment_status').isEmpty ? 'unpaid' : s('payment_status'),
       paymentMode: s('payment_mode'),
       transactionId: s('transaction_id'),
       tripName: s('trip_name'),
+      deliveryClusterName: s('delivery_cluster_name'),
       assignedDeliveryPersonId: s('assigned_delivery_person_id'),
       assignedDeliveryPersonName: s('assigned_delivery_person_name'),
       assignedDeliveryPersonAt: s('assigned_delivery_person_at'),
       items:
-          rawItems
-              .whereType<Map>()
-              .map((e) => OrderItem.fromJson(Map<String, dynamic>.from(e)))
-              .toList(),
+      rawItems
+          .whereType<Map>()
+          .map((e) => OrderItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
     );
   }
 
@@ -441,8 +447,8 @@ class OrderDetail {
   // Delivery Person stays enabled, since it's the prerequisite next step.
   bool get blockActionsForDeliveryPerson =>
       canAssignDeliveryPerson &&
-      !hasDeliveryPerson &&
-      items.any((i) => i.isAwaitingDeliveryApproval);
+          !hasDeliveryPerson &&
+          items.any((i) => i.isAwaitingDeliveryApproval);
 
   // First assignment is editable any time; after that, order_approval.php only
   // allows a change within 30 minutes of assigned_delivery_person_at.
@@ -508,6 +514,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   static const Color _danger = Color(0xFFEF4444);
   static const Color _primary = Color(0xFF3B6FFF);
   static const Color _warning = Color(0xFFF59E0B);
+  static const Color _disabledGrey = Color(0xFF9CA3AF);
 
   // ── State ─────────────────────────────────────────────────────────────────
   OrderDetail? _detail;
@@ -572,10 +579,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
 
   // ── API: approve / reject ──────────────────────────────────────────────────
   Future<void> _approveReject(
-    List<String> changeLogIds,
-    String flag, {
-    String cancelReason = '',
-  }) async {
+      List<String> changeLogIds,
+      String flag, {
+        String cancelReason = '',
+      }) async {
     if (!mounted) return;
     setState(() => _isActing = true);
     try {
@@ -609,11 +616,11 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
 
   // ── API: edit item qty / slot ──────────────────────────────────────────────
   Future<void> _editItem(
-    String changeLogId,
-    double qty,
-    String slotId,
-    String slotName,
-  ) async {
+      String changeLogId,
+      double qty,
+      String slotId,
+      String slotName,
+      ) async {
     if (!mounted) return;
     setState(() => _isActing = true);
     try {
@@ -658,10 +665,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   // who actioned the assignment. order_approval.php requires both fields of
   // each pair together and enforces its own 30-minute re-edit window.
   Future<void> _assignDeliveryPerson(
-    List<String> changeLogIds,
-    String staffId,
-    String staffName,
-  ) async {
+      List<String> changeLogIds,
+      String staffId,
+      String staffName,
+      ) async {
     if (!mounted || changeLogIds.isEmpty) return;
     setState(() => _isActing = true);
     try {
@@ -710,7 +717,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   // non-canceled item on the order at once — one delivery person per order. ──
   void _showAssignDeliverySheet(OrderDetail d) {
     final targetChangeLogIds =
-        d.items.where((i) => !i.isCanceled).map((i) => i.changeLogId).toList();
+    d.items.where((i) => !i.isCanceled).map((i) => i.changeLogId).toList();
     if (targetChangeLogIds.isEmpty) return;
     List<Map<String, dynamic>> allEmployees = [];
     List<Map<String, dynamic>> filtered = [];
@@ -736,13 +743,13 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                 // Only staff with the "Delivery Executive" designation are
                 // eligible to be assigned as the order's delivery person.
                 final eligible =
-                    list
-                        .where(
-                          (e) =>
-                              (e['designation_name'] ?? '').toString() ==
-                              'Delivery Executive',
-                        )
-                        .toList();
+                list
+                    .where(
+                      (e) =>
+                  (e['designation_name'] ?? '').toString() ==
+                      'Delivery Executive',
+                )
+                    .toList();
                 setS(() {
                   allEmployees = eligible;
                   filtered = eligible;
@@ -761,17 +768,17 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
               final term = q.trim().toLowerCase();
               setS(() {
                 filtered =
-                    term.isEmpty
-                        ? allEmployees
-                        : allEmployees.where((e) {
-                          final name =
-                              (e['employee_name'] ?? '')
-                                  .toString()
-                                  .toLowerCase();
-                          final mobile =
-                              (e['employee_mobile_number'] ?? '').toString();
-                          return name.contains(term) || mobile.contains(term);
-                        }).toList();
+                term.isEmpty
+                    ? allEmployees
+                    : allEmployees.where((e) {
+                  final name =
+                  (e['employee_name'] ?? '')
+                      .toString()
+                      .toLowerCase();
+                  final mobile =
+                  (e['employee_mobile_number'] ?? '').toString();
+                  return name.contains(term) || mobile.contains(term);
+                }).toList();
               });
             }
 
@@ -786,266 +793,266 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
               expand: false,
               builder:
                   (context, scrollController) => Container(
-                    decoration: const BoxDecoration(
-                      color: _white,
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(20),
+                decoration: const BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(20),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // ── Header ──
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: _border)),
                       ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // ── Header ──
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                          decoration: const BoxDecoration(
-                            border: Border(bottom: BorderSide(color: _border)),
+                      child: Column(
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 40,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: _border,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
                           ),
-                          child: Column(
+                          const SizedBox(height: 12),
+                          Row(
                             children: [
-                              Center(
-                                child: Container(
-                                  width: 40,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: _border,
-                                    borderRadius: BorderRadius.circular(2),
-                                  ),
+                              const Icon(
+                                Icons.local_shipping_rounded,
+                                color: _accent,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                  CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Assign Delivery Person',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w800,
+                                        color: _ink,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${targetChangeLogIds.length} item${targetChangeLogIds.length == 1 ? '' : 's'} in this order',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: _inkLight,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.local_shipping_rounded,
-                                    color: _accent,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Text(
-                                          'Assign Delivery Person',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w800,
-                                            color: _ink,
-                                          ),
-                                        ),
-                                        Text(
-                                          '${targetChangeLogIds.length} item${targetChangeLogIds.length == 1 ? '' : 's'} in this order',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: _inkLight,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () => Navigator.pop(ctx),
-                                    child: const Icon(
-                                      Icons.close_rounded,
-                                      color: _inkLight,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              // Autocomplete search field
-                              TextField(
-                                controller: searchCtrl,
-                                autofocus: false,
-                                onChanged: applyFilter,
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  hintText:
-                                      'Search delivery staff by name or mobile',
-                                  prefixIcon: const Icon(
-                                    Icons.search_rounded,
-                                    size: 20,
-                                    color: _inkLight,
-                                  ),
-                                  suffixIcon:
-                                      query.isNotEmpty
-                                          ? GestureDetector(
-                                            onTap: () {
-                                              searchCtrl.clear();
-                                              applyFilter('');
-                                            },
-                                            child: const Icon(
-                                              Icons.close_rounded,
-                                              size: 18,
-                                              color: _inkLight,
-                                            ),
-                                          )
-                                          : null,
-                                  filled: true,
-                                  fillColor: _surface,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                    horizontal: 12,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide.none,
-                                  ),
+                              GestureDetector(
+                                onTap: () => Navigator.pop(ctx),
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  color: _inkLight,
                                 ),
                               ),
                             ],
                           ),
-                        ),
-
-                        // ── List ──
-                        Expanded(
-                          child:
-                              isLoading
-                                  ? const Center(
-                                    child: CircularProgressIndicator(),
-                                  )
-                                  : error.isNotEmpty
-                                  ? Center(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(24),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.error_outline_rounded,
-                                            size: 28,
-                                            color: _danger,
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            error,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              color: _inkLight,
-                                            ),
-                                            textAlign: TextAlign.center,
-                                          ),
-                                          const SizedBox(height: 10),
-                                          TextButton(
-                                            onPressed: load,
-                                            child: const Text('Retry'),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  )
-                                  : filtered.isEmpty
-                                  ? const Center(
-                                    child: Padding(
-                                      padding: EdgeInsets.all(24),
-                                      child: Text(
-                                        'No delivery staff found',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: _inkLight,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                  : ListView.builder(
-                                    controller: scrollController,
-                                    padding: const EdgeInsets.all(16),
-                                    itemCount: filtered.length,
-                                    itemBuilder: (ctx2, i) {
-                                      final emp = filtered[i];
-                                      final empId =
-                                          (emp['employee_id'] ?? '').toString();
-                                      final empName =
-                                          (emp['employee_name'] ?? '')
-                                              .toString();
-                                      final mobile =
-                                          (emp['employee_mobile_number'] ?? '')
-                                              .toString();
-                                      final designation =
-                                          (emp['designation_name'] ?? '')
-                                              .toString();
-                                      final isCurrent =
-                                          d.assignedDeliveryPersonId == empId;
-
-                                      return GestureDetector(
-                                        onTap: () async {
-                                          Navigator.pop(ctx);
-                                          await _assignDeliveryPerson(
-                                            targetChangeLogIds,
-                                            empId,
-                                            empName,
-                                          );
-                                        },
-                                        child: Container(
-                                          margin: const EdgeInsets.only(
-                                            bottom: 8,
-                                          ),
-                                          padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(
-                                            color:
-                                                isCurrent
-                                                    ? _accent.withOpacity(0.06)
-                                                    : _white,
-                                            borderRadius: BorderRadius.circular(
-                                              10,
-                                            ),
-                                            border: Border.all(
-                                              color:
-                                                  isCurrent ? _accent : _border,
-                                              width: isCurrent ? 2 : 1,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      empName,
-                                                      style: const TextStyle(
-                                                        fontSize: 13.5,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: _ink,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 3),
-                                                    Text(
-                                                      [mobile, designation]
-                                                          .where(
-                                                            (s) => s.isNotEmpty,
-                                                          )
-                                                          .join(' • '),
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color: _inkLight,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                              if (isCurrent)
-                                                const Icon(
-                                                  Icons.check_circle_rounded,
-                                                  size: 18,
-                                                  color: _accent,
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                        ),
-                      ],
+                          const SizedBox(height: 12),
+                          // Autocomplete search field
+                          TextField(
+                            controller: searchCtrl,
+                            autofocus: false,
+                            onChanged: applyFilter,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText:
+                              'Search delivery staff by name or mobile',
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 20,
+                                color: _inkLight,
+                              ),
+                              suffixIcon:
+                              query.isNotEmpty
+                                  ? GestureDetector(
+                                onTap: () {
+                                  searchCtrl.clear();
+                                  applyFilter('');
+                                },
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: _inkLight,
+                                ),
+                              )
+                                  : null,
+                              filled: true,
+                              fillColor: _surface,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 10,
+                                horizontal: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+
+                    // ── List ──
+                    Expanded(
+                      child:
+                      isLoading
+                          ? const Center(
+                        child: CircularProgressIndicator(),
+                      )
+                          : error.isNotEmpty
+                          ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                size: 28,
+                                color: _danger,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                error,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: _inkLight,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 10),
+                              TextButton(
+                                onPressed: load,
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                          : filtered.isEmpty
+                          ? const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'No delivery staff found',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: _inkLight,
+                            ),
+                          ),
+                        ),
+                      )
+                          : ListView.builder(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: filtered.length,
+                        itemBuilder: (ctx2, i) {
+                          final emp = filtered[i];
+                          final empId =
+                          (emp['employee_id'] ?? '').toString();
+                          final empName =
+                          (emp['employee_name'] ?? '')
+                              .toString();
+                          final mobile =
+                          (emp['employee_mobile_number'] ?? '')
+                              .toString();
+                          final designation =
+                          (emp['designation_name'] ?? '')
+                              .toString();
+                          final isCurrent =
+                              d.assignedDeliveryPersonId == empId;
+
+                          return GestureDetector(
+                            onTap: () async {
+                              Navigator.pop(ctx);
+                              await _assignDeliveryPerson(
+                                targetChangeLogIds,
+                                empId,
+                                empName,
+                              );
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(
+                                bottom: 8,
+                              ),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color:
+                                isCurrent
+                                    ? _accent.withOpacity(0.06)
+                                    : _white,
+                                borderRadius: BorderRadius.circular(
+                                  10,
+                                ),
+                                border: Border.all(
+                                  color:
+                                  isCurrent ? _accent : _border,
+                                  width: isCurrent ? 2 : 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          empName,
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight:
+                                            FontWeight.w700,
+                                            color: _ink,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          [mobile, designation]
+                                              .where(
+                                                (s) => s.isNotEmpty,
+                                          )
+                                              .join(' • '),
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: _inkLight,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (isCurrent)
+                                    const Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 18,
+                                      color: _accent,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             );
           },
         );
@@ -1061,30 +1068,30 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
     setState(() => _isActing = true);
     try {
       final orderItems =
-          selectedItems
-              .map(
-                (p) => {
-                  'spu_id': p['spu_id'] ?? '',
-                  'offer_id': p['offer_id'] ?? '',
-                  'product_id': p['product_id'] ?? '',
-                  'product_name': p['product_name'] ?? '',
-                  'display_name': p['display_name'] ?? p['product_name'] ?? '',
-                  'category_id': p['category_id'] ?? '',
-                  'category_name': p['category_name'] ?? '',
-                  'unit_id': p['unit_id'] ?? '',
-                  'unit': p['unit'] ?? '',
-                  'qs_product_id': p['qs_product_id'] ?? '',
-                  'qs_product_name': p['qs_product_name'] ?? '',
-                  'qs_qty': p['qs_qty'] ?? 1,
-                  'qs_unit': p['qs_unit'] ?? '',
-                  'type': p['type'] ?? 'Regular',
-                  'type_id': p['type_id'],
-                  'order_qty': p['order_qty'] ?? 1,
-                  'slot_id': p['slot_id'] ?? '',
-                  'slot_name': p['slot_name'] ?? '',
-                },
-              )
-              .toList();
+      selectedItems
+          .map(
+            (p) => {
+          'spu_id': p['spu_id'] ?? '',
+          'offer_id': p['offer_id'] ?? '',
+          'product_id': p['product_id'] ?? '',
+          'product_name': p['product_name'] ?? '',
+          'display_name': p['display_name'] ?? p['product_name'] ?? '',
+          'category_id': p['category_id'] ?? '',
+          'category_name': p['category_name'] ?? '',
+          'unit_id': p['unit_id'] ?? '',
+          'unit': p['unit'] ?? '',
+          'qs_product_id': p['qs_product_id'] ?? '',
+          'qs_product_name': p['qs_product_name'] ?? '',
+          'qs_qty': p['qs_qty'] ?? 1,
+          'qs_unit': p['qs_unit'] ?? '',
+          'type': p['type'] ?? 'Regular',
+          'type_id': p['type_id'],
+          'order_qty': p['order_qty'] ?? 1,
+          'slot_id': p['slot_id'] ?? '',
+          'slot_name': p['slot_name'] ?? '',
+        },
+      )
+          .toList();
 
       final authCtx = await _apiService.getAuthContext();
       final profile = await _apiService.getEmployeeProfile();
@@ -1113,7 +1120,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
       if (content['error'] == false) {
         final added =
             content['add_items_summary']?['items_added'] ??
-            selectedItems.length;
+                selectedItems.length;
         _showSnack(
           '$added item${added == 1 ? '' : 's'} added to order',
           isError: false,
@@ -1194,7 +1201,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                   requestTag: 'get_spu_offer_product_list',
                   vcon: {
                     'current_date':
-                        DateTime.now().toIso8601String().split('T')[0],
+                    DateTime.now().toIso8601String().split('T')[0],
                     'search_term': searchTerm.trim(),
                     'source': source,
                     'order_type': 'Regular Order',
@@ -1217,7 +1224,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                       (pagination['total_pages'] as num?)?.toInt() ?? 1;
                   totalRecords =
                       (pagination['total_records'] as num?)?.toInt() ??
-                      searchResults.length;
+                          searchResults.length;
                   isSearching = false;
                   hasSearchedOnce = true;
                 });
@@ -1304,7 +1311,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                   GestureDetector(
                     onTap:
                         () =>
-                            setS(() => selected[pid]!['order_qty'] = oqty + 1),
+                        setS(() => selected[pid]!['order_qty'] = oqty + 1),
                     child: Container(
                       width: 30,
                       height: 30,
@@ -1352,9 +1359,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                             height: 40,
                             decoration: BoxDecoration(
                               color:
-                                  isOffer
-                                      ? const Color(0xFFFCE7F3)
-                                      : const Color(0xFFEDE9FE),
+                              isOffer
+                                  ? const Color(0xFFFCE7F3)
+                                  : const Color(0xFFEDE9FE),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             alignment: Alignment.center,
@@ -1364,9 +1371,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                                   : Icons.storefront_rounded,
                               size: 20,
                               color:
-                                  isOffer
-                                      ? const Color(0xFF9D174D)
-                                      : const Color(0xFF6D28D9),
+                              isOffer
+                                  ? const Color(0xFF9D174D)
+                                  : const Color(0xFF6D28D9),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -1402,9 +1409,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                                 } else {
                                   final slots = _slotsFromProduct(p);
                                   final def =
-                                      slots.isNotEmpty
-                                          ? slots.first
-                                          : <String, String>{};
+                                  slots.isNotEmpty
+                                      ? slots.first
+                                      : <String, String>{};
                                   selected[pid] = {
                                     ...p,
                                     'order_qty': 1.0,
@@ -1420,9 +1427,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                               height: 32,
                               decoration: BoxDecoration(
                                 color:
-                                    isSelected
-                                        ? const Color(0xFFEF4444)
-                                        : _primary,
+                                isSelected
+                                    ? const Color(0xFFEF4444)
+                                    : _primary,
                                 borderRadius: BorderRadius.circular(9),
                               ),
                               child: Icon(
@@ -1503,60 +1510,60 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                                         spacing: 6,
                                         runSpacing: 6,
                                         children:
-                                            slots.map((slot) {
-                                              final isSelectedSlot =
-                                                  selected[pid]!['slot_id'] ==
+                                        slots.map((slot) {
+                                          final isSelectedSlot =
+                                              selected[pid]!['slot_id'] ==
                                                   slot['slot_id'];
-                                              return GestureDetector(
-                                                onTap: () {
-                                                  setS(() {
-                                                    selected[pid]!['slot_id'] =
-                                                        slot['slot_id']!;
-                                                    selected[pid]!['slot_name'] =
-                                                        slot['slot_name']!;
-                                                  });
-                                                },
-                                                child: Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 6,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color:
-                                                        isSelectedSlot
-                                                            ? _primary
-                                                            : _surface,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          8,
-                                                        ),
-                                                    border: Border.all(
-                                                      color:
-                                                          isSelectedSlot
-                                                              ? _primary
-                                                              : _border,
-                                                      width:
-                                                          isSelectedSlot
-                                                              ? 1.5
-                                                              : 1,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    slot['slot_name'] ?? '',
-                                                    style: TextStyle(
-                                                      fontSize: 13,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color:
-                                                          isSelectedSlot
-                                                              ? _white
-                                                              : _inkLight,
-                                                    ),
-                                                  ),
+                                          return GestureDetector(
+                                            onTap: () {
+                                              setS(() {
+                                                selected[pid]!['slot_id'] =
+                                                slot['slot_id']!;
+                                                selected[pid]!['slot_name'] =
+                                                slot['slot_name']!;
+                                              });
+                                            },
+                                            child: Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 6,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color:
+                                                isSelectedSlot
+                                                    ? _primary
+                                                    : _surface,
+                                                borderRadius:
+                                                BorderRadius.circular(
+                                                  8,
                                                 ),
-                                              );
-                                            }).toList(),
+                                                border: Border.all(
+                                                  color:
+                                                  isSelectedSlot
+                                                      ? _primary
+                                                      : _border,
+                                                  width:
+                                                  isSelectedSlot
+                                                      ? 1.5
+                                                      : 1,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                slot['slot_name'] ?? '',
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight:
+                                                  FontWeight.w600,
+                                                  color:
+                                                  isSelectedSlot
+                                                      ? _white
+                                                      : _inkLight,
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }).toList(),
                                       );
                                     },
                                   ),
@@ -1582,551 +1589,551 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
               maxChildSize: 0.97,
               builder:
                   (_, scrollCtrl) => Container(
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFF2F4FA),
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(24),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF2F4FA),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(24),
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      decoration: const BoxDecoration(
+                        color: _white,
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(24),
+                        ),
                       ),
-                    ),
-                    child: Column(
-                      children: [
-                        Container(
-                          decoration: const BoxDecoration(
-                            color: _white,
-                            borderRadius: BorderRadius.vertical(
-                              top: Radius.circular(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(height: 10),
+                          Container(
+                            width: 40,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: _border,
+                              borderRadius: BorderRadius.circular(2),
                             ),
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(height: 10),
-                              Container(
-                                width: 40,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: _border,
-                                  borderRadius: BorderRadius.circular(2),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              16,
+                              10,
+                              8,
+                              8,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    gradient: const LinearGradient(
+                                      colors: [
+                                        Color(0xFF3B6FFF),
+                                        Color(0xFF6C4EFF),
+                                      ],
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                    ),
+                                    borderRadius: BorderRadius.circular(11),
+                                  ),
+                                  child: const Icon(
+                                    Icons.add_shopping_cart_rounded,
+                                    size: 17,
+                                    color: _white,
+                                  ),
                                 ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  10,
-                                  8,
-                                  8,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        gradient: const LinearGradient(
-                                          colors: [
-                                            Color(0xFF3B6FFF),
-                                            Color(0xFF6C4EFF),
-                                          ],
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Add Items',
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                          color: _ink,
                                         ),
-                                        borderRadius: BorderRadius.circular(11),
                                       ),
-                                      child: const Icon(
-                                        Icons.add_shopping_cart_rounded,
-                                        size: 17,
-                                        color: _white,
+                                      Text(
+                                        widget.guoruId,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          color: _inkLight,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (selected.isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _accent.withOpacity(0.12),
+                                      borderRadius: BorderRadius.circular(
+                                        20,
+                                      ),
+                                      border: Border.all(
+                                        color: _accent.withOpacity(0.3),
                                       ),
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Text(
-                                            'Add Items',
-                                            style: TextStyle(
-                                              fontSize: 20,
-                                              fontWeight: FontWeight.w800,
-                                              color: _ink,
-                                            ),
-                                          ),
-                                          Text(
-                                            widget.guoruId,
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                              color: _inkLight,
-                                            ),
-                                          ),
-                                        ],
+                                    child: Text(
+                                      '${selected.length} selected',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: _accent,
                                       ),
                                     ),
-                                    if (selected.isNotEmpty)
-                                      Container(
-                                        margin: const EdgeInsets.only(right: 6),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 10,
-                                          vertical: 4,
+                                  ),
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    color: _inkLight,
+                                  ),
+                                  onPressed: () => Navigator.pop(ctx),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              16,
+                              0,
+                              16,
+                              4,
+                            ),
+                            child: Row(
+                              children: [
+                                _sourceChip('Regular', 'spu', source, (v) {
+                                  setS(() => source = v);
+                                  doSearch();
+                                }),
+                                const SizedBox(width: 6),
+                                _sourceChip('Deals', 'offers', source, (v) {
+                                  setS(() => source = v);
+                                  doSearch();
+                                }),
+                                const SizedBox(width: 6),
+                                _sourceChip('All', '', source, (v) {
+                                  setS(() => source = v);
+                                  doSearch();
+                                }),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              16,
+                              6,
+                              16,
+                              12,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: SizedBox(
+                                    height: 40,
+                                    child: TextField(
+                                      controller: _addItemSearchCtrl,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        color: _ink,
+                                      ),
+                                      textInputAction:
+                                      TextInputAction.search,
+                                      onChanged: (v) => searchTerm = v,
+                                      onSubmitted: (_) => doSearch(),
+                                      decoration: InputDecoration(
+                                        hintText: 'Search product name…',
+                                        hintStyle: const TextStyle(
+                                          color: _inkLight,
+                                          fontSize: 15,
                                         ),
-                                        decoration: BoxDecoration(
-                                          color: _accent.withOpacity(0.12),
-                                          borderRadius: BorderRadius.circular(
-                                            20,
+                                        prefixIcon: const Icon(
+                                          Icons.search_rounded,
+                                          size: 18,
+                                          color: _inkLight,
+                                        ),
+                                        suffixIcon:
+                                        searchTerm.isNotEmpty
+                                            ? IconButton(
+                                          padding: EdgeInsets.zero,
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 16,
+                                            color: _inkLight,
                                           ),
-                                          border: Border.all(
-                                            color: _accent.withOpacity(0.3),
+                                          onPressed: () {
+                                            _addItemSearchCtrl
+                                                .clear();
+                                            setS(
+                                                  () => searchTerm = '',
+                                            );
+                                            doSearch();
+                                          },
+                                        )
+                                            : null,
+                                        filled: true,
+                                        fillColor: _surface,
+                                        isDense: true,
+                                        contentPadding:
+                                        const EdgeInsets.symmetric(
+                                          vertical: 0,
+                                        ),
+                                        border: OutlineInputBorder(
+                                          borderRadius:
+                                          BorderRadius.circular(10),
+                                          borderSide: const BorderSide(
+                                            color: _border,
                                           ),
                                         ),
-                                        child: Text(
-                                          '${selected.length} selected',
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius:
+                                          BorderRadius.circular(10),
+                                          borderSide: const BorderSide(
+                                            color: _border,
+                                          ),
+                                        ),
+                                        focusedBorder: OutlineInputBorder(
+                                          borderRadius:
+                                          BorderRadius.circular(10),
+                                          borderSide: BorderSide(
                                             color: _accent,
                                           ),
                                         ),
                                       ),
-                                    IconButton(
-                                      icon: const Icon(
-                                        Icons.close_rounded,
-                                        color: _inkLight,
-                                      ),
-                                      onPressed: () => Navigator.pop(ctx),
                                     ),
-                                  ],
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  0,
-                                  16,
-                                  4,
-                                ),
-                                child: Row(
-                                  children: [
-                                    _sourceChip('Regular', 'spu', source, (v) {
-                                      setS(() => source = v);
-                                      doSearch();
-                                    }),
-                                    const SizedBox(width: 6),
-                                    _sourceChip('Deals', 'offers', source, (v) {
-                                      setS(() => source = v);
-                                      doSearch();
-                                    }),
-                                    const SizedBox(width: 6),
-                                    _sourceChip('All', '', source, (v) {
-                                      setS(() => source = v);
-                                      doSearch();
-                                    }),
-                                  ],
-                                ),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  6,
-                                  16,
-                                  12,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: SizedBox(
-                                        height: 40,
-                                        child: TextField(
-                                          controller: _addItemSearchCtrl,
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            color: _ink,
-                                          ),
-                                          textInputAction:
-                                              TextInputAction.search,
-                                          onChanged: (v) => searchTerm = v,
-                                          onSubmitted: (_) => doSearch(),
-                                          decoration: InputDecoration(
-                                            hintText: 'Search product name…',
-                                            hintStyle: const TextStyle(
-                                              color: _inkLight,
-                                              fontSize: 15,
-                                            ),
-                                            prefixIcon: const Icon(
-                                              Icons.search_rounded,
-                                              size: 18,
-                                              color: _inkLight,
-                                            ),
-                                            suffixIcon:
-                                                searchTerm.isNotEmpty
-                                                    ? IconButton(
-                                                      padding: EdgeInsets.zero,
-                                                      icon: const Icon(
-                                                        Icons.close_rounded,
-                                                        size: 16,
-                                                        color: _inkLight,
-                                                      ),
-                                                      onPressed: () {
-                                                        _addItemSearchCtrl
-                                                            .clear();
-                                                        setS(
-                                                          () => searchTerm = '',
-                                                        );
-                                                        doSearch();
-                                                      },
-                                                    )
-                                                    : null,
-                                            filled: true,
-                                            fillColor: _surface,
-                                            isDense: true,
-                                            contentPadding:
-                                                const EdgeInsets.symmetric(
-                                                  vertical: 0,
-                                                ),
-                                            border: OutlineInputBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                              borderSide: const BorderSide(
-                                                color: _border,
-                                              ),
-                                            ),
-                                            enabledBorder: OutlineInputBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                              borderSide: const BorderSide(
-                                                color: _border,
-                                              ),
-                                            ),
-                                            focusedBorder: OutlineInputBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(10),
-                                              borderSide: BorderSide(
-                                                color: _accent,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    SizedBox(
-                                      height: 40,
-                                      child: ElevatedButton(
-                                        onPressed:
-                                            isSearching ? null : doSearch,
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: _accent,
-                                          foregroundColor: _white,
-                                          disabledBackgroundColor: _border,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              10,
-                                            ),
-                                          ),
-                                          elevation: 0,
-                                        ),
-                                        child:
-                                            isSearching
-                                                ? const SizedBox(
-                                                  width: 14,
-                                                  height: 14,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                        color: _white,
-                                                      ),
-                                                )
-                                                : const Text(
-                                                  'Search',
-                                                  style: TextStyle(
-                                                    fontSize: 14,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Container(
-                                color: _surface,
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  7,
-                                  16,
-                                  7,
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.inventory_2_rounded,
-                                      size: 13,
-                                      color: _inkLight,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      isSearching
-                                          ? 'SEARCHING…'
-                                          : searchResults.isEmpty
-                                          ? 'NO PRODUCTS FOUND'
-                                          : 'PRODUCTS  (${totalRecords > 0 ? totalRecords : searchResults.length})',
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: _inkLight,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    // Inline pagination: < page/total >  (mirrors PlaceOrderScreen)
-                                    if (!isSearching &&
-                                        searchResults.isNotEmpty &&
-                                        totalPages > 1)
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          GestureDetector(
-                                            onTap:
-                                                page <= 1
-                                                    ? null
-                                                    : () {
-                                                      page--;
-                                                      doSearch(
-                                                        resetPage: false,
-                                                      );
-                                                    },
-                                            child: Container(
-                                              width: 26,
-                                              height: 26,
-                                              decoration: BoxDecoration(
-                                                color:
-                                                    page <= 1
-                                                        ? _white
-                                                        : _accent,
-                                                borderRadius:
-                                                    BorderRadius.circular(7),
-                                                border: Border.all(
-                                                  color: _border,
-                                                ),
-                                              ),
-                                              child: Icon(
-                                                Icons.chevron_left_rounded,
-                                                size: 17,
-                                                color:
-                                                    page <= 1
-                                                        ? _inkLight
-                                                        : _white,
-                                              ),
-                                            ),
-                                          ),
-                                          Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                            ),
-                                            child: Text(
-                                              '$page / $totalPages',
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w700,
-                                                color: _ink,
-                                              ),
-                                            ),
-                                          ),
-                                          GestureDetector(
-                                            onTap:
-                                                page >= totalPages
-                                                    ? null
-                                                    : () {
-                                                      page++;
-                                                      doSearch(
-                                                        resetPage: false,
-                                                      );
-                                                    },
-                                            child: Container(
-                                              width: 26,
-                                              height: 26,
-                                              decoration: BoxDecoration(
-                                                color:
-                                                    page >= totalPages
-                                                        ? _white
-                                                        : _accent,
-                                                borderRadius:
-                                                    BorderRadius.circular(7),
-                                                border: Border.all(
-                                                  color: _border,
-                                                ),
-                                              ),
-                                              child: Icon(
-                                                Icons.chevron_right_rounded,
-                                                size: 17,
-                                                color:
-                                                    page >= totalPages
-                                                        ? _inkLight
-                                                        : _white,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              Container(height: 1, color: _border),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child:
-                              isSearching
-                                  ? const Center(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        CircularProgressIndicator(
-                                          color: _accent,
-                                        ),
-                                        SizedBox(height: 12),
-                                        Text(
-                                          'Loading products…',
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            color: _inkLight,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                  : searchResults.isEmpty
-                                  ? Center(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: const [
-                                        Icon(
-                                          Icons.search_off_rounded,
-                                          size: 44,
-                                          color: Color(0xFFE4E8F0),
-                                        ),
-                                        SizedBox(height: 10),
-                                        Text(
-                                          'No products found',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            color: _inkLight,
-                                          ),
-                                        ),
-                                        SizedBox(height: 4),
-                                        Text(
-                                          'Try a different search term',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: _inkLight,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                  : ListView.builder(
-                                    controller: scrollCtrl,
-                                    padding: const EdgeInsets.fromLTRB(
-                                      14,
-                                      10,
-                                      14,
-                                      100,
-                                    ),
-                                    itemCount: searchResults.length,
-                                    itemBuilder:
-                                        (_, i) =>
-                                            _productCard(searchResults[i]),
                                   ),
-                        ),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: _white,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.06),
-                                blurRadius: 8,
-                                offset: const Offset(0, -2),
-                              ),
-                            ],
-                          ),
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      selected.isEmpty
-                                          ? 'Tap + to select products'
-                                          : '${selected.length} item${selected.length == 1 ? '' : 's'} selected',
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  height: 40,
+                                  child: ElevatedButton(
+                                    onPressed:
+                                    isSearching ? null : doSearch,
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: _accent,
+                                      foregroundColor: _white,
+                                      disabledBackgroundColor: _border,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(
+                                          10,
+                                        ),
+                                      ),
+                                      elevation: 0,
+                                    ),
+                                    child:
+                                    isSearching
+                                        ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child:
+                                      CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: _white,
+                                      ),
+                                    )
+                                        : const Text(
+                                      'Search',
                                       style: TextStyle(
                                         fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color:
-                                            selected.isEmpty ? _inkLight : _ink,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
-                                    if (selected.isNotEmpty) ...[
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        selected.values
-                                            .map(
-                                              (p) =>
-                                                  p['display_name'] ??
-                                                  p['product_name'] ??
-                                                  '',
-                                            )
-                                            .join(', '),
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: _inkLight,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            color: _surface,
+                            padding: const EdgeInsets.fromLTRB(
+                              16,
+                              7,
+                              16,
+                              7,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.inventory_2_rounded,
+                                  size: 13,
+                                  color: _inkLight,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isSearching
+                                      ? 'SEARCHING…'
+                                      : searchResults.isEmpty
+                                      ? 'NO PRODUCTS FOUND'
+                                      : 'PRODUCTS  (${totalRecords > 0 ? totalRecords : searchResults.length})',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: _inkLight,
+                                  ),
+                                ),
+                                const Spacer(),
+                                // Inline pagination: < page/total >  (mirrors PlaceOrderScreen)
+                                if (!isSearching &&
+                                    searchResults.isNotEmpty &&
+                                    totalPages > 1)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      GestureDetector(
+                                        onTap:
+                                        page <= 1
+                                            ? null
+                                            : () {
+                                          page--;
+                                          doSearch(
+                                            resetPage: false,
+                                          );
+                                        },
+                                        child: Container(
+                                          width: 26,
+                                          height: 26,
+                                          decoration: BoxDecoration(
+                                            color:
+                                            page <= 1
+                                                ? _white
+                                                : _accent,
+                                            borderRadius:
+                                            BorderRadius.circular(7),
+                                            border: Border.all(
+                                              color: _border,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            Icons.chevron_left_rounded,
+                                            size: 17,
+                                            color:
+                                            page <= 1
+                                                ? _inkLight
+                                                : _white,
+                                          ),
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        child: Text(
+                                          '$page / $totalPages',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: _ink,
+                                          ),
+                                        ),
+                                      ),
+                                      GestureDetector(
+                                        onTap:
+                                        page >= totalPages
+                                            ? null
+                                            : () {
+                                          page++;
+                                          doSearch(
+                                            resetPage: false,
+                                          );
+                                        },
+                                        child: Container(
+                                          width: 26,
+                                          height: 26,
+                                          decoration: BoxDecoration(
+                                            color:
+                                            page >= totalPages
+                                                ? _white
+                                                : _accent,
+                                            borderRadius:
+                                            BorderRadius.circular(7),
+                                            border: Border.all(
+                                              color: _border,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            Icons.chevron_right_rounded,
+                                            size: 17,
+                                            color:
+                                            page >= totalPages
+                                                ? _inkLight
+                                                : _white,
+                                          ),
+                                        ),
                                       ),
                                     ],
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              ElevatedButton.icon(
-                                onPressed: selected.isEmpty ? null : doSubmit,
-                                icon: const Icon(Icons.check_rounded, size: 16),
-                                label: Text(
-                                  selected.isEmpty
-                                      ? 'Add Items'
-                                      : 'Confirm  ${selected.length}',
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
                                   ),
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: _accent,
-                                  foregroundColor: _white,
-                                  disabledBackgroundColor: _border,
-                                  disabledForegroundColor: _inkLight,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 13,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  elevation: 0,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                          Container(height: 1, color: _border),
+                        ],
+                      ),
                     ),
-                  ),
+                    Expanded(
+                      child:
+                      isSearching
+                          ? const Center(
+                        child: Column(
+                          mainAxisAlignment:
+                          MainAxisAlignment.center,
+                          children: [
+                            CircularProgressIndicator(
+                              color: _accent,
+                            ),
+                            SizedBox(height: 12),
+                            Text(
+                              'Loading products…',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: _inkLight,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                          : searchResults.isEmpty
+                          ? Center(
+                        child: Column(
+                          mainAxisAlignment:
+                          MainAxisAlignment.center,
+                          children: const [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 44,
+                              color: Color(0xFFE4E8F0),
+                            ),
+                            SizedBox(height: 10),
+                            Text(
+                              'No products found',
+                              style: TextStyle(
+                                fontSize: 15,
+                                color: _inkLight,
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Try a different search term',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: _inkLight,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                          : ListView.builder(
+                        controller: scrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(
+                          14,
+                          10,
+                          14,
+                          100,
+                        ),
+                        itemCount: searchResults.length,
+                        itemBuilder:
+                            (_, i) =>
+                            _productCard(searchResults[i]),
+                      ),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: _white,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.06),
+                            blurRadius: 8,
+                            offset: const Offset(0, -2),
+                          ),
+                        ],
+                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  selected.isEmpty
+                                      ? 'Tap + to select products'
+                                      : '${selected.length} item${selected.length == 1 ? '' : 's'} selected',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color:
+                                    selected.isEmpty ? _inkLight : _ink,
+                                  ),
+                                ),
+                                if (selected.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    selected.values
+                                        .map(
+                                          (p) =>
+                                      p['display_name'] ??
+                                          p['product_name'] ??
+                                          '',
+                                    )
+                                        .join(', '),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: _inkLight,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          ElevatedButton.icon(
+                            onPressed: selected.isEmpty ? null : doSubmit,
+                            icon: const Icon(Icons.check_rounded, size: 16),
+                            label: Text(
+                              selected.isEmpty
+                                  ? 'Add Items'
+                                  : 'Confirm  ${selected.length}',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _accent,
+                              foregroundColor: _white,
+                              disabledBackgroundColor: _border,
+                              disabledForegroundColor: _inkLight,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 13,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              elevation: 0,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             );
           },
         );
@@ -2141,21 +2148,21 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
           .whereType<Map>()
           .map(
             (s) => {
-              'slot_id': (s['slot_id'] ?? '').toString(),
-              'slot_name': (s['slot_name'] ?? '').toString(),
-            },
-          )
+          'slot_id': (s['slot_id'] ?? '').toString(),
+          'slot_name': (s['slot_name'] ?? '').toString(),
+        },
+      )
           .toList();
     }
     return [];
   }
 
   Widget _sourceChip(
-    String label,
-    String value,
-    String current,
-    ValueChanged<String> onTap,
-  ) {
+      String label,
+      String value,
+      String current,
+      ValueChanged<String> onTap,
+      ) {
     final active = current == value;
     IconData chipIcon;
     switch (value) {
@@ -2428,7 +2435,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                           ),
                           const SizedBox(height: 12),
                           ...standardReasons.map(
-                            (reason) => RadioListTile<String>(
+                                (reason) => RadioListTile<String>(
                               title: Text(
                                 reason['label']!,
                                 style: const TextStyle(fontSize: 15),
@@ -2730,9 +2737,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                                       decoration: BoxDecoration(
                                         color: _danger.withOpacity(0.08),
                                         borderRadius:
-                                            const BorderRadius.horizontal(
-                                              left: Radius.circular(11),
-                                            ),
+                                        const BorderRadius.horizontal(
+                                          left: Radius.circular(11),
+                                        ),
                                       ),
                                       child: const Icon(
                                         Icons.remove_rounded,
@@ -2779,9 +2786,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                                       decoration: BoxDecoration(
                                         color: _success.withOpacity(0.08),
                                         borderRadius:
-                                            const BorderRadius.horizontal(
-                                              right: Radius.circular(11),
-                                            ),
+                                        const BorderRadius.horizontal(
+                                          right: Radius.circular(11),
+                                        ),
                                       ),
                                       child: const Icon(
                                         Icons.add_rounded,
@@ -2808,41 +2815,41 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                             spacing: 8,
                             runSpacing: 8,
                             children:
-                                slots.map((s) {
-                                  final active = s['id'] == slotId;
-                                  return GestureDetector(
-                                    onTap:
-                                        () => setS(() {
-                                          slotId = s['id']!;
-                                          slotName = s['name']!;
-                                        }),
-                                    child: AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 150,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 9,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: active ? _accent : _surface,
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: active ? _accent : _border,
-                                          width: active ? 1.5 : 1,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        s['name']!,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: active ? _white : _inkLight,
-                                        ),
-                                      ),
+                            slots.map((s) {
+                              final active = s['id'] == slotId;
+                              return GestureDetector(
+                                onTap:
+                                    () => setS(() {
+                                  slotId = s['id']!;
+                                  slotName = s['name']!;
+                                }),
+                                child: AnimatedContainer(
+                                  duration: const Duration(
+                                    milliseconds: 150,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 9,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: active ? _accent : _surface,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: active ? _accent : _border,
+                                      width: active ? 1.5 : 1,
                                     ),
-                                  );
-                                }).toList(),
+                                  ),
+                                  child: Text(
+                                    s['name']!,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: active ? _white : _inkLight,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
                           ),
                         ],
                       ),
@@ -2905,11 +2912,11 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
       appBar: _buildAppBar(),
 
       body:
-          _isLoading
-              ? const Center(child: CircularProgressIndicator(color: _accent))
-              : _errorMessage.isNotEmpty
-              ? _buildError()
-              : _buildContent(),
+      _isLoading
+          ? const Center(child: CircularProgressIndicator(color: _accent))
+          : _errorMessage.isNotEmpty
+          ? _buildError()
+          : _buildContent(),
     );
   }
 
@@ -3059,10 +3066,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   Widget _buildContent() {
     final d = _detail!;
     final allIds =
-        d.items
-            .where((i) => !i.isCanceled && !i.isApprovedOk)
-            .map((i) => i.changeLogId)
-            .toList();
+    d.items
+        .where((i) => !i.isCanceled && !i.isApprovedOk)
+        .map((i) => i.changeLogId)
+        .toList();
 
     return Column(
       children: [
@@ -3093,7 +3100,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
 
   Widget _buildBulkBar(OrderDetail d, List<String> allIds) {
     final activeItems =
-        d.items.where((i) => !i.isCanceled && !i.isApprovedOk).toList();
+    d.items.where((i) => !i.isCanceled && !i.isApprovedOk).toList();
     final selectableIds = activeItems.map((i) => i.changeLogId).toSet();
     final allSelected =
         selectableIds.isNotEmpty && selectableIds.every(_selectedIds.contains);
@@ -3127,13 +3134,13 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                     ),
                   ),
                   child:
-                      allSelected
-                          ? const Icon(
-                            Icons.check_rounded,
-                            size: 14,
-                            color: _white,
-                          )
-                          : null,
+                  allSelected
+                      ? const Icon(
+                    Icons.check_rounded,
+                    size: 14,
+                    color: _white,
+                  )
+                      : null,
                 ),
                 const SizedBox(width: 8),
                 Flexible(
@@ -3158,61 +3165,61 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
         Row(
           mainAxisSize: MainAxisSize.min,
           children:
-              _selectedIds.isNotEmpty
-                  ? [
-                    _bulkIconBtn(
-                      icon: Icons.check_circle_rounded,
-                      color: _success,
-                      tooltip:
-                          d.blockActionsForDeliveryPerson
-                              ? 'Assign a delivery person first'
-                              : 'Approve',
-                      onTap:
-                          d.blockActionsForDeliveryPerson
-                              ? null
-                              : () => _confirmApprove(_selectedIds.toList()),
-                    ),
-                    const SizedBox(width: 8),
-                    _bulkIconBtn(
-                      icon: Icons.cancel_rounded,
-                      color: _danger,
-                      tooltip:
-                          d.blockActionsForDeliveryPerson
-                              ? 'Assign a delivery person first'
-                              : 'Reject',
-                      onTap:
-                          d.blockActionsForDeliveryPerson
-                              ? null
-                              : () => _confirmReject(_selectedIds.toList()),
-                    ),
-                  ]
-                  : [
-                    _bulkIconBtn(
-                      icon: Icons.done_all_rounded,
-                      color: _success,
-                      tooltip:
-                          d.blockActionsForDeliveryPerson
-                              ? 'Assign a delivery person first'
-                              : 'Approve All',
-                      onTap:
-                          (allIds.isEmpty || d.blockActionsForDeliveryPerson)
-                              ? null
-                              : () => _confirmApprove(allIds),
-                    ),
-                    const SizedBox(width: 8),
-                    _bulkIconBtn(
-                      icon: Icons.remove_done_rounded,
-                      color: _danger,
-                      tooltip:
-                          d.blockActionsForDeliveryPerson
-                              ? 'Assign a delivery person first'
-                              : 'Reject All',
-                      onTap:
-                          (allIds.isEmpty || d.blockActionsForDeliveryPerson)
-                              ? null
-                              : () => _confirmReject(allIds),
-                    ),
-                  ],
+          _selectedIds.isNotEmpty
+              ? [
+            _bulkIconBtn(
+              icon: Icons.check_circle_rounded,
+              color: _success,
+              tooltip:
+              d.blockActionsForDeliveryPerson
+                  ? 'Assign a delivery person first'
+                  : 'Approve',
+              onTap:
+              d.blockActionsForDeliveryPerson
+                  ? null
+                  : () => _confirmApprove(_selectedIds.toList()),
+            ),
+            const SizedBox(width: 8),
+            _bulkIconBtn(
+              icon: Icons.cancel_rounded,
+              color: _danger,
+              tooltip:
+              d.blockActionsForDeliveryPerson
+                  ? 'Assign a delivery person first'
+                  : 'Reject',
+              onTap:
+              d.blockActionsForDeliveryPerson
+                  ? null
+                  : () => _confirmReject(_selectedIds.toList()),
+            ),
+          ]
+              : [
+            _bulkIconBtn(
+              icon: Icons.done_all_rounded,
+              color: _success,
+              tooltip:
+              d.blockActionsForDeliveryPerson
+                  ? 'Assign a delivery person first'
+                  : 'Approve All',
+              onTap:
+              (allIds.isEmpty || d.blockActionsForDeliveryPerson)
+                  ? null
+                  : () => _confirmApprove(allIds),
+            ),
+            const SizedBox(width: 8),
+            _bulkIconBtn(
+              icon: Icons.remove_done_rounded,
+              color: _danger,
+              tooltip:
+              d.blockActionsForDeliveryPerson
+                  ? 'Assign a delivery person first'
+                  : 'Reject All',
+              onTap:
+              (allIds.isEmpty || d.blockActionsForDeliveryPerson)
+                  ? null
+                  : () => _confirmReject(allIds),
+            ),
+          ],
         ),
       ],
     );
@@ -3335,9 +3342,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                         : Icons.close_rounded,
                     size: 15,
                     color:
-                        d.paymentStatus.toLowerCase() == 'paid'
-                            ? const Color(0xFF6EE7B7)
-                            : const Color(0xFFFCA5A5),
+                    d.paymentStatus.toLowerCase() == 'paid'
+                        ? const Color(0xFF6EE7B7)
+                        : const Color(0xFFFCA5A5),
                   ),
                 ],
               ),
@@ -3369,6 +3376,21 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   }
 
   Widget _buildInfoCard(OrderDetail d) {
+    // When an order is canceled, the order-level assigned_delivery_person_*
+    // and delivery_cluster_name fields come back blank from the API even
+    // though the items still carry what was assigned before cancellation —
+    // fall back to the first item's values so the info isn't just dropped,
+    // and grey it out to signal it no longer applies.
+    final firstItem = d.items.isNotEmpty ? d.items.first : null;
+    final deliveryPersonName =
+    d.assignedDeliveryPersonName.isNotEmpty
+        ? d.assignedDeliveryPersonName
+        : (d.isCanceled ? (firstItem?.assignedDeliveryPersonName ?? '') : '');
+    final deliveryClusterName =
+    d.deliveryClusterName.isNotEmpty
+        ? d.deliveryClusterName
+        : (d.isCanceled ? (firstItem?.deliveryClusterName ?? '') : '');
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -3435,11 +3457,19 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
           _infoRowPayment(d.paymentStatus, d.paymentMode, d.transactionId),
           if (d.tripName.isNotEmpty)
             _infoRow(Icons.alt_route_rounded, 'Trip', d.tripName),
-          if (d.assignedDeliveryPersonName.isNotEmpty)
+          if (deliveryPersonName.isNotEmpty)
             _infoRow(
               Icons.local_shipping_rounded,
               'Delivery Person',
-              d.assignedDeliveryPersonName,
+              deliveryPersonName,
+              muted: d.isCanceled,
+            ),
+          if (deliveryClusterName.isNotEmpty)
+            _infoRow(
+              Icons.map_rounded,
+              'Delivery Cluster',
+              deliveryClusterName,
+              muted: d.isCanceled,
             ),
         ],
       ),
@@ -3447,10 +3477,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   }
 
   Widget _infoRowPayment(
-    String paymentStatus,
-    String paymentMode,
-    String transactionId,
-  ) {
+      String paymentStatus,
+      String paymentMode,
+      String transactionId,
+      ) {
     final isPaid = paymentStatus.toLowerCase() == 'paid';
     // Colour is driven by payment mode (POD vs Online Payment); label still reflects paid/unpaid.
     final color = paymentModeColorFor(paymentMode);
@@ -3547,21 +3577,28 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
     return ('*' * hideCount) + value.substring(hideCount);
   }
 
-  Widget _infoRow(IconData icon, String label, String value) {
+  Widget _infoRow(
+      IconData icon,
+      String label,
+      String value, {
+        bool muted = false,
+      }) {
+    final color = muted ? _disabledGrey : _inkLight;
+    final valueColor = muted ? _disabledGrey : _ink;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 15, color: _inkLight),
+          Icon(icon, size: 15, color: color),
           const SizedBox(width: 8),
           SizedBox(
             width: 90,
             child: Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
-                color: _inkLight,
+                color: color,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -3569,10 +3606,11 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
           Expanded(
             child: Text(
               value.isEmpty ? '—' : value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
-                color: _ink,
+                color: valueColor,
                 fontWeight: FontWeight.w500,
+                fontStyle: muted ? FontStyle.italic : FontStyle.normal,
               ),
             ),
           ),
@@ -3670,17 +3708,17 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
 
     return GestureDetector(
       onTap:
-          selectable
-              ? () {
-                setState(() {
-                  if (isSelected) {
-                    _selectedIds.remove(item.changeLogId);
-                  } else {
-                    _selectedIds.add(item.changeLogId);
-                  }
-                });
-              }
-              : null,
+      selectable
+          ? () {
+        setState(() {
+          if (isSelected) {
+            _selectedIds.remove(item.changeLogId);
+          } else {
+            _selectedIds.add(item.changeLogId);
+          }
+        });
+      }
+          : null,
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
@@ -3688,9 +3726,9 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color:
-                isSelected
-                    ? _primary.withOpacity(0.4)
-                    : (item.isCanceled ? _danger.withOpacity(0.3) : _border),
+            isSelected
+                ? _primary.withOpacity(0.4)
+                : (item.isCanceled ? _danger.withOpacity(0.3) : _border),
             width: isSelected ? 1.5 : (item.isCanceled ? 1.5 : 1),
           ),
         ),
@@ -3717,13 +3755,13 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                         ),
                       ),
                       child:
-                          isSelected
-                              ? const Icon(
-                                Icons.check_rounded,
-                                size: 12,
-                                color: _white,
-                              )
-                              : null,
+                      isSelected
+                          ? const Icon(
+                        Icons.check_rounded,
+                        size: 12,
+                        color: _white,
+                      )
+                          : null,
                     ),
                   Expanded(
                     child: Column(
@@ -3735,19 +3773,19 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                               context: context,
                               builder:
                                   (BuildContext dialogContext) => AlertDialog(
-                                    backgroundColor: _white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(16),
-                                    ),
-                                    content: Text(
-                                      item.productName,
-                                      style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w700,
-                                        color: _ink,
-                                      ),
-                                    ),
+                                backgroundColor: _white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                content: Text(
+                                  item.productName,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: _ink,
                                   ),
+                                ),
+                              ),
                             );
                           },
                           child: Text(
@@ -3898,10 +3936,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                             _iconActionBtn(
                               Icons.edit_rounded,
                               _accent,
-                              () => _showEditDialog(item),
+                                  () => _showEditDialog(item),
                               'Edit',
                               disabled:
-                                  item.isAwaitingDeliveryApproval &&
+                              item.isAwaitingDeliveryApproval &&
                                   d.blockActionsForDeliveryPerson,
                             ),
                           if (item.canEdit &&
@@ -3911,10 +3949,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                             _iconActionBtn(
                               Icons.check_circle_rounded,
                               _success,
-                              () => _confirmApprove([item.changeLogId]),
+                                  () => _confirmApprove([item.changeLogId]),
                               'Approve',
                               disabled:
-                                  item.isAwaitingDeliveryApproval &&
+                              item.isAwaitingDeliveryApproval &&
                                   d.blockActionsForDeliveryPerson,
                             ),
                           if (item.canApprove && item.canReject)
@@ -3923,10 +3961,10 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                             _iconActionBtn(
                               Icons.cancel_rounded,
                               _danger,
-                              () => _confirmReject([item.changeLogId]),
+                                  () => _confirmReject([item.changeLogId]),
                               'Reject',
                               disabled:
-                                  item.isAwaitingDeliveryApproval &&
+                              item.isAwaitingDeliveryApproval &&
                                   d.blockActionsForDeliveryPerson,
                             ),
                         ],
@@ -4101,7 +4139,7 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
           final isLast = index == steps.length - 1;
           final dotColor = step.completed ? _success : _border;
           final lineColor =
-              step.completed ? _success.withOpacity(0.4) : _border;
+          step.completed ? _success.withOpacity(0.4) : _border;
 
           return IntrinsicHeight(
             child: Row(
@@ -4122,13 +4160,13 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                           border: Border.all(color: dotColor, width: 2),
                         ),
                         child:
-                            step.completed
-                                ? const Icon(
-                                  Icons.check_rounded,
-                                  size: 8,
-                                  color: _white,
-                                )
-                                : null,
+                        step.completed
+                            ? const Icon(
+                          Icons.check_rounded,
+                          size: 8,
+                          color: _white,
+                        )
+                            : null,
                       ),
                       if (!isLast)
                         Expanded(
@@ -4208,8 +4246,8 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
                               const SizedBox(width: 3),
                               Text(
                                 step.orderPaymentMode.isNotEmpty &&
-                                        step.orderPaymentMode !=
-                                            step.paymentMode
+                                    step.orderPaymentMode !=
+                                        step.paymentMode
                                     ? '${step.paymentMode} (ordered as ${step.orderPaymentMode})'
                                     : step.paymentMode,
                                 style: const TextStyle(
@@ -4234,11 +4272,11 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   }
 
   Widget _statCell(
-    String label,
-    String value,
-    Color valueColor, {
-    CrossAxisAlignment align = CrossAxisAlignment.start,
-  }) {
+      String label,
+      String value,
+      Color valueColor, {
+        CrossAxisAlignment align = CrossAxisAlignment.start,
+      }) {
     return Column(
       crossAxisAlignment: align,
       children: [
@@ -4264,12 +4302,12 @@ class _LiveOrderDetailScreenState extends State<LiveOrderDetailScreen> {
   }
 
   Widget _iconActionBtn(
-    IconData icon,
-    Color color,
-    VoidCallback onTap,
-    String tooltip, {
-    bool disabled = false,
-  }) {
+      IconData icon,
+      Color color,
+      VoidCallback onTap,
+      String tooltip, {
+        bool disabled = false,
+      }) {
     final enabled = !disabled && !_isActing;
     return Tooltip(
       message: disabled ? 'Assign a delivery person first' : tooltip,
@@ -4351,12 +4389,12 @@ class _WhatsAppIconPainter extends CustomPainter {
     );
 
     final fg =
-        Paint()
-          ..color = const Color(0xFFFFFFFF)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = size.width * 0.09
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
+    Paint()
+      ..color = const Color(0xFFFFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.09
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
 
     // Simplified phone-in-bubble outline
     final path = Path();
@@ -4368,10 +4406,10 @@ class _WhatsAppIconPainter extends CustomPainter {
 
     // Tail
     final tail =
-        Path()
-          ..moveTo(cx - r * 0.3, cy + r * 0.85)
-          ..lineTo(cx - r * 0.9, cy + r * 1.4)
-          ..lineTo(cx + r * 0.2, cy + r * 0.95);
+    Path()
+      ..moveTo(cx - r * 0.3, cy + r * 0.85)
+      ..lineTo(cx - r * 0.9, cy + r * 1.4)
+      ..lineTo(cx + r * 0.2, cy + r * 0.95);
     canvas.drawPath(
       tail,
       fg
@@ -4389,26 +4427,26 @@ class _WhatsAppIconPainter extends CustomPainter {
 
     // Phone handset icon inside bubble
     final phone =
-        Paint()
-          ..color = const Color(0xFFFFFFFF)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = size.width * 0.08
-          ..strokeCap = StrokeCap.round;
+    Paint()
+      ..color = const Color(0xFFFFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = size.width * 0.08
+      ..strokeCap = StrokeCap.round;
     final phonePath =
-        Path()
-          ..moveTo(cx - r * 0.45, cy - r * 0.6)
-          ..quadraticBezierTo(
-            cx - r * 0.6,
-            cy - r * 0.1,
-            cx - r * 0.1,
-            cy + r * 0.15,
-          )
-          ..quadraticBezierTo(
-            cx + r * 0.3,
-            cy + r * 0.5,
-            cx + r * 0.55,
-            cy + r * 0.3,
-          );
+    Path()
+      ..moveTo(cx - r * 0.45, cy - r * 0.6)
+      ..quadraticBezierTo(
+        cx - r * 0.6,
+        cy - r * 0.1,
+        cx - r * 0.1,
+        cy + r * 0.15,
+      )
+      ..quadraticBezierTo(
+        cx + r * 0.3,
+        cy + r * 0.5,
+        cx + r * 0.55,
+        cy + r * 0.3,
+      );
     canvas.drawPath(phonePath, phone);
   }
 

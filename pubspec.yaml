@@ -21,7 +21,7 @@ dependencies:
   unique_device_identifier: ^2.0.4  # For device ID
   # State Management
   provider: ^6.1.2
-  font_awesome_flutter: ^10.7.0
+  font_awesome_flutter: ^11.0.0
   # Image Picker
   image_picker: ^1.0.4
 
