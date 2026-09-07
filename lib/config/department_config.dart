@@ -334,12 +334,12 @@ class DepartmentConfig {
       badgeColor: Color(0xFF0EA5E9),
       pages: [
         DeptPageConfig(
-          id: 'stock_entry',
-          moduleTag: 'stock_entry_crista',
-          icon: Icons.inventory_2_rounded,
-          title: 'Stock Entry',
-          subtitle: 'Record & manage stock movements',
-          gradientColors: [Color(0xFF0EA5E9), Color(0xFF0369A1)],
+          id: 'pre_orders',
+          moduleTag: 'pre_orders_crista',
+          icon: Icons.event_note_rounded,
+          title: 'PreOrders',
+          subtitle: 'View & manage upcoming pre-orders',
+          gradientColors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
         ),
         DeptPageConfig(
           id: 'live_orders',
@@ -348,24 +348,6 @@ class DepartmentConfig {
           title: 'Live Orders',
           subtitle: 'Track & manage real-time orders',
           gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
-        ),
-        // ── NEW MANAGE TRIPS ─────────────────────────────────────────────────
-        DeptPageConfig(
-          id: 'manage_trip',
-          moduleTag: 'manage_trip_crista',
-          icon: Icons.local_shipping_rounded,
-          title: 'Manage Trips',
-          subtitle: 'Plan & track delivery trips',
-          gradientColors: [Color(0xFF0EA5E9), Color(0xFF0369A1)],
-        ),
-        // ── NEW PRE ORDERS ───────────────────────────────────────────────────
-        DeptPageConfig(
-          id: 'pre_orders',
-          moduleTag: 'pre_orders_crista',
-          icon: Icons.event_note_rounded,
-          title: 'PreOrders',
-          subtitle: 'View & manage upcoming pre-orders',
-          gradientColors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
         ),
         DeptPageConfig(
           id: 'packing',
@@ -379,11 +361,35 @@ class DepartmentConfig {
           id: 'modifier_admin',
           moduleTag: 'modifier_admin_crista',
           icon: Icons.tune_rounded,
-          title: 'Delivery Approval',
+          title: 'Packing Approval',
           subtitle: 'Verify and approve dispatches',
           gradientColors: [Color(0xFFEC4899), Color(0xFFDB2777)],
         ),
-        // ── NEW ───────────────────────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'manage_clusters',
+          moduleTag: 'manage_trip_crista',
+          icon: Icons.workspaces_rounded,
+          title: 'Manage Clusters',
+          subtitle: 'Create & manage manual delivery clusters',
+          gradientColors: [Color(0xFF0EA5E9), Color(0xFF0369A1)],
+        ),
+        DeptPageConfig(
+          id: 'manage_deliveries',
+          moduleTag: 'manage_trip_crista',
+          icon: Icons.local_shipping_rounded,
+          title: 'Delivery Grouping',
+          subtitle: 'Assign & track eligible delivery orders',
+          gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+        ),
+        // ── NEW DELIVERY APPROVAL ────────────────────────────────────────
+        DeptPageConfig(
+          id: 'delivery_approval',
+          moduleTag: 'delivery_approval_crista',
+          icon: Icons.fact_check_rounded,
+          title: 'Delivery Approval',
+          subtitle: 'Review & approve orders for delivery',
+          gradientColors: [Color(0xFF06B6D4), Color(0xFF0891B2)],
+        ),
         DeptPageConfig(
           id: 'projection',
           moduleTag: 'projection_crista',
@@ -392,16 +398,6 @@ class DepartmentConfig {
           subtitle: 'View sales & demand projections',
           gradientColors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
         ),
-        // ── NEW QUICK DELIVERY ───────────────────────────────────────────────
-        DeptPageConfig(
-          id: 'quick_delivery',
-          moduleTag: 'quick_delivery_crista',
-          icon: Icons.delivery_dining_rounded,
-          title: 'Quick Delivery',
-          subtitle: 'Manage & dispatch deliveries quickly',
-          gradientColors: [Color(0xFFF97316), Color(0xFFEA580C)],
-        ),
-        // ── NEW PAYMENT APPROVER ─────────────────────────────────────────────
         DeptPageConfig(
           id: 'payment_approver',
           moduleTag: 'payment_approver_crista',
@@ -410,7 +406,6 @@ class DepartmentConfig {
           subtitle: 'Review & approve payment requests',
           gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
         ),
-        // ── NEW ORDER RETURN ─────────────────────────────────────────────────
         DeptPageConfig(
           id: 'order_return',
           moduleTag: 'order_return_crista',
@@ -419,7 +414,6 @@ class DepartmentConfig {
           subtitle: 'Track & manage customer order returns',
           gradientColors: [Color(0xFFEF4444), Color(0xFFB91C1C)],
         ),
-        // ── NEW MODIFIER (Change Log) ────────────────────────────────────────
         DeptPageConfig(
           id: 'modifier',
           moduleTag: 'modifier_crista',
@@ -427,6 +421,31 @@ class DepartmentConfig {
           title: 'Modifier',
           subtitle: 'View & manage product change logs',
           gradientColors: [Color(0xFF6366F1), Color(0xFF4338CA)],
+        ),
+        DeptPageConfig(
+          id: 'intra_dcm_allocation',
+          moduleTag: 'intra_dcm_allocation',
+          icon: Icons.compare_arrows_rounded,
+          title: 'Intra DCM Allocation',
+          subtitle: 'Move stock between DCMs & track handovers',
+          gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+        ),
+        DeptPageConfig(
+          id: 'stock_entry',
+          moduleTag: 'stock_entry_crista',
+          icon: Icons.inventory_2_rounded,
+          title: 'Stock Entry',
+          subtitle: 'Record & manage stock movements',
+          gradientColors: [Color(0xFF0EA5E9), Color(0xFF0369A1)],
+        ),
+        // ── NEW LINE UP ─────────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'line_up',
+          moduleTag: 'line_up_crista',
+          icon: Icons.format_list_numbered_rounded,
+          title: 'Line Up',
+          subtitle: 'Manage delivery & purchase line-up order',
+          gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
         ),
       ],
     ),

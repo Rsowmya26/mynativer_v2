@@ -4,11 +4,18 @@
 // PACKING SCREEN
 //
 // APIs used:
-//   • get_packing_history       → paginated packing list (default page size)
-//   • get_slots                 → list of delivery slots, powers the slot dropdown
-//   • PackingImageUpload.php    → multipart image upload (with ImageResizer logic)
-//   • update_packing_image_name → save uploaded image name to DB
-//   • update_packing_qty        → save packed quantity to DB
+//   • get_packing_history        → paginated packing list (default page size)
+//   • get_slots                  → list of delivery slots, powers the slot dropdown
+//   • get_orders_crossed_stage   → orders that have crossed the "Packed" stage
+//                                   (powers the "Orders" tab)
+//   • PackingImageUpload.php     → multipart image upload (with ImageResizer logic)
+//   • update_packing_image_name  → save uploaded image name to DB
+//   • update_packing_qty         → save packed quantity to DB
+//
+// Tabs:
+//   • Products → original packing workflow (filters, pack-now, image upload)
+//   • Orders   → orders that crossed the "Packed" stage, shown with the same
+//                order-card UI/colors used on the Live Orders screen
 //
 // Features:
 //   • Date picker + Slot dropdown (loaded from get_slots, auto-defaults to
@@ -27,9 +34,21 @@ import 'package:flutter/foundation.dart'; // kIsWeb
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../mixins/page_analytics_mixin.dart';
 import '../../services/api_service.dart';
 import '../../services/image_processor.dart';
+import '../../shared/stage_orders_tab.dart';
+
+// Re-export so screens that still do
+// `import '.../PackingScreen.dart' show CrossedStageOrder, ...;`
+// keep working after this code moved into the shared file.
+export '../../shared/stage_orders_tab.dart'
+    show
+        CrossedStageOrder,
+        CrossedStageOrdersSummary,
+        StageOrdersTab,
+        openOrderDetailReadOnly;
 
 // ─── Design tokens (matches OperationsDepartmentScreen palette) ──────────────
 const Color _kBg = Color(0xFFF2F4FA);
@@ -42,6 +61,9 @@ const Color _kSuccess = Color(0xFF10B981); // emerald-500
 const Color _kWarning = Color(0xFFF59E0B); // amber-500
 const Color _kDanger = Color(0xFFEF4444); // red-500
 const Color _kInfo = Color(0xFF3B82F6); // blue-500
+
+// Shared height for the date field and slot dropdown so they line up exactly.
+const double _kFilterFieldHeight = 44;
 
 // Packing image upload endpoint
 const String _kPackingImageUploadUrl =
@@ -387,7 +409,8 @@ class PackingScreen extends StatefulWidget {
   State<PackingScreen> createState() => _PackingScreenState();
 }
 
-class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
+class _PackingScreenState extends State<PackingScreen>
+    with PageAnalyticsMixin, SingleTickerProviderStateMixin {
   // ✅ ADD THIS
 
   // ✅ ADD THESE TWO OVERRIDES
@@ -426,9 +449,19 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
   String _employeeId = '';
   String _employeeName = '';
 
+  // ── Tabs: Products | Orders ─────────────────────────────────────────────
+  late final TabController _tabController;
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.indexIsChanging) return;
+      setState(
+        () {},
+      ); // refresh AppBar (pagination arrows only on Products tab)
+    });
     _loadEmployeeProfile();
     _loadSlots();
   }
@@ -438,6 +471,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
     _debounce?.cancel();
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
+    _tabController.dispose();
     super.dispose();
   }
 
@@ -722,37 +756,48 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
     return Scaffold(
       backgroundColor: _kBg,
       appBar: _buildAppBar(),
-      body: Column(
+      body: TabBarView(
+        controller: _tabController,
         children: [
-          _FilterBar(
-            selectedDate: _selectedDate,
-            slots: _slots,
-            selectedSlotId: _selectedSlotId,
-            slotsLoading: _slotsLoading,
-            packedFilter: _packedFilter,
-            searchCtrl: _searchCtrl,
-            onPickDate: _pickDate,
-            onPrevDate: _prevDate,
-            onNextDate: _nextDate,
-            onSlotChange: (v) {
-              setState(() {
-                _selectedSlotId = v;
-                _currentPage = 1;
-              });
-              _fetchEntries();
-            },
-            onFilterChange: (v) {
-              setState(() {
-                _packedFilter = v;
-                _currentPage = 1;
-              });
-              _fetchEntries();
-            },
-            onSearchChanged: _onSearchChanged,
-          ),
-          Expanded(child: _buildBody()),
+          _buildProductsTab(),
+          const StageOrdersTab(stageName: 'Packed'),
         ],
       ),
+    );
+  }
+
+  // ── Tab 1: Products (original packing workflow) ────────────────────────────
+  Widget _buildProductsTab() {
+    return Column(
+      children: [
+        _FilterBar(
+          selectedDate: _selectedDate,
+          slots: _slots,
+          selectedSlotId: _selectedSlotId,
+          slotsLoading: _slotsLoading,
+          packedFilter: _packedFilter,
+          searchCtrl: _searchCtrl,
+          onPickDate: _pickDate,
+          onPrevDate: _prevDate,
+          onNextDate: _nextDate,
+          onSlotChange: (v) {
+            setState(() {
+              _selectedSlotId = v;
+              _currentPage = 1;
+            });
+            _fetchEntries();
+          },
+          onFilterChange: (v) {
+            setState(() {
+              _packedFilter = v;
+              _currentPage = 1;
+            });
+            _fetchEntries();
+          },
+          onSearchChanged: _onSearchChanged,
+        ),
+        Expanded(child: _buildBody()),
+      ],
     );
   }
 
@@ -760,6 +805,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
     final hasPrev = _pagination.hasPrev;
     final hasNext = _pagination.hasNext;
     final totalPages = _pagination.totalPages;
+    final onProductsTab = _tabController.index == 0;
 
     return AppBar(
       backgroundColor: _kWhite,
@@ -800,7 +846,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
         ],
       ),
       actions: [
-        if (_isRefresh)
+        if (onProductsTab && _isRefresh)
           const Padding(
             padding: EdgeInsets.only(right: 8),
             child: Center(
@@ -814,7 +860,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
               ),
             ),
           ),
-        if (totalPages > 1) ...[
+        if (onProductsTab && totalPages > 1) ...[
           IconButton(
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 32),
@@ -847,8 +893,31 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
         ],
       ],
       bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(1),
-        child: Container(height: 1, color: _kBorder),
+        preferredSize: const Size.fromHeight(45),
+        child: Column(
+          children: [
+            Container(
+              color: _kWhite,
+              child: TabBar(
+                controller: _tabController,
+                labelColor: _kPrimary,
+                unselectedLabelColor: _kSubtext,
+                indicatorColor: _kPrimary,
+                indicatorWeight: 3,
+                labelStyle: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+                unselectedLabelStyle: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+                tabs: const [Tab(text: 'Products'), Tab(text: 'Orders')],
+              ),
+            ),
+            Container(height: 1, color: _kBorder),
+          ],
+        ),
       ),
     );
   }
@@ -870,6 +939,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder:
           (_, i) => _OrderCard(
+            key: ValueKey('order_${_groups[i].guoruId}'),
             group: _groups[i],
             onDetails: _viewDetails,
             onViewImage: _viewImage,
@@ -880,6 +950,7 @@ class _PackingScreenState extends State<PackingScreen> with PageAnalyticsMixin {
           ),
     );
   }
+
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -936,7 +1007,8 @@ class _FilterBar extends StatelessWidget {
       'Nov',
       'Dec',
     ];
-    return '${selectedDate.day} ${months[selectedDate.month - 1]} ${selectedDate.year}';
+    final yy = (selectedDate.year % 100).toString().padLeft(2, '0');
+    return '${selectedDate.day} ${months[selectedDate.month - 1]} $yy';
   }
 
   @override
@@ -947,169 +1019,184 @@ class _FilterBar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Row 1: Date + Session
+          // Row 1: Date + Slot — split the row 50/50 and force both fields to
+          // the same height (_kFilterFieldHeight) so they line up exactly.
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    border: Border.all(color: _kBorder),
-                    borderRadius: BorderRadius.circular(10),
-                    color: _kBg,
-                  ),
-                  child: Row(
-                    children: [
-                      // ← prev day
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          onPrevDate();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 10,
-                          ),
-                          child: const Icon(
-                            Icons.chevron_left_rounded,
-                            size: 20,
-                            color: _kPrimary,
+                flex: 1,
+                child: SizedBox(
+                  height: _kFilterFieldHeight,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      border: Border.all(color: _kBorder),
+                      borderRadius: BorderRadius.circular(10),
+                      color: _kBg,
+                    ),
+                    child: Row(
+                      children: [
+                        // ← prev day
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onPrevDate();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.chevron_left_rounded,
+                              size: 20,
+                              color: _kPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                      // Centre: calendar icon + date (tappable → date picker)
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: onPickDate,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(
-                                Icons.calendar_today_rounded,
-                                size: 15,
-                                color: _kPrimary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                _dateLabel,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: _kInk,
+                        // Centre: calendar icon + date (tappable → date picker)
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: onPickDate,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.calendar_today_rounded,
+                                  size: 15,
+                                  color: _kPrimary,
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 6),
+                                Text(
+                                  _dateLabel,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: _kInk,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      // → next day
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          onNextDate();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 10,
-                          ),
-                          child: const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 20,
-                            color: _kPrimary,
+                        // → next day
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onNextDate();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
+                              color: _kPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              // Slot dropdown (replaces the old AM/PM toggle)
-              PopupMenuButton<String>(
-                enabled: !slotsLoading,
-                onSelected: onSlotChange,
-                offset: const Offset(0, 44),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                itemBuilder: (ctx) {
-                  return [
-                    PopupMenuItem<String>(
-                      value: '',
-                      child: Text(
-                        'All Slots',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              selectedSlotId.isEmpty
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                          color: selectedSlotId.isEmpty ? _kPrimary : _kInk,
+              // Slot dropdown (replaces the old AM/PM toggle) — takes the
+              // other half of the row and matches the date field's height.
+              Expanded(
+                flex: 1,
+                child: SizedBox(
+                  height: _kFilterFieldHeight,
+                  child: PopupMenuButton<String>(
+                    enabled: !slotsLoading,
+                    onSelected: onSlotChange,
+                    offset: const Offset(0, _kFilterFieldHeight),
+                    color: _kWhite, // dropdown menu background: white
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      side: const BorderSide(color: _kBorder),
+                    ),
+                    itemBuilder: (ctx) {
+                      return [
+                        PopupMenuItem<String>(
+                          value: '',
+                          child: Text(
+                            'All Slots',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight:
+                                  selectedSlotId.isEmpty
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                              color: selectedSlotId.isEmpty ? _kPrimary : _kInk,
+                            ),
+                          ),
                         ),
+                        for (final s in slots)
+                          PopupMenuItem<String>(
+                            value: s.slotId,
+                            child: Text(
+                              '${s.slotName} (${s.startTimeFormatted} – ${s.endTimeFormatted})',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight:
+                                    selectedSlotId == s.slotId
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                color:
+                                    selectedSlotId == s.slotId
+                                        ? _kPrimary
+                                        : _kInk,
+                              ),
+                            ),
+                          ),
+                      ];
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        border: Border.all(color: _kBorder),
+                        borderRadius: BorderRadius.circular(10),
+                        color: _kBg,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          slotsLoading
+                              ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.5,
+                                  color: _kPrimary,
+                                ),
+                              )
+                              : const Icon(
+                                Icons.schedule_rounded,
+                                size: 15,
+                                color: _kPrimary,
+                              ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _selectedSlotLabel,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _kInk,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.expand_more_rounded,
+                            size: 16,
+                            color: _kSubtext,
+                          ),
+                        ],
                       ),
                     ),
-                    for (final s in slots)
-                      PopupMenuItem<String>(
-                        value: s.slotId,
-                        child: Text(
-                          '${s.slotName} (${s.startTimeFormatted} – ${s.endTimeFormatted})',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight:
-                                selectedSlotId == s.slotId
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                            color:
-                                selectedSlotId == s.slotId ? _kPrimary : _kInk,
-                          ),
-                        ),
-                      ),
-                  ];
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: _kBorder),
-                    borderRadius: BorderRadius.circular(10),
-                    color: _kBg,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      slotsLoading
-                          ? const SizedBox(
-                            width: 13,
-                            height: 13,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.5,
-                              color: _kPrimary,
-                            ),
-                          )
-                          : const Icon(
-                            Icons.schedule_rounded,
-                            size: 15,
-                            color: _kPrimary,
-                          ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _selectedSlotLabel,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _kInk,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(
-                        Icons.expand_more_rounded,
-                        size: 16,
-                        color: _kSubtext,
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -1165,35 +1252,38 @@ class _FilterBar extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          // Row 3: Packed filter chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _FilterChip(
+          // Row 3: Packed filter — equal-width rectangle cards filling the row
+          Row(
+            children: [
+              Expanded(
+                child: _FilterChip(
                   label: 'All',
                   value: 'all',
                   selected: packedFilter == 'all',
                   onTap: onFilterChange,
                 ),
-                const SizedBox(width: 6),
-                _FilterChip(
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _FilterChip(
                   label: 'Unpacked',
                   value: 'unpacked',
                   selected: packedFilter == 'unpacked',
                   onTap: onFilterChange,
                   color: _kWarning,
                 ),
-                const SizedBox(width: 6),
-                _FilterChip(
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _FilterChip(
                   label: 'Packed',
                   value: 'packed',
                   selected: packedFilter == 'packed',
                   onTap: onFilterChange,
                   color: _kSuccess,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1222,17 +1312,21 @@ class _FilterChip extends StatelessWidget {
       onTap: () => onTap(value),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected ? color.withOpacity(0.12) : _kBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: selected ? color : _kBorder),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? color : _kBorder,
+            width: selected ? 1.5 : 1,
+          ),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 12,
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w700,
             color: selected ? color : _kSubtext,
           ),
         ),
@@ -1258,6 +1352,7 @@ class _OrderCard extends StatelessWidget {
   final VoidCallback onSaved;
 
   const _OrderCard({
+    super.key,
     required this.group,
     required this.onDetails,
     required this.onViewImage,
@@ -1290,55 +1385,64 @@ class _OrderCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Order header ─────────────────────────────────────────────────
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: _kBg,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(17),
+          // ── Order header (tap → full order detail, read-only) ──────────────
+          GestureDetector(
+            onTap: () => openOrderDetailReadOnly(context, group.guoruId),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _kBg,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(17),
+                ),
+                border: Border(bottom: BorderSide(color: _kBorder)),
               ),
-              border: Border(bottom: BorderSide(color: _kBorder)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        group.userName,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: _kInk,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          group.userName,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: _kInk,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        group.userId.length > 5
-                            ? group.userId.substring(5)
-                            : group.userId,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: _kSubtext,
+                        const SizedBox(height: 2),
+                        Text(
+                          group.userId.length > 5
+                              ? group.userId.substring(5)
+                              : group.userId,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: _kSubtext,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                _Badge(
-                  label:
-                      '${group.itemsCount} item${group.itemsCount == 1 ? '' : 's'}',
-                  color: _kInfo,
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  _Badge(
+                    label:
+                        '${group.itemsCount} item${group.itemsCount == 1 ? '' : 's'}',
+                    color: _kInfo,
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: _kSubtext,
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -1346,6 +1450,7 @@ class _OrderCard extends StatelessWidget {
           for (int i = 0; i < group.items.length; i++) ...[
             if (i > 0) Container(height: 1, color: _kBorder),
             _PackingItemTile(
+              key: ValueKey('item_${group.items[i].changeLogId}'),
               entry: group.items[i],
               onDetails: onDetails,
               onViewImage: onViewImage,
@@ -1372,6 +1477,7 @@ class _PackingItemTile extends StatefulWidget {
   final VoidCallback onSaved;
 
   const _PackingItemTile({
+    super.key,
     required this.entry,
     required this.onDetails,
     required this.onViewImage,
@@ -1641,13 +1747,22 @@ class _PackingItemTileState extends State<_PackingItemTile> {
       );
 
       HapticFeedback.mediumImpact();
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _statusMsg = 'Saved';
+          _statusIsError = false;
+        });
+      }
       widget.onSaved();
     } catch (e) {
-      setState(() {
-        _statusMsg = e.toString().replaceFirst('Exception: ', '');
-        _statusIsError = true;
-        _saving = false;
-      });
+      if (mounted) {
+        setState(() {
+          _statusMsg = e.toString().replaceFirst('Exception: ', '');
+          _statusIsError = true;
+          _saving = false;
+        });
+      }
     }
   }
 

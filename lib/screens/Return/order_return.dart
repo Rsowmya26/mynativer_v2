@@ -256,6 +256,8 @@ class ReturnOrder {
   final String currentStage;
   final String addedStaffId;
   final double orderReturnValue;
+  final String deliveryClusterName;
+  final bool isClustered;
   final List<ReturnItem> items;
 
   const ReturnOrder({
@@ -271,6 +273,8 @@ class ReturnOrder {
     required this.currentStage,
     this.addedStaffId = '',
     this.orderReturnValue = 0,
+    this.deliveryClusterName = '',
+    this.isClustered = false,
     required this.items,
   });
 
@@ -291,6 +295,8 @@ class ReturnOrder {
     addedStaffId: j['added_staff_id']?.toString() ?? '',
     orderReturnValue:
         double.tryParse(j['order_return_value']?.toString() ?? '') ?? 0,
+    deliveryClusterName: j['delivery_cluster_name']?.toString() ?? '',
+    isClustered: j['is_clustered'] == true,
     items:
         (j['items'] as List? ?? [])
             .whereType<Map>()
@@ -3102,7 +3108,12 @@ class _ReturnOrderCard extends StatelessWidget {
             // row under the Rate / Price columns above (same 8 + 54 + 8 + 58
             // layout as each item row) ──────────────────────────────────
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+              padding: EdgeInsets.fromLTRB(
+                14,
+                10,
+                14,
+                order.deliveryClusterName.isNotEmpty ? 4 : 14,
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -3148,6 +3159,33 @@ class _ReturnOrderCard extends StatelessWidget {
                 ],
               ),
             ),
+            // ── Delivery cluster name — shown only when the order has
+            // been assigned to a delivery cluster ───────────────────────
+            if (order.deliveryClusterName.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.local_shipping_outlined,
+                      size: 12,
+                      color: _inkLighter,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'Cluster: ${order.deliveryClusterName}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: _inkLighter,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             // ── Action buttons — adapt to the order's current stage ──────
             _buildActionRow(),
           ],

@@ -2,7 +2,9 @@
 import 'package:flutter/material.dart';
 import '../../config/department_config.dart';
 import '../LiveOrders/live_orders_list_screen.dart';
-import '../LiveOrders/manage_trip_screen.dart';
+import '../LiveOrders/manage_trip_screen.dart'; // ← ManageClustersScreen (manual clusters)
+import '../LiveOrders/assignment_list_screen.dart'; // ← AssignmentListScreen (delivery grouping/assignment)
+import '../LiveOrders/intra_dcm_allocation_screen.dart'; // ← IntraDcmAllocationScreen
 import '../PreOrders/preorders_list_screen.dart';
 import '../StockEntry/StockEntryScreen.dart';
 import '../Projection/ProjectionScreen.dart';
@@ -10,48 +12,85 @@ import '../Projection/ProjectionScreen.dart';
 import '../LiveOrders/LiveOrdersScreen.dart' hide StockEntryScreen;
 import '../Packing/PackingScreen.dart' hide StockEntryScreen;
 import '../ChangeLogApproval/ChangeLogApprovalScreen.dart';
-import '../QuickDelivery/QuickDeliveryScreen.dart';
+import '../DeliveryApproval/DeliveryApprovalScreen.dart';
 import '../Modifier/change_log_screen.dart';
 import '../Return/order_return.dart';
 import '../Payment/payment_approver.dart';
+import '../LineUp/line_up_screen.dart';
 
-class OperationsDepartmentScreen extends StatelessWidget {
+class OperationsDepartmentScreen extends StatefulWidget {
   final List<String> activeModules;
   final bool loading;
-  final Map<String, dynamic> employee; // ← NEW: required for ProjectionScreen
+  final Map<String, dynamic> employee; // Required for ProjectionScreen
 
   const OperationsDepartmentScreen({
     super.key,
     required this.activeModules,
-    required this.employee, // ← NEW
+    required this.employee,
     this.loading = false,
   });
+
+  @override
+  State<OperationsDepartmentScreen> createState() =>
+      _OperationsDepartmentScreenState();
+}
+
+class _OperationsDepartmentScreenState
+    extends State<OperationsDepartmentScreen> {
+  // Guards against duplicate Navigator.push calls from a double-tap,
+  // which is what was causing "Cannot hit test a render box that has
+  // never been laid out" and pages appearing to stop working afterward.
+  bool _isNavigating = false;
+
+  List<String> get activeModules => widget.activeModules;
+  bool get loading => widget.loading;
+  Map<String, dynamic> get employee => widget.employee;
 
   // ── Route each page-id to its screen ─────────────────────────────────────
   Widget _buildPage(BuildContext context, String pageId) {
     switch (pageId) {
       case 'stock_entry':
         return const StockEntryScreen();
+
       case 'packing':
         return const PackingScreen();
+
       case 'modifier_admin':
         return const ChangeLogApprovalScreen();
+
       case 'live_orders':
         return const LiveOrdersListScreen();
-      case 'manage_trip': // ← NEW (Manage Trips)
-        return const ManageTripScreen();
-      case 'pre_orders': // ← NEW (PreOrders)
+
+      case 'manage_clusters':
+        return const ManageClustersScreen(); // Manual cluster management
+
+      case 'manage_deliveries':
+        return const AssignmentListScreen(); // Delivery grouping / assignment
+
+      case 'delivery_approval':
+        return const DeliveryApprovalScreen();
+
+      case 'intra_dcm_allocation':
+        return const IntraDcmAllocationScreen();
+
+      case 'pre_orders':
         return PreOrdersListScreen(employee: employee);
-      case 'projection': // ← NEW ProjectionScreen
+
+      case 'projection':
         return ProjectionScreen(employee: employee);
-      case 'quick_delivery': // ← NEW
-        return const QuickDeliveryScreen();
-      case 'modifier': // ← NEW (Change Log)
+
+      case 'modifier':
         return const ChangeLogScreen();
-      case 'order_return': // ← NEW (Order Return)
+
+      case 'order_return':
         return const OrderReturnScreen();
-      case 'payment_approver': // ← NEW (Payment Approver)
+
+      case 'payment_approver':
         return const PaymentApproverScreen();
+
+      case 'line_up':
+        return const LineUpScreen();
+
       default:
         return const SizedBox.shrink();
     }
@@ -66,11 +105,21 @@ class OperationsDepartmentScreen extends StatelessWidget {
       dept: dept,
       loading: loading,
       visiblePages: visiblePages,
-      onPageTap: (pageId) {
-        Navigator.push(
+      onPageTap: (pageId) async {
+        // Ignore taps that arrive while a push is already in flight
+        // (e.g. a fast double-tap on the same card).
+        if (_isNavigating) return;
+        _isNavigating = true;
+
+        await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => _buildPage(context, pageId)),
         );
+
+        // Route has been popped back to this screen — allow taps again.
+        if (mounted) {
+          setState(() => _isNavigating = false);
+        }
       },
     );
   }

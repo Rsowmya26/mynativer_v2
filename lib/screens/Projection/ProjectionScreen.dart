@@ -5,6 +5,55 @@ import 'package:shared_preferences/shared_preferences.dart'; // Add this
 import '../../services/api_service.dart';
 import 'CommercialScreen.dart';
 
+// ─────────────────────────────────────────────────────────────────────────────
+// SLOT MODEL (mirrors PackingScreen.dart) — powers the slot dropdown, loaded
+// via the `get_slots` API, replacing the old AM/PM session toggle.
+// ─────────────────────────────────────────────────────────────────────────────
+class Slot {
+  final String id;
+  final String slotId;
+  final String slotName;
+  final String startTime;
+  final String endTime;
+  final String startTimeFormatted;
+  final String endTimeFormatted;
+
+  const Slot({
+    required this.id,
+    required this.slotId,
+    required this.slotName,
+    required this.startTime,
+    required this.endTime,
+    required this.startTimeFormatted,
+    required this.endTimeFormatted,
+  });
+
+  factory Slot.fromJson(Map<String, dynamic> j) {
+    return Slot(
+      id: j['id']?.toString() ?? '',
+      slotId: j['slot_id']?.toString() ?? '',
+      slotName: j['slot_name']?.toString() ?? '',
+      startTime: j['start_time']?.toString() ?? '',
+      endTime: j['end_time']?.toString() ?? '',
+      startTimeFormatted: j['start_time_formatted']?.toString() ?? '',
+      endTimeFormatted: j['end_time_formatted']?.toString() ?? '',
+    );
+  }
+
+  /// Minutes-since-midnight for [startTime] (HH:MM:SS), used to figure out
+  /// which slot the current time falls into.
+  int get startMinutes => _hmsToMinutes(startTime);
+  int get endMinutes => _hmsToMinutes(endTime);
+
+  static int _hmsToMinutes(String hms) {
+    final parts = hms.split(':');
+    if (parts.length < 2) return 0;
+    final h = int.tryParse(parts[0]) ?? 0;
+    final m = int.tryParse(parts[1]) ?? 0;
+    return h * 60 + m;
+  }
+}
+
 class ProjectionScreen extends StatefulWidget {
   final Map<String, dynamic> employee;
 
@@ -14,8 +63,205 @@ class ProjectionScreen extends StatefulWidget {
   State<ProjectionScreen> createState() => _ProjectionScreenState();
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// PER-CLUSTER-TAB STATE — "Routine Cluster" and "Manual Cluster" each keep
+// their own date, slot, projection list (grouped by user) and search query,
+// completely independent of one another. Nothing is shared across the two
+// tabs except the raw list of available slots (fetched once) and the
+// employee/session info.
+// ─────────────────────────────────────────────────────────────────────────────
+class _ClusterData {
+  DateTime selectedDate = DateTime.now();
+  String selectedSlotId = ''; // '' = All Slots
+  bool slotsInitialized = false;
+
+  List<_UserGroup> fullProjectionList = [];
+  List<_UserGroup> filteredProjectionList = [];
+  ProjectionSummary summary = const ProjectionSummary.empty();
+  bool isLoading = true;
+  bool hasLoadedOnce =
+      false; // set true once a load finishes (success or error)
+  String errorMessage = '';
+
+  String searchQuery = '';
+
+  // Which status tab is active: 'all' | 'delivered' | 'not_delivered' |
+  // 'not_billed' | 'billed'. Drives the `delivered` / `projection_status`
+  // filters sent to `get_projection_order`. Independent per cluster tab,
+  // like everything else in this struct.
+  String selectedStatusFilter = 'all';
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GROUPED PROJECTION MODELS — mirror the `projection_by_user` response shape:
+// one entry per customer, each holding that customer's individual orders.
+// ─────────────────────────────────────────────────────────────────────────────
+class _UserGroup {
+  final String userId;
+  final String username;
+  final String lastName;
+  final int ordersCount;
+  final List<Map<String, dynamic>> orders;
+
+  const _UserGroup({
+    required this.userId,
+    required this.username,
+    required this.lastName,
+    required this.ordersCount,
+    required this.orders,
+  });
+
+  factory _UserGroup.fromJson(Map<String, dynamic> j) {
+    final rawOrders = j['orders'];
+    final orders =
+        rawOrders is List
+            ? List<Map<String, dynamic>>.from(rawOrders.whereType<Map>())
+            : <Map<String, dynamic>>[];
+    return _UserGroup(
+      userId: j['user_id']?.toString() ?? '',
+      username: j['username']?.toString() ?? '',
+      lastName: j['last_name']?.toString() ?? '',
+      ordersCount:
+          int.tryParse(j['orders_count']?.toString() ?? '') ?? orders.length,
+      orders: orders,
+    );
+  }
+}
+
+class ProjectionSummary {
+  final int totalOrders;
+  final double totalPaymentReceived;
+  final double totalPaymentApproved;
+  final int totalDelivered;
+  final int totalNotDelivered;
+  final int totalProjectionCompleted;
+  final int totalNotBilled;
+
+  const ProjectionSummary({
+    required this.totalOrders,
+    required this.totalPaymentReceived,
+    required this.totalPaymentApproved,
+    this.totalDelivered = 0,
+    this.totalNotDelivered = 0,
+    this.totalProjectionCompleted = 0,
+    this.totalNotBilled = 0,
+  });
+
+  const ProjectionSummary.empty()
+    : totalOrders = 0,
+      totalPaymentReceived = 0,
+      totalPaymentApproved = 0,
+      totalDelivered = 0,
+      totalNotDelivered = 0,
+      totalProjectionCompleted = 0,
+      totalNotBilled = 0;
+
+  factory ProjectionSummary.fromJson(Map<String, dynamic> j) {
+    return ProjectionSummary(
+      totalOrders: int.tryParse(j['total_orders']?.toString() ?? '') ?? 0,
+      totalPaymentReceived:
+          double.tryParse(j['total_payment_received']?.toString() ?? '') ?? 0,
+      totalPaymentApproved:
+          double.tryParse(j['total_payment_approved']?.toString() ?? '') ?? 0,
+      totalDelivered: int.tryParse(j['total_delivered']?.toString() ?? '') ?? 0,
+      totalNotDelivered:
+          int.tryParse(j['total_not_delivered']?.toString() ?? '') ?? 0,
+      totalProjectionCompleted:
+          int.tryParse(j['total_projection_completed']?.toString() ?? '') ?? 0,
+      totalNotBilled:
+          int.tryParse(j['total_not_billed']?.toString() ?? '') ?? 0,
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PROJECTION STATUS TABS — mirrors the `_StatusTab` pattern used on the Order
+// Return screen: the same rectangular counters double as the server-side
+// filters sent back to `get_projection_order` as `delivered` /
+// `projection_status`.
+//
+//   All               → delivered: ''      , projection_status: ''
+//   Delivered         → delivered: 'true'  , projection_status: ''
+//   Not Delivered     → delivered: 'false' , projection_status: ''
+//   Not Billed        → delivered: 'true'  , projection_status: 'open'
+//   Billed            → delivered: ''      , projection_status: 'close'
+// ─────────────────────────────────────────────────────────────────────────────
+class _ProjectionStatusTab {
+  final String key;
+  final String label;
+  final IconData icon;
+  final Color color;
+  final String delivered;
+  final String projectionStatus;
+  final int Function(ProjectionSummary) count;
+
+  const _ProjectionStatusTab(
+    this.key,
+    this.label,
+    this.icon,
+    this.color,
+    this.delivered,
+    this.projectionStatus,
+    this.count,
+  );
+}
+
+int _countAll(ProjectionSummary s) => s.totalOrders;
+int _countDelivered(ProjectionSummary s) => s.totalDelivered;
+int _countNotDelivered(ProjectionSummary s) => s.totalNotDelivered;
+int _countNotBilled(ProjectionSummary s) => s.totalNotBilled;
+int _countBilled(ProjectionSummary s) => s.totalProjectionCompleted;
+
+const List<_ProjectionStatusTab> _kProjectionStatusTabs = [
+  _ProjectionStatusTab(
+    'all',
+    'All',
+    Icons.grid_view_rounded,
+    Color(0xFF3B6FFF),
+    '',
+    '',
+    _countAll,
+  ),
+  _ProjectionStatusTab(
+    'delivered',
+    'Delivered',
+    Icons.check_circle_rounded,
+    Color(0xFF10B981),
+    'true',
+    '',
+    _countDelivered,
+  ),
+  _ProjectionStatusTab(
+    'not_delivered',
+    'Not Delivered',
+    Icons.local_shipping_rounded,
+    Color(0xFFF59E0B),
+    'false',
+    '',
+    _countNotDelivered,
+  ),
+  _ProjectionStatusTab(
+    'not_billed',
+    'Not Billed',
+    Icons.receipt_long_rounded,
+    Color(0xFF14B8A6),
+    'true',
+    'open',
+    _countNotBilled,
+  ),
+  _ProjectionStatusTab(
+    'billed',
+    'Billed',
+    Icons.task_alt_rounded,
+    Color(0xFF6366F1),
+    '',
+    'close',
+    _countBilled,
+  ),
+];
+
 class _ProjectionScreenState extends State<ProjectionScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   final ApiService _apiService = ApiService();
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync(); // Add this
 
@@ -24,23 +270,34 @@ class _ProjectionScreenState extends State<ProjectionScreen>
   String _employeeName = '';
   String _sessionId = '';
 
-  // Data
-  List<Map<String, dynamic>> _fullProjectionList = [];
-  List<Map<String, dynamic>> _filteredProjectionList = [];
-  bool _isLoading = true;
-  String _errorMessage = '';
+  // Whether the "Complete Projection" call (shown only on the Not Billed
+  // tab) is in flight.
+  bool _isCompletingProjection = false;
 
-  // Date & Time
-  late DateTime _selectedDate;
-  String _selectedNoon = 'AM';
+  // Slot state (replaces the old AM/PM session toggle). The list of
+  // available slots is shared; which slot is *selected* is per-cluster-tab.
+  List<Slot> _slots = [];
+  bool _slotsLoading = false;
 
-  // Tab & Search
-  late TabController _tabController;
-  String _selectedTab = 'Delivered';
-  String _searchQuery = '';
+  // ── Cluster tabs: "Routine Cluster" / "Manual Cluster" ─────────────────
+  // Sent as `type` in get_projection_order / complete_projection. Each tab
+  // owns a completely separate _ClusterData (own date filter, slot filter,
+  // grouped list & search) so switching tabs never mixes data.
+  static const List<String> _clusterTypes = [
+    'Routine Cluster',
+    'Manual Cluster',
+  ];
+  late final TabController _clusterTabController;
+  late final List<_ClusterData> _clusterData = List.generate(
+    _clusterTypes.length,
+    (_) => _ClusterData(),
+  );
 
-  // Complete button state
-  bool _isCompleting = false;
+  /// The data belonging to whichever cluster tab is currently on screen.
+  _ClusterData get _current => _clusterData[_clusterTabController.index];
+  String get _currentClusterType => _clusterTypes[_clusterTabController.index];
+
+  final TextEditingController _searchController = TextEditingController();
 
   // Colors
   static const Color _white = Color(0xFFFFFFFF);
@@ -56,6 +313,43 @@ class _ProjectionScreenState extends State<ProjectionScreen>
   static const Color _sampleCardBg = Color(0xFFFFF8E7);
   static const Color _cowMilkBg = Color(0xFFE8F5E9);
   static const Color _buffaloMilkBg = Color(0xFFFFF3E0);
+
+  // ── Proxies onto the *currently active* cluster's data ─────────────────
+  // These keep the rest of the widget code (date selector, slot dropdown,
+  // list rendering, etc.) exactly as before — they just now read/write
+  // whichever cluster tab is on screen instead of one shared set of fields.
+  DateTime get _selectedDate => _current.selectedDate;
+  set _selectedDate(DateTime v) => _current.selectedDate = v;
+
+  String get _selectedSlotId => _current.selectedSlotId;
+  set _selectedSlotId(String v) => _current.selectedSlotId = v;
+
+  List<_UserGroup> get _fullProjectionList => _current.fullProjectionList;
+  List<_UserGroup> get _filteredProjectionList =>
+      _current.filteredProjectionList;
+  ProjectionSummary get _summary => _current.summary;
+
+  bool get _isLoading => _current.isLoading;
+  String get _errorMessage => _current.errorMessage;
+
+  String get _searchQuery => _current.searchQuery;
+  set _searchQuery(String v) => _current.searchQuery = v;
+
+  String get _selectedStatusFilter => _current.selectedStatusFilter;
+  set _selectedStatusFilter(String v) => _current.selectedStatusFilter = v;
+
+  _ProjectionStatusTab get _activeStatusTab =>
+      _kProjectionStatusTabs.firstWhere(
+        (t) => t.key == _selectedStatusFilter,
+        orElse: () => _kProjectionStatusTabs.first,
+      );
+
+  String get _selectedSlotName {
+    final slotId = _current.selectedSlotId;
+    if (slotId.isEmpty) return '';
+    final match = _slots.where((s) => s.slotId == slotId);
+    return match.isNotEmpty ? match.first.slotName : '';
+  }
 
   String get _formattedDate =>
       '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
@@ -75,8 +369,7 @@ class _ProjectionScreenState extends State<ProjectionScreen>
       'Nov',
       'Dec',
     ];
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    return '${days[_selectedDate.weekday - 1]}, ${months[_selectedDate.month - 1]} ${_selectedDate.day}';
+    return '${_selectedDate.day} ${months[_selectedDate.month - 1]} ${_selectedDate.year}';
   }
 
   bool get _isToday {
@@ -89,31 +382,44 @@ class _ProjectionScreenState extends State<ProjectionScreen>
   @override
   void initState() {
     super.initState();
-    _selectedDate = DateTime.now();
-    _selectedNoon = _selectedDate.hour < 12 ? 'AM' : 'PM';
-    _tabController = TabController(length: 3, vsync: this);
-    _tabController.addListener(() {
-      if (_tabController.indexIsChanging) {
-        setState(() {
-          _selectedTab =
-              _tabController.index == 0
-                  ? 'Delivered'
-                  : _tabController.index == 1
-                  ? 'Not Delivered'
-                  : 'Completed';
-          _searchQuery = '';
-        });
-        _applyFilter();
+
+    _clusterTabController = TabController(
+      length: _clusterTypes.length,
+      vsync: this,
+    );
+    _clusterTabController.addListener(() {
+      if (_clusterTabController.indexIsChanging) {
+        _onClusterTabChanged();
       }
     });
+
     _loadEmployeeData();
-    _loadProjections();
+    _loadSlots();
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _clusterTabController.dispose();
+    _searchController.dispose();
     super.dispose();
+  }
+
+  /// Fired when the user switches between the "Routine Cluster" and "Manual
+  /// Cluster" tabs. Each tab keeps its own date/slot/search state, so all
+  /// this needs to do is reset the search UI and load this cluster's data.
+  void _onClusterTabChanged() {
+    setState(() {
+      _searchController.clear();
+    });
+
+    if (!_current.slotsInitialized && _slots.isNotEmpty) {
+      _current.selectedSlotId = _resolveCurrentSlotId(_slots);
+      _current.slotsInitialized = true;
+    }
+
+    // Always refetch this cluster tab's data on every tap, so the list is
+    // never stale.
+    _loadProjections();
   }
 
   // ==================== LOAD EMPLOYEE DATA ====================
@@ -139,21 +445,105 @@ class _ProjectionScreenState extends State<ProjectionScreen>
 
   // ==================== API CALLS ====================
 
+  // 0. Get Slots (dropdown replacing the old AM/PM toggle)
+  Future<void> _loadSlots() async {
+    if (!mounted) return;
+    setState(() => _slotsLoading = true);
+    try {
+      final data = await _apiService.callApi(
+        requestTag: 'get_slots',
+        vcon: const {},
+        requireAuth: true,
+      );
+      final contentMap = data['content'] as Map<String, dynamic>? ?? {};
+      final rawList =
+          (contentMap['data'] as List? ?? []).whereType<Map<String, dynamic>>();
+      final slots = rawList.map((j) => Slot.fromJson(j)).toList();
+      if (mounted) {
+        setState(() {
+          _slots = slots;
+          // Each cluster tab defaults independently to "now"'s slot, the
+          // first time the slot list becomes available to it.
+          for (final c in _clusterData) {
+            if (!c.slotsInitialized) {
+              c.selectedSlotId = _resolveCurrentSlotId(slots);
+              c.slotsInitialized = true;
+            }
+          }
+          _slotsLoading = false;
+        });
+      }
+    } catch (_) {
+      // If slots fail to load, fall back to "All Slots" so projections still work.
+      if (mounted) setState(() => _slotsLoading = false);
+    }
+    _loadProjections();
+  }
+
+  /// Picks the slot that "now" falls inside; if now is between slots, picks
+  /// the most recently started one; if before every slot, picks the earliest.
+  String _resolveCurrentSlotId(List<Slot> slots) {
+    if (slots.isEmpty) return '';
+    final now = DateTime.now();
+    final nowMinutes = now.hour * 60 + now.minute;
+
+    for (final s in slots) {
+      if (nowMinutes >= s.startMinutes && nowMinutes < s.endMinutes) {
+        return s.slotId;
+      }
+    }
+
+    Slot? mostRecentlyStarted;
+    for (final s in slots) {
+      if (s.startMinutes <= nowMinutes) {
+        if (mostRecentlyStarted == null ||
+            s.startMinutes > mostRecentlyStarted.startMinutes) {
+          mostRecentlyStarted = s;
+        }
+      }
+    }
+    if (mostRecentlyStarted != null) return mostRecentlyStarted.slotId;
+
+    final sorted = [...slots]
+      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+    return sorted.first.slotId;
+  }
+
   // 1. Get Projection Order List
+  // `target` is captured up-front (before any `await`) so that if the user
+  // switches cluster tabs while this request is in flight, the response
+  // still lands on the tab that actually asked for it, not whichever tab
+  // happens to be showing when the reply arrives.
   Future<void> _loadProjections() async {
     if (!mounted) return;
+    final target = _current;
+
     setState(() {
-      _isLoading = true;
-      _errorMessage = '';
+      target.isLoading = true;
+      target.errorMessage = '';
     });
 
     try {
+      final statusTab = _kProjectionStatusTabs.firstWhere(
+        (t) => t.key == target.selectedStatusFilter,
+        orElse: () => _kProjectionStatusTabs.first,
+      );
+
+      final vcon = <String, dynamic>{
+        'projection_date': _formattedDate,
+        'type': _currentClusterType, // "Routine Cluster" or "Manual Cluster"
+        'delivered': statusTab.delivered,
+        'projection_status': statusTab.projectionStatus,
+        'search': target.searchQuery,
+      };
+      if (target.selectedSlotId.isNotEmpty) {
+        vcon['slot_id'] = target.selectedSlotId;
+        vcon['slot_name'] = _selectedSlotName;
+      }
+
       final response = await _apiService.callApi(
         requestTag: 'get_projection_order',
-        vcon: {
-          'projection_date': _formattedDate,
-          'projection_noon': _selectedNoon,
-        },
+        vcon: vcon,
         requireAuth: true,
       );
 
@@ -167,64 +557,72 @@ class _ProjectionScreenState extends State<ProjectionScreen>
 
       if (content['error'] == true) {
         setState(() {
-          _errorMessage = content['message'] ?? 'Failed to load projections';
-          _isLoading = false;
+          target.errorMessage =
+              content['message'] ?? 'Failed to load projections';
+          target.isLoading = false;
+          target.hasLoadedOnce = true;
         });
         return;
       }
 
-      final rawData = content['projection'];
+      final rawGroups = content['projection_by_user'];
       final fullList =
-          rawData is List
-              ? List<Map<String, dynamic>>.from(rawData.whereType<Map>())
-              : <Map<String, dynamic>>[];
+          rawGroups is List
+              ? rawGroups
+                  .whereType<Map>()
+                  .map((g) => _UserGroup.fromJson(Map<String, dynamic>.from(g)))
+                  .toList()
+              : <_UserGroup>[];
+
+      final rawSummary = content['summary'];
+      final summary =
+          rawSummary is Map<String, dynamic>
+              ? ProjectionSummary.fromJson(rawSummary)
+              : const ProjectionSummary.empty();
 
       setState(() {
-        _fullProjectionList = fullList;
-        _isLoading = false;
+        target.fullProjectionList = fullList;
+        target.summary = summary;
+        target.isLoading = false;
+        target.hasLoadedOnce = true;
       });
 
-      _applyFilter();
+      _applyFilter(target);
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = e.toString().replaceFirst('Exception: ', '');
-        _isLoading = false;
+        target.errorMessage = e.toString().replaceFirst('Exception: ', '');
+        target.isLoading = false;
+        target.hasLoadedOnce = true;
       });
     }
   }
 
-  // 2. Complete Projection
+  // 1b. Complete Projection — only offered from the "Not Billed" tab. Closes
+  // every open milk order for the current cluster/date/slot in one shot.
   Future<void> _completeProjection() async {
-    if (_isCompleting) return;
+    if (_isCompletingProjection) return;
+    final target = _current;
+    final clusterType = _currentClusterType;
+    final dateStr = _formattedDate;
+    final slotId = target.selectedSlotId;
 
-    setState(() {
-      _isCompleting = true;
-    });
-
-    // Re-read from SharedPreferences at call time — guaranteed to be current.
-    final auth = await _apiService.getAuthContext();
-    final staffId =
-        auth['employee_id']?.isNotEmpty == true
-            ? auth['employee_id']!
-            : _employeeId;
-    final staffName =
-        auth['employee_name']?.isNotEmpty == true
-            ? auth['employee_name']!
-            : _employeeName;
+    setState(() => _isCompletingProjection = true);
 
     try {
+      final vcon = <String, dynamic>{
+        'projection_date': dateStr,
+        'type': clusterType, // "Routine Cluster" or "Manual Cluster"
+        'staff_id': _employeeId,
+        'staff_name': _employeeName,
+      };
+      if (slotId.isNotEmpty) {
+        vcon['slot_id'] = slotId;
+      }
+
       final response = await _apiService.callApi(
         requestTag: 'complete_projection',
-        vcon: {
-          'projection_date': _formattedDate,
-          'projection_bill_date': _formattedDate,
-          'projection_noon': _selectedNoon,
-          'status': 'Start',
-          'delivered': 'true',
-          'staff_id': staffId,
-          'staff_name': staffName,
-        },
+        vcon: vcon,
         requireAuth: true,
       );
 
@@ -236,38 +634,41 @@ class _ProjectionScreenState extends State<ProjectionScreen>
         content = rawContent;
       }
 
+      final message = content['message']?.toString();
+
       if (content['error'] == true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(content['message'] ?? 'Completion failed')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message ?? 'Completion failed')));
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Projection Completed Successfully!')),
+          SnackBar(content: Text(message ?? 'Projection completed')),
         );
-        // Refresh data after completion
+        // Refresh so the Not Billed tab reflects the now-closed orders.
         await _loadProjections();
       }
-
-      setState(() {
-        _isCompleting = false;
-      });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _isCompleting = false;
-      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
+    } finally {
+      if (mounted) setState(() => _isCompletingProjection = false);
     }
   }
 
-  // 3. Get Bills (called after completion or manually)
+  // 2. Get Bills (called after completion or manually)
   Future<void> _getBills() async {
     try {
+      final vcon = <String, dynamic>{'bill_date': _formattedDate};
+      if (_selectedSlotId.isNotEmpty) {
+        vcon['slot_id'] = _selectedSlotId;
+        vcon['slot_name'] = _selectedSlotName;
+      }
+
       final response = await _apiService.callApi(
         requestTag: 'get_bills',
-        vcon: {'bill_date': _formattedDate, 'bill_noon': _selectedNoon},
+        vcon: vcon,
         requireAuth: true,
       );
 
@@ -280,126 +681,54 @@ class _ProjectionScreenState extends State<ProjectionScreen>
 
   // ==================== FILTER LOGIC ====================
 
-  // Create UI list (remove Combo_Product rows)
-  List<Map<String, dynamic>> get _uiList {
-    return _fullProjectionList
-        .where((item) => item['type'] != 'Combo_Product')
-        .toList();
-  }
+  // `forData` defaults to whichever cluster tab is on screen, but callers
+  // that already hold a specific cluster's data (e.g. after an async load)
+  // pass it explicitly so filtering always lands on the right tab. There are
+  // no more Delivered/Not Delivered/Completed sub-tabs — every group for the
+  // selected date/slot is shown, narrowed only by the search box.
+  void _applyFilter([_ClusterData? forData]) {
+    final data = forData ?? _current;
 
-  void _applyFilter() {
-    // First filter by tab
-    List<Map<String, dynamic>> filtered = [];
+    List<_UserGroup> filtered = data.fullProjectionList;
 
-    switch (_selectedTab) {
-      case 'Delivered':
-        filtered =
-            _uiList.where((item) {
-              final delivered =
-                  item['delivered']?.toString().trim().toLowerCase() ?? '';
-              final status =
-                  item['projection_status']?.toString().trim().toLowerCase() ??
-                  '';
-              return delivered == 'true' && status == 'open';
-            }).toList();
-        break;
-
-      case 'Not Delivered':
-        filtered =
-            _uiList.where((item) {
-              final delivered =
-                  item['delivered']?.toString().trim().toLowerCase() ?? '';
-              final status =
-                  item['projection_status']?.toString().trim().toLowerCase() ??
-                  '';
-              return delivered == 'false' && status == 'open';
-            }).toList();
-        break;
-
-      case 'Completed':
-        filtered =
-            _uiList.where((item) {
-              final status =
-                  item['projection_status']?.toString().trim().toLowerCase() ??
-                  '';
-              return status == 'close' || status == 'closed';
-            }).toList();
-        break;
-    }
-
-    // Then apply search filter
-    if (_searchQuery.isNotEmpty) {
+    if (data.searchQuery.isNotEmpty) {
+      final query = data.searchQuery.toLowerCase();
       filtered =
-          filtered.where((item) {
-            final userId = item['user_id']?.toString().toLowerCase() ?? '';
-            final username = item['username']?.toString().toLowerCase() ?? '';
-            final productName =
-                item['product_name']?.toString().toLowerCase() ?? '';
-            final query = _searchQuery.toLowerCase();
-            return userId.contains(query) ||
+          filtered.where((group) {
+            final userId = group.userId.toLowerCase();
+            final username = group.username.toLowerCase();
+            final lastName = group.lastName.toLowerCase();
+            if (userId.contains(query) ||
                 username.contains(query) ||
-                productName.contains(query);
+                lastName.contains(query)) {
+              return true;
+            }
+            return group.orders.any((order) {
+              final productName =
+                  order['product_name']?.toString().toLowerCase() ?? '';
+              return productName.contains(query);
+            });
           }).toList();
     }
 
     setState(() {
-      _filteredProjectionList = filtered;
+      data.filteredProjectionList = filtered;
     });
   }
 
+  // Switching a status tab re-queries the server with the new
+  // delivered/projection_status filters — mirrors _selectTab() on the Order
+  // Return screen.
+  void _selectStatusTab(_ProjectionStatusTab tab) {
+    if (tab.key == _current.selectedStatusFilter) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _current.selectedStatusFilter = tab.key;
+    });
+    _loadProjections();
+  }
+
   // ==================== UI HELPERS ====================
-
-  String _getCustomerName(Map<String, dynamic> item) {
-    final userId = item['user_id']?.toString() ?? '';
-    final userIdShort =
-        userId.contains('_')
-            ? userId.substring(userId.lastIndexOf('_') + 1)
-            : userId;
-    final firstName = item['username']?.toString() ?? '';
-    final lastName = item['last_name']?.toString() ?? '';
-    final name = [firstName, lastName].where((s) => s.isNotEmpty).join(' ');
-    return name.isNotEmpty ? '$name ($userIdShort)' : userIdShort;
-  }
-
-  String _getAppNameAndCluster(Map<String, dynamic> item) {
-    final appFirst = item['app_first_name']?.toString() ?? '';
-    final appMiddle = item['app_middle_name']?.toString() ?? '';
-    final appLast = item['app_last_name']?.toString() ?? '';
-    final cluster = item['cluster_name']?.toString() ?? '';
-
-    final appName = [
-      appFirst,
-      appMiddle,
-      appLast,
-    ].where((s) => s.isNotEmpty).join(' ');
-
-    if (appName.isNotEmpty && cluster.isNotEmpty) {
-      return '$appName ($cluster)';
-    } else if (appName.isNotEmpty) {
-      return appName;
-    } else if (cluster.isNotEmpty) {
-      return cluster;
-    }
-    return '-';
-  }
-
-  Color _getCardColor(Map<String, dynamic> item) {
-    final type = item['type']?.toString() ?? '';
-    final status = item['status']?.toString() ?? '';
-    final projectionStatus = item['projection_status']?.toString() ?? '';
-
-    if (type == 'Sample' && status == 'Start') {
-      return _sampleCardBg;
-    }
-    if (projectionStatus == 'open' && status == 'Start') {
-      return _white;
-    }
-    return _surface;
-  }
-
-  bool _showCompleteButton() {
-    return _selectedTab == 'Delivered' && _filteredProjectionList.isNotEmpty;
-  }
 
   // ==================== BUILD ====================
 
@@ -411,9 +740,11 @@ class _ProjectionScreenState extends State<ProjectionScreen>
         child: Column(
           children: [
             _buildAppBar(),
-            _buildDateSelector(),
-            _buildTabBar(),
-            if (_showCompleteButton()) _buildCompleteButton(),
+            _buildFilterCard(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: _buildSummaryRow(),
+            ),
             Expanded(
               child:
                   _isLoading
@@ -426,6 +757,41 @@ class _ProjectionScreenState extends State<ProjectionScreen>
             ),
           ],
         ),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButton:
+          _selectedStatusFilter == 'not_billed'
+              ? _buildCompleteProjectionButton()
+              : null,
+    );
+  }
+
+  /// Floating action shown only on the "Not Billed" tab — closes every
+  /// open milk order for the current cluster/date/slot in one call.
+  /// Disabled (and visibly dimmed) whenever the current filter returned no
+  /// projections — mirrors an empty `projection_by_user` in the response.
+  Widget _buildCompleteProjectionButton() {
+    final hasProjections = _fullProjectionList.isNotEmpty;
+    final enabled = hasProjections && !_isCompletingProjection;
+    return FloatingActionButton.extended(
+      onPressed: enabled ? _completeProjection : null,
+      backgroundColor: enabled ? _accent : _border,
+      foregroundColor: enabled ? _white : _inkLight,
+      elevation: enabled ? 3 : 0,
+      icon:
+          _isCompletingProjection
+              ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  valueColor: AlwaysStoppedAnimation<Color>(_white),
+                ),
+              )
+              : const Icon(Icons.task_alt_rounded, size: 20),
+      label: const Text(
+        'Complete Projection',
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -510,7 +876,146 @@ class _ProjectionScreenState extends State<ProjectionScreen>
     );
   }
 
-  Widget _buildDateSelector() {
+  void _selectCluster(int i) {
+    if (_clusterTabController.index != i) {
+      HapticFeedback.selectionClick();
+      _clusterTabController.animateTo(i);
+    }
+  }
+
+  // ── Cluster choice: "Routine Cluster" / "Manual Cluster" as a segmented
+  // bracket-style toggle — selected side gets a soft blue fill, a dot, and
+  // blue text; the other side stays outlined and neutral. ──
+  Widget _buildClusterSelectorRow() {
+    return Row(
+      children: [
+        for (int i = 0; i < _clusterTypes.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _selectCluster(i),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color:
+                      _clusterTabController.index == i
+                          ? _accentSoft
+                          : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _clusterTabController.index == i ? _accent : _border,
+                    width: _clusterTabController.index == i ? 1.4 : 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (_clusterTabController.index == i) ...[
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: _accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      _clusterTypes[i],
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color:
+                            _clusterTabController.index == i
+                                ? _accent
+                                : _inkLight,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Everything needed to scope the list: the date field, the slot
+  /// dropdown, the search icon, and the routine/manual cluster toggle —
+  /// laid flat on the page background with a bottom divider, the same way
+  /// manage_trip_screen.dart handles its filter bar (no outer card).
+  Widget _buildFilterCard() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: const BoxDecoration(
+        color: _white,
+        border: Border(bottom: BorderSide(color: _border)),
+      ),
+      child: Column(
+        children: [
+          _buildDateSlotRow(),
+          const SizedBox(height: 8),
+          _buildSearchField(),
+          const SizedBox(height: 10),
+          _buildClusterSelectorRow(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchField() {
+    return Container(
+      height: 42,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _border),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.search_rounded, size: 19, color: _inkLight),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              decoration: const InputDecoration(
+                hintText: 'Search by name, ID or product...',
+                border: InputBorder.none,
+                isDense: true,
+              ),
+              style: const TextStyle(fontSize: 13, color: _ink),
+              onChanged: (value) {
+                setState(() => _searchQuery = value);
+                _applyFilter();
+              },
+            ),
+          ),
+          if (_searchQuery.isNotEmpty)
+            GestureDetector(
+              onTap: () {
+                setState(() {
+                  _searchController.clear();
+                  _searchQuery = '';
+                });
+                _applyFilter();
+              },
+              child: const Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: _inkLight,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDateSlotRow() {
     final today = DateTime.now();
     final todayOnly = DateTime(today.year, today.month, today.day);
     final selectedOnly = DateTime(
@@ -520,219 +1025,253 @@ class _ProjectionScreenState extends State<ProjectionScreen>
     );
     final canGoNext = selectedOnly.isBefore(todayOnly);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-      decoration: const BoxDecoration(
-        color: _white,
-        border: Border(bottom: BorderSide(color: _border)),
-      ),
-      child: Row(
-        children: [
-          // ── Date with chevrons ──────────────────────────────────────────────
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: _border),
-                borderRadius: BorderRadius.circular(10),
-                color: _surface,
-              ),
-              child: Row(
-                children: [
-                  // ← prev day
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      _prevDate();
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 10,
-                      ),
-                      child: const Icon(
-                        Icons.chevron_left_rounded,
-                        size: 20,
-                        color: _accent,
-                      ),
+    return Row(
+      children: [
+        // ── Date with chevrons ──────────────────────────────────────────────
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: _border),
+              borderRadius: BorderRadius.circular(10),
+              color: _surface,
+            ),
+            child: Row(
+              children: [
+                // ← prev day
+                GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _prevDate();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 10,
+                    ),
+                    child: const Icon(
+                      Icons.chevron_left_rounded,
+                      size: 18,
+                      color: _accent,
                     ),
                   ),
-                  // Centre: calendar icon + date (tappable → picker)
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: _pickDate,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.calendar_today_rounded,
-                            size: 15,
-                            color: _accent,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
+                ),
+                // Centre: calendar icon + date (tappable → picker)
+                Expanded(
+                  child: GestureDetector(
+                    onTap: _pickDate,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.calendar_today_rounded,
+                          size: 14,
+                          color: _accent,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
                             _displayDate,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 13,
+                              fontSize: 12.5,
                               fontWeight: FontWeight.w600,
                               color: _ink,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
-                  // → next day
-                  GestureDetector(
-                    onTap:
-                        canGoNext
-                            ? () {
-                              HapticFeedback.selectionClick();
-                              _nextDate();
-                            }
-                            : null,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 10,
-                      ),
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
-                        color: canGoNext ? _accent : _border,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          // ── AM / PM toggle ──────────────────────────────────────────────────
-          Container(
-            decoration: BoxDecoration(
-              color: _surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _border),
-            ),
-            child: Row(
-              children:
-                  ['AM', 'PM'].map((noon) {
-                    final selected = _selectedNoon == noon;
-                    return GestureDetector(
-                      onTap: () {
-                        if (_selectedNoon != noon) {
-                          setState(() => _selectedNoon = noon);
-                          _loadProjections();
-                        }
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color: selected ? _accent : Colors.transparent,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Text(
-                          noon,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: selected ? _white : _inkLight,
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabBar() {
-    return Container(
-      color: _white,
-      child: Column(
-        children: [
-          TabBar(
-            controller: _tabController,
-            indicatorColor: _accent,
-            labelColor: _accent,
-            unselectedLabelColor: _inkLight,
-            labelStyle: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-            ),
-            tabs: const [
-              Tab(text: 'Delivered'),
-              Tab(text: 'Not Delivered'),
-              Tab(text: 'Completed'),
-            ],
-          ),
-          // Search Bar
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: 'Search by name, ID or product...',
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                filled: true,
-                fillColor: _surface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
                 ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
-              ),
-              onChanged: (value) {
-                setState(() => _searchQuery = value);
-                _applyFilter();
-              },
+                // → next day
+                GestureDetector(
+                  onTap:
+                      canGoNext
+                          ? () {
+                            HapticFeedback.selectionClick();
+                            _nextDate();
+                          }
+                          : null,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 10,
+                    ),
+                    child: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: canGoNext ? _accent : _border,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+        const SizedBox(width: 10),
+        // ── Slot dropdown (replaces the old AM/PM toggle) ────────────────────
+        Expanded(
+          child: SizedBox(
+            height: 42,
+            child: PopupMenuButton<String>(
+              enabled: !_slotsLoading,
+              onSelected: (slotId) {
+                if (_selectedSlotId != slotId) {
+                  setState(() => _selectedSlotId = slotId);
+                  _loadProjections();
+                }
+              },
+              offset: const Offset(0, 42),
+              color: _white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: const BorderSide(color: _border),
+              ),
+              itemBuilder: (ctx) {
+                return [
+                  PopupMenuItem<String>(
+                    value: '',
+                    child: Text(
+                      'All Slots',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            _selectedSlotId.isEmpty
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                        color: _selectedSlotId.isEmpty ? _accent : _ink,
+                      ),
+                    ),
+                  ),
+                  for (final s in _slots)
+                    PopupMenuItem<String>(
+                      value: s.slotId,
+                      child: Text(
+                        '${s.slotName} (${s.startTimeFormatted} – ${s.endTimeFormatted})',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              _selectedSlotId == s.slotId
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                          color: _selectedSlotId == s.slotId ? _accent : _ink,
+                        ),
+                      ),
+                    ),
+                ];
+              },
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: _surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _slotsLoading
+                        ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: _accent,
+                          ),
+                        )
+                        : const Icon(
+                          Icons.schedule_rounded,
+                          size: 15,
+                          color: _accent,
+                        ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        _selectedSlotId.isEmpty
+                            ? 'All Slots'
+                            : _selectedSlotName,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.expand_more_rounded,
+                      size: 16,
+                      color: _inkLight,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildCompleteButton() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      color: _white,
-      child: GestureDetector(
-        onTap: _isCompleting ? null : _completeProjection,
-        child: Container(
-          height: 50,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+  // ── Summary row — no outer card, just five compact chips side by side.
+  // Active filter gets a solid fill in its own color, the rest keep their
+  // soft tint (green for delivered, amber for not delivered, teal for not
+  // billed, purple for billed) so the colors carry meaning even when
+  // they aren't selected. ──
+  Widget _buildSummaryRow() {
+    final summary = _summary;
+    return Row(
+      children: [
+        for (int i = 0; i < _kProjectionStatusTabs.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(child: _summaryTile(_kProjectionStatusTabs[i], summary)),
+        ],
+      ],
+    );
+  }
+
+  Widget _summaryTile(_ProjectionStatusTab tab, ProjectionSummary summary) {
+    final isActive = tab.key == _selectedStatusFilter;
+    final count = tab.count(summary);
+    return GestureDetector(
+      onTap: () => _selectStatusTab(tab),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        decoration: BoxDecoration(
+          color: isActive ? tab.color : tab.color.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: isActive ? tab.color : tab.color.withOpacity(0.35),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: isActive ? _white : tab.color,
+              ),
             ),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Center(
-            child:
-                _isCompleting
-                    ? const SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(_white),
-                      ),
-                    )
-                    : const Text(
-                      'Complete Projection',
-                      style: TextStyle(
-                        color: _white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-          ),
+            const SizedBox(height: 1),
+            Text(
+              tab.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w600,
+                color: isActive ? _white : tab.color,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -744,13 +1283,8 @@ class _ProjectionScreenState extends State<ProjectionScreen>
       itemCount: _filteredProjectionList.length,
       separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
-        final item = _filteredProjectionList[index];
-        return _ProjectionCard(
-          item: item,
-          fullList: _fullProjectionList,
-          onRefresh: _loadProjections,
-          index: index + 1,
-        );
+        final group = _filteredProjectionList[index];
+        return _ProjectionGroupCard(group: group, serialNo: index + 1);
       },
     );
   }
@@ -842,42 +1376,45 @@ class _ProjectionScreenState extends State<ProjectionScreen>
   }
 
   void _showInfoDialog() {
+    final flatOrders = <Map<String, dynamic>>[
+      for (final group in _fullProjectionList) ...group.orders,
+    ];
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder:
           (_) => _InfoSheet(
-            projectionList: _fullProjectionList,
+            projectionList: flatOrders,
             employeeId: widget.employee['employee_id'],
             sessionId: widget.employee['session_id'],
             date: _formattedDate,
-            noon: _selectedNoon,
+            slotId: _selectedSlotId,
+            slotName: _selectedSlotName,
           ),
     );
   }
 }
+// ==================== PROJECTION GROUP CARD ====================
+// One card per customer (per `projection_by_user` entry). Mirrors the
+// reference `_ReturnOrderCard` layout: numbered avatar + name/user-id header,
+// a cluster info row, a divider, an expandable list of that customer's
+// individual orders (product + qty + packet breakdown), and a divider
+// before the per-customer totals footer. There are no per-card action
+// buttons.
 
-// ==================== PROJECTION CARD ====================
+class _ProjectionGroupCard extends StatefulWidget {
+  final _UserGroup group;
+  final int serialNo;
 
-class _ProjectionCard extends StatefulWidget {
-  final Map<String, dynamic> item;
-  final List<Map<String, dynamic>> fullList;
-  final VoidCallback onRefresh;
-  final int index;
-
-  const _ProjectionCard({
-    required this.item,
-    required this.fullList,
-    required this.onRefresh,
-    required this.index,
-  });
+  const _ProjectionGroupCard({required this.group, required this.serialNo});
 
   @override
-  State<_ProjectionCard> createState() => _ProjectionCardState();
+  State<_ProjectionGroupCard> createState() => _ProjectionGroupCardState();
 }
 
-class _ProjectionCardState extends State<_ProjectionCard> {
+class _ProjectionGroupCardState extends State<_ProjectionGroupCard> {
+  static const int _collapsedCount = 2;
   bool _expanded = false;
 
   static const Color _white = Color(0xFFFFFFFF);
@@ -885,73 +1422,176 @@ class _ProjectionCardState extends State<_ProjectionCard> {
   static const Color _accentSoft = Color(0xFFEAEEFF);
   static const Color _ink = Color(0xFF111318);
   static const Color _inkLight = Color(0xFF6B7280);
-  static const Color _surface = Color(0xFFF2F4FA);
+  static const Color _inkLighter = Color(0xFF9AA1AC);
   static const Color _border = Color(0xFFE4E8F0);
   static const Color _success = Color(0xFF10B981);
   static const Color _cowMilkBg = Color(0xFFE8F5E9);
   static const Color _buffaloMilkBg = Color(0xFFFFF3E0);
   static const Color _sampleCardBg = Color(0xFFFFF8E7);
 
-  String get _customerName {
-    final userId = widget.item['user_id']?.toString() ?? '';
-    final userIdShort =
-        userId.contains('_')
-            ? userId.substring(userId.lastIndexOf('_') + 1)
-            : userId;
-    final firstName = widget.item['username']?.toString() ?? '';
-    final lastName = widget.item['last_name']?.toString() ?? '';
-    final name = [firstName, lastName].where((s) => s.isNotEmpty).join(' ');
-    return name.isNotEmpty ? '$name ($userIdShort)' : userIdShort;
+  _UserGroup get _group => widget.group;
+
+  // Only the display drops the leading "TFMU_" style prefix — the raw
+  // user_id is left untouched everywhere else (search, API calls, etc).
+  String get _shortUserId {
+    final id = _group.userId;
+    return id.contains('_') ? id.substring(id.lastIndexOf('_') + 1) : id;
   }
 
-  String get _appNameAndCluster {
-    final appFirst = widget.item['app_first_name']?.toString() ?? '';
-    final appMiddle = widget.item['app_middle_name']?.toString() ?? '';
-    final appLast = widget.item['app_last_name']?.toString() ?? '';
-    final cluster = widget.item['cluster_name']?.toString() ?? '';
-
-    final appName = [
-      appFirst,
-      appMiddle,
-      appLast,
-    ].where((s) => s.isNotEmpty).join(' ');
-
-    if (appName.isNotEmpty && cluster.isNotEmpty) return '$appName ($cluster)';
-    if (appName.isNotEmpty) return appName;
-    if (cluster.isNotEmpty) return cluster;
-    return '-';
+  String get _displayName {
+    final name = [
+      _group.username,
+      _group.lastName,
+    ].where((s) => s.trim().isNotEmpty).join(' ');
+    return name.trim().isNotEmpty ? name.trim() : '—';
   }
 
-  Color get _cardColor {
-    final type = widget.item['type']?.toString() ?? '';
-    final status = widget.item['status']?.toString() ?? '';
-    final projectionStatus = widget.item['projection_status']?.toString() ?? '';
-
-    if (type == 'Sample' && status == 'Start') return _sampleCardBg;
-    if (projectionStatus == 'open' && status == 'Start') return _white;
-    return _surface;
+  /// Cluster shown in the header — the customer's orders normally all share
+  /// one cluster, so the first non-empty one found is used.
+  String get _headerCluster {
+    for (final order in _group.orders) {
+      final c = order['cluster_name']?.toString() ?? '';
+      if (c.isNotEmpty) return c;
+    }
+    return '—';
   }
 
-  bool get _isCombo => widget.item['type'] == 'Combo';
+  /// Small icon reflecting the product: cow/buffalo emoji for milk SKUs,
+  /// a generic bag icon for anything else (samples, non-milk products…).
+  Widget _productIcon(Map<String, dynamic> order) {
+    final cat = order['product_category_id']?.toString() ?? '';
+    final pid = order['product_id']?.toString() ?? '';
+    final isMilk = cat == 'PCID_00001' || cat == 'PCID_00024';
+    final isCow = pid == 'PID_00001';
+    final isBuffalo = pid == 'PID_00002';
 
-  List<Map<String, dynamic>> get _comboChildren {
-    return widget.fullList
-        .where((item) {
-          return item['user_id'] == widget.item['user_id'] &&
-              item['guoru_id'] == widget.item['guoru_id'] &&
-              item['type'] == 'Combo_Product';
-        })
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
+    Color bg = _accentSoft;
+    Widget child = const Icon(
+      Icons.shopping_bag_outlined,
+      size: 15,
+      color: _accent,
+    );
+    if (isMilk && isCow) {
+      bg = _cowMilkBg;
+      child = const Text('🐄', style: TextStyle(fontSize: 15));
+    } else if (isMilk && isBuffalo) {
+      bg = _buffaloMilkBg;
+      child = const Text('🐃', style: TextStyle(fontSize: 15));
+    }
+    if ((order['type']?.toString() ?? '') == 'Sample') {
+      bg = _sampleCardBg;
+    }
+
+    return Container(
+      width: 30,
+      height: 30,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _orderRow(Map<String, dynamic> order) {
+    final productName = order['product_name']?.toString() ?? '—';
+    final packetQ = order['packet_quarter']?.toString() ?? '0';
+    final packetH = order['packet_half']?.toString() ?? '0';
+    final packetF = order['packet_full']?.toString() ?? '0';
+    final categoryId = order['product_category_id']?.toString() ?? '';
+    final isMilkCategory = categoryId == 'PCID_00001';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _productIcon(order),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  productName,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (isMilkCategory) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Quarter:$packetQ  Half:$packetH  Full:$packetF',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                      color: _inkLight,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItemsList() {
+    final orders = _group.orders;
+    final hasMore = orders.length > _collapsedCount;
+    final visible =
+        _expanded || !hasMore ? orders : orders.take(_collapsedCount).toList();
+    final hiddenCount = orders.length - _collapsedCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final order in visible) _orderRow(order),
+        if (hasMore)
+          GestureDetector(
+            onTap: () => setState(() => _expanded = !_expanded),
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.add_circle_outline_rounded,
+                    size: 14,
+                    color: _accent,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _expanded ? 'Show less' : '$hiddenCount more',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _accent,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: _cardColor,
+        color: _white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _border),
+        border: Border.all(color: _border.withOpacity(0.6)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.04),
@@ -960,357 +1600,88 @@ class _ProjectionCardState extends State<_ProjectionCard> {
           ),
         ],
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Main Content
+          // ── Header: serial avatar, name + user id, orders-count badge ──
           Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Header Row
-                Row(
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: () {
-                          final cat =
-                              widget.item['product_category_id']?.toString() ??
-                              '';
-                          final pid =
-                              widget.item['product_id']?.toString() ?? '';
-                          final name =
-                              widget.item['product_name']?.toString() ?? '';
-                          final isMilk =
-                              cat == 'PCID_00001' || cat == 'PCID_00024';
-                          final isCow = pid == 'PID_00001';
-                          final isBuffalo = pid == 'PID_00002';
-                          if (!isMilk) return _accentSoft;
-                          if (isCow) return _cowMilkBg;
-                          if (isBuffalo) return _buffaloMilkBg;
-                          return _accentSoft; // Fallback
-                        }(),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Center(
-                        child: () {
-                          final cat =
-                              widget.item['product_category_id']?.toString() ??
-                              '';
-                          final pid =
-                              widget.item['product_id']?.toString() ?? '';
-                          final name =
-                              widget.item['product_name']?.toString() ?? '';
-                          final isMilk =
-                              cat == 'PCID_00001' || cat == 'PCID_00024';
-                          final isCow = pid == 'PID_00001';
-                          final isBuffalo = pid == 'PID_00002';
-                          if (!isMilk) {
-                            return const Icon(
-                              Icons.shopping_bag_outlined,
-                              size: 18,
-                              color: _accent,
-                            );
-                          }
-                          if (isCow) {
-                            return const Text(
-                              '🐄',
-                              style: TextStyle(fontSize: 20),
-                            );
-                          }
-                          if (isBuffalo) {
-                            return const Text(
-                              '🐃',
-                              style: TextStyle(fontSize: 20),
-                            );
-                          }
-                          return const Icon(
-                            Icons.shopping_bag_outlined,
-                            size: 18,
-                            color: _accent,
-                          );
-                        }(),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _customerName,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: _ink,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _appNameAndCluster,
-                            style: TextStyle(fontSize: 11, color: _inkLight),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // Expand button for Combo
-                    if (_isCombo && _comboChildren.isNotEmpty)
-                      GestureDetector(
-                        onTap: () => setState(() => _expanded = !_expanded),
-                        child: Icon(
-                          _expanded ? Icons.expand_less : Icons.expand_more,
-                          color: _accent,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _displayName,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
                         ),
+                        overflow: TextOverflow.ellipsis,
                       ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Divider(color: _border, height: 1),
-                const SizedBox(height: 12),
-
-                // Product Section
-                if (_isCombo) ...[
-                  _buildComboSection(),
-                ] else ...[
-                  _buildNormalProductSection(),
-                ],
-              ],
-            ),
-          ),
-
-          // Expanded Combo Items
-          if (_isCombo && _expanded)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: _surface,
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(16),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Combo Items',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: _inkLight,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ..._comboChildren.map(
-                    (child) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      const SizedBox(height: 2),
+                      Row(
                         children: [
-                          Expanded(
+                          Icon(
+                            Icons.store_mall_directory_outlined,
+                            size: 12,
+                            color: _inkLight,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
                             child: Text(
-                              child['product_name']?.toString() ?? '',
+                              '$_shortUserId · $_headerCluster',
                               style: const TextStyle(
-                                fontSize: 13,
+                                fontSize: 12,
+                                color: _inkLight,
                                 fontWeight: FontWeight.w500,
                               ),
-                            ),
-                          ),
-                          Text(
-                            child['qty']?.toString() ?? '',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: _accent,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _accentSoft,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${_group.ordersCount} ${_group.ordersCount == 1 ? 'item' : 'items'}',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: _accent,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14),
+            child: Divider(height: 1, color: _border),
+          ),
+          // ── Orders for this customer ─────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: _buildItemsList(),
+          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildComboSection() {
-    return Row(
-      children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: _accentSoft,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: const Icon(Icons.grid_view_rounded, size: 20, color: _accent),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Combo',
-                style: TextStyle(fontSize: 10, color: _inkLight),
-              ),
-              Text(
-                widget.item['product_name']?.toString() ?? '',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: _comboChildren.isNotEmpty ? _success : _inkLight,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            '${_comboChildren.length} items',
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              color: _white,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildNormalProductSection() {
-    final productCategoryId =
-        widget.item['product_category_id']?.toString() ?? '';
-    final productId = widget.item['product_id']?.toString() ?? '';
-    final isMilk =
-        productCategoryId == 'PCID_00001' || productCategoryId == 'PCID_00024';
-    final isMilkCategory = productCategoryId == 'PCID_00001';
-    final isCowMilk =
-        productId == 'PID_00001' ||
-        (widget.item['product_name']?.toString().contains('Regular') ?? false);
-
-    final iconColor =
-        isMilk ? (isCowMilk ? Colors.green : Colors.orange) : _accent;
-
-    // Packet counts (only relevant for PCID_00001)
-    final int packetQ =
-        int.tryParse(widget.item['packet_quarter']?.toString() ?? '0') ?? 0;
-    final int packetH =
-        int.tryParse(widget.item['packet_half']?.toString() ?? '0') ?? 0;
-    final int packetF =
-        int.tryParse(widget.item['packet_full']?.toString() ?? '0') ?? 0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // ── Top row: icon + product name + qty ──────────────────────
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Product',
-                    style: TextStyle(fontSize: 10, color: _inkLight),
-                  ),
-                  Text(
-                    widget.item['product_name']?.toString() ?? '',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                const Text(
-                  'Qty',
-                  style: TextStyle(fontSize: 10, color: _inkLight),
-                ),
-                Text(
-                  widget.item['qty']?.toString() ?? '0',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: _accent,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-
-        // ── Packet breakdown row (milk category only) ────────────────
-        if (isMilkCategory) ...[
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: isCowMilk ? _cowMilkBg : _buffaloMilkBg,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _packetBadge('¼ Ltr', packetQ, iconColor),
-                Container(
-                  width: 1,
-                  height: 30,
-                  color: iconColor.withOpacity(0.2),
-                ),
-                _packetBadge('½ Ltr', packetH, iconColor),
-                Container(
-                  width: 1,
-                  height: 30,
-                  color: iconColor.withOpacity(0.2),
-                ),
-                _packetBadge('1 Ltr', packetF, iconColor),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  /// Inline packet count badge shown on the card.
-  Widget _packetBadge(String label, int count, Color color) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          count.toString(),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            color: color,
-          ),
-        ),
-        const SizedBox(height: 1),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
-            color: color.withOpacity(0.7),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -1322,14 +1693,16 @@ class _InfoSheet extends StatefulWidget {
   final String? employeeId;
   final String? sessionId;
   final String date;
-  final String noon;
+  final String slotId;
+  final String slotName;
 
   const _InfoSheet({
     required this.projectionList,
     this.employeeId,
     this.sessionId,
     required this.date,
-    required this.noon,
+    required this.slotId,
+    required this.slotName,
   });
 
   @override
@@ -1356,9 +1729,18 @@ class _InfoSheetState extends State<_InfoSheet> {
 
   Future<void> _loadPacketCounts() async {
     try {
+      final vcon = <String, dynamic>{
+        'projection_date': widget.date,
+        'type': 'All',
+      };
+      if (widget.slotId.isNotEmpty) {
+        vcon['slot_id'] = widget.slotId;
+        vcon['slot_name'] = widget.slotName;
+      }
+
       final response = await _apiService.callApi(
         requestTag: 'cluster_milk_packet_count',
-        vcon: {'projection_date': widget.date, 'projection_noon': widget.noon},
+        vcon: vcon,
         requireAuth: true,
       );
 
@@ -1448,6 +1830,7 @@ class _InfoSheetState extends State<_InfoSheet> {
   Widget _buildProductSummary() {
     // ── totals for ALL products (qty sum) ──────────────────────────
     final Map<String, double> productQtys = {};
+    final Map<String, String> productUnits = {};
     // ── packet counts ONLY for milk category (PCID_00001) ──────────
     // key = product_name, value = {quarter, half, full}
     final Map<String, Map<String, int>> milkPackets = {};
@@ -1459,6 +1842,10 @@ class _InfoSheetState extends State<_InfoSheet> {
 
       if (productName.isNotEmpty && qty > 0) {
         productQtys[productName] = (productQtys[productName] ?? 0) + qty;
+        productUnits.putIfAbsent(
+          productName,
+          () => item['unit_name']?.toString().trim() ?? '',
+        );
       }
 
       // Packet count only for Milk category
@@ -1522,7 +1909,9 @@ class _InfoSheetState extends State<_InfoSheet> {
                               ),
                             ),
                             Text(
-                              '${entry.value} Ltr',
+                              productUnits[entry.key]?.isNotEmpty == true
+                                  ? '${entry.value} ${productUnits[entry.key]}'
+                                  : '${entry.value}',
                               style: const TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
@@ -1608,9 +1997,13 @@ class _InfoSheetState extends State<_InfoSheet> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _packetChip('¼ Ltr', counts['quarter']!, headerText),
+                        _packetChip(
+                          'Quarter Ltr',
+                          counts['quarter']!,
+                          headerText,
+                        ),
                         Container(width: 1, height: 36, color: _border),
-                        _packetChip('½ Ltr', counts['half']!, headerText),
+                        _packetChip('Half Ltr', counts['half']!, headerText),
                         Container(width: 1, height: 36, color: _border),
                         _packetChip('1 Ltr', counts['full']!, headerText),
                       ],
@@ -1741,9 +2134,9 @@ class _InfoSheetState extends State<_InfoSheet> {
           // Column headers
           _tableRow(
             clusterName: 'Cluster Name',
-            q: '¼ Ltr',
-            h: '½ Ltr',
-            f: '1 Ltr',
+            q: 'Qtr',
+            h: 'Half',
+            f: 'Full',
             isHeader: true,
             accentColor: headerText,
           ),

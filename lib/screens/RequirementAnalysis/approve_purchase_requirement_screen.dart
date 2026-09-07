@@ -185,6 +185,13 @@ class PurchaseRequirementItem {
 
   String get notes => (raw['notes'] ?? '').toString();
 
+  // Manual cluster already assigned to this requirement (e.g. by
+  // create_purchase_requirement). Used to pre-select the cluster dropdown
+  // when the Approve sheet opens.
+  String get deliveryClusterId => (raw['delivery_cluster_id'] ?? '').toString();
+  String get deliveryClusterName =>
+      (raw['delivery_cluster_name'] ?? '').toString();
+
   // ── Raised → Approved → Completed tracking (from `tracking` in the API
   // response) — used by the product-icon tap to show the full history:
   // who raised it, who approved it (and at what rate/price/supplier), and
@@ -2134,6 +2141,7 @@ class _TrackingDetailSheet extends StatelessWidget {
     'supplier_id',
     'purchased_supplier_id',
     'assigned_purchase_person_id',
+    'delivery_cluster_id',
   };
   static const _labels = {
     'required_qty': 'Required Qty',
@@ -2146,7 +2154,8 @@ class _TrackingDetailSheet extends StatelessWidget {
     'purchased_rate': 'Purchased Rate',
     'purchased_price': 'Purchased Price',
     'purchased_supplier_name': 'Purchased From',
-    'assigned_purchased_person_name': 'Purchase Person',
+    'assigned_purchased_person_name': 'Delivery Person',
+    'delivery_cluster_name': 'Delivery Cluster',
   };
   static const _currencyKeys = {
     'rate',
@@ -2644,17 +2653,35 @@ class _ApproveSheetState extends State<_ApproveSheet> {
   bool _loadingShops = false;
   bool _submitting = false;
 
-  // Trip Name — dropdown sourced from the get_trip API, filtered to the
-  // Purchase department (see: request {"redir":{"request":"get_trip"},
-  // "vcon":{"department_name":"Purchase"}}).
-  int? _selectedTripId;
-  String _selectedTripName = '';
-  List<Map<String, dynamic>> _trips = [];
-  bool _loadingTrips = false;
+  // Manual Cluster — dropdown sourced from the get_manual_cluster API,
+  // filtered to the Purchase department (see: request
+  // {"redir":{"request":"get_manual_cluster"},"vcon":{"department":"Purchase"}}).
+  // `_selectedClusterId` holds the string manual_cluster_id (e.g. "MCL_00018")
+  // since that is what the approve_purchase_requirement API expects back as
+  // `delivery_cluster_id`.
+  String? _selectedClusterId;
+  String _selectedClusterName = '';
+  List<Map<String, dynamic>> _clusters = [];
+  bool _loadingClusters = false;
 
-  // Purchase Date — defaults to tomorrow (matches the server-side default
-  // in approve_purchase_requirement.php), but is now user-editable.
+  // Purchase Date — pre-filled from the requirement's own `purchase_date`
+  // (set when the requirement was raised); falls back to tomorrow (matching
+  // the server-side default in approve_purchase_requirement.php) only if
+  // the requirement has no purchase_date. Still user-editable.
   DateTime _purchaseDate = DateTime.now().add(const Duration(days: 1));
+
+  // Parses the requirement's `purchase_date` ("yyyy-MM-dd") into a DateTime,
+  // or null if missing/unparseable.
+  DateTime? _parsePurchaseDate(String raw) {
+    if (raw.isEmpty) return null;
+    final parts = raw.split('-');
+    if (parts.length != 3) return null;
+    final year = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final day = int.tryParse(parts[2]);
+    if (year == null || month == null || day == null) return null;
+    return DateTime(year, month, day);
+  }
 
   @override
   void initState() {
@@ -2663,8 +2690,20 @@ class _ApproveSheetState extends State<_ApproveSheet> {
       text: widget.item.requiredQty.toStringAsFixed(2),
     );
     _rateCtrl = TextEditingController();
+    // Pre-select the manual cluster already assigned to this requirement
+    // (if any) so the field doesn't show empty when it's actually set.
+    if (widget.item.deliveryClusterId.isNotEmpty) {
+      _selectedClusterId = widget.item.deliveryClusterId;
+      _selectedClusterName = widget.item.deliveryClusterName;
+    }
+    // Use the requirement's own purchase date rather than always defaulting
+    // to tomorrow.
+    final existingDate = _parsePurchaseDate(widget.item.purchaseDate);
+    if (existingDate != null) {
+      _purchaseDate = existingDate;
+    }
     _loadShops();
-    _loadTrips();
+    _loadClusters();
   }
 
   @override
@@ -2710,39 +2749,62 @@ class _ApproveSheetState extends State<_ApproveSheet> {
     }
   }
 
-  // Fetches today's Purchase-department trips via the get_trip API.
-  // Request: {"redir":{"for":"web","request":"get_trip"},
-  //           "vcon":{"department_name":"Purchase"}}
-  // Response: content.trips_list -> [{id, trip_name, employee_id,
-  //           employee_name, department_name, trip_date, order_count,
-  //           item_count}, ...]
-  Future<void> _loadTrips() async {
-    setState(() => _loadingTrips = true);
+  // Fetches the Purchase-department manual clusters for the selected
+  // purchase date via the get_manual_cluster API.
+  // Request: {"redir":{"for":"web","request":"get_manual_cluster"},
+  //           "vcon":{"department":"Purchase","from_date":<purchase_date>,
+  //                   "to_date":<purchase_date>}}
+  // Response: content.manual_clusters_list -> [{id, manual_cluster_id,
+  //           manual_cluster_name, employee_id, employee_name, department,
+  //           date, order_count, assigned_order_count, assigned_item_count,
+  //           ...}, ...]
+  Future<void> _loadClusters() async {
+    setState(() => _loadingClusters = true);
     try {
       final res = await widget.api.callApi(
-        requestTag: 'get_trip',
-        vcon: {'department_name': 'Purchase'},
+        requestTag: 'get_manual_cluster',
+        vcon: {
+          'department': 'Purchase',
+          'from_date': _purchaseDateApi(),
+          'to_date': _purchaseDateApi(),
+        },
         requireAuth: true,
       );
       if (!mounted) return;
 
       final content = res['content'] as Map<String, dynamic>? ?? {};
       if (content['error'] == true) {
-        throw Exception(content['message'] ?? 'Failed to load trips');
+        throw Exception(content['message'] ?? 'Failed to load manual clusters');
       }
 
-      final tripsRaw = content['trips_list'] as List? ?? [];
+      final clustersRaw = content['manual_clusters_list'] as List? ?? [];
       setState(() {
-        _trips =
-            tripsRaw
+        _clusters =
+            clustersRaw
                 .whereType<Map>()
                 .map((e) => Map<String, dynamic>.from(e))
                 .toList();
-        _loadingTrips = false;
+        _loadingClusters = false;
+        // If a cluster is already selected (e.g. pre-filled from the
+        // requirement's existing delivery_cluster_id) but we don't have a
+        // display name for it yet, backfill it from the fetched list.
+        if (_selectedClusterId != null && _selectedClusterName.isEmpty) {
+          final match = _clusters.firstWhere(
+            (c) =>
+                (c['manual_cluster_id'] ?? '').toString() == _selectedClusterId,
+            orElse: () => const {},
+          );
+          if (match.isNotEmpty) {
+            _selectedClusterName =
+                (match['manual_cluster_name'] ?? '').toString().isEmpty
+                    ? _selectedClusterId!
+                    : match['manual_cluster_name'].toString();
+          }
+        }
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _loadingTrips = false);
+        setState(() => _loadingClusters = false);
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(_friendlyError(e))));
@@ -2750,9 +2812,9 @@ class _ApproveSheetState extends State<_ApproveSheet> {
     }
   }
 
-  // Bottom sheet picker for Trip Name — search + radio list, mirroring the
-  // Assigned Purchase Person picker's UI pattern.
-  void _showTripPicker() {
+  // Bottom sheet picker for Manual Cluster — search + radio list, mirroring
+  // the Assigned Purchase Person picker's UI pattern.
+  void _showClusterPicker() {
     String searchQuery = '';
     showModalBottomSheet(
       context: context,
@@ -2762,11 +2824,13 @@ class _ApproveSheetState extends State<_ApproveSheet> {
           (_) => StatefulBuilder(
             builder: (ctx, setModal) {
               final filtered =
-                  _trips.where((t) {
+                  _clusters.where((t) {
                     if (searchQuery.isEmpty) return true;
                     final q = searchQuery.toLowerCase();
                     final name =
-                        (t['trip_name'] ?? '').toString().toLowerCase();
+                        (t['manual_cluster_name'] ?? '')
+                            .toString()
+                            .toLowerCase();
                     final emp =
                         (t['employee_name'] ?? '').toString().toLowerCase();
                     return name.contains(q) || emp.contains(q);
@@ -2808,7 +2872,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                             children: [
                               const Expanded(
                                 child: Text(
-                                  'Trip Name',
+                                  'Manual Cluster',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800,
@@ -2831,7 +2895,8 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                             onChanged: (v) => setModal(() => searchQuery = v),
                             style: const TextStyle(fontSize: 13),
                             decoration: InputDecoration(
-                              hintText: 'Search trip by name or person',
+                              hintText:
+                                  'Search manual cluster by name or person',
                               hintStyle: const TextStyle(
                                 fontSize: 12.5,
                                 color: _inkLighter,
@@ -2859,7 +2924,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                     ),
                     Flexible(
                       child:
-                          _loadingTrips && _trips.isEmpty
+                          _loadingClusters && _clusters.isEmpty
                               ? const Padding(
                                 padding: EdgeInsets.symmetric(vertical: 24),
                                 child: Center(
@@ -2874,7 +2939,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                                 padding: EdgeInsets.symmetric(vertical: 24),
                                 child: Center(
                                   child: Text(
-                                    'No trips found',
+                                    'No manual clusters found',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: _inkLight,
@@ -2890,20 +2955,25 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                                 itemCount: filtered.length,
                                 itemBuilder: (ctx2, i) {
                                   final t = filtered[i];
-                                  final id = int.tryParse('${t['id'] ?? ''}');
-                                  if (id == null)
+                                  final clusterId =
+                                      (t['manual_cluster_id'] ?? '').toString();
+                                  if (clusterId.isEmpty)
                                     return const SizedBox.shrink();
                                   final name =
-                                      (t['trip_name'] ?? '').toString().isEmpty
-                                          ? 'Trip $id'
-                                          : t['trip_name'].toString();
+                                      (t['manual_cluster_name'] ?? '')
+                                              .toString()
+                                              .isEmpty
+                                          ? clusterId
+                                          : t['manual_cluster_name'].toString();
                                   final empName =
                                       (t['employee_name'] ?? '').toString();
                                   final orderCount =
                                       t['order_count']?.toString() ?? '0';
                                   final itemCount =
-                                      t['item_count']?.toString() ?? '0';
-                                  final isSelected = _selectedTripId == id;
+                                      t['assigned_item_count']?.toString() ??
+                                      '0';
+                                  final isSelected =
+                                      _selectedClusterId == clusterId;
                                   return ListTile(
                                     dense: true,
                                     title: Text(
@@ -2933,8 +3003,8 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                                             : null,
                                     onTap: () {
                                       setState(() {
-                                        _selectedTripId = id;
-                                        _selectedTripName = name;
+                                        _selectedClusterId = clusterId;
+                                        _selectedClusterName = name;
                                       });
                                       Navigator.pop(ctx);
                                     },
@@ -2968,6 +3038,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
       _purchaseDate =
           next.isBefore(_purchaseDateFloor) ? _purchaseDateFloor : next;
     });
+    _loadClusters();
   }
 
   // ── Purchase Date picker ──
@@ -2986,6 +3057,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
     );
     if (picked != null) {
       setState(() => _purchaseDate = picked);
+      _loadClusters();
     }
   }
 
@@ -3077,10 +3149,10 @@ class _ApproveSheetState extends State<_ApproveSheet> {
       return;
     }
 
-    if (_selectedTripId == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Please select a trip')));
+    if (_selectedClusterId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select a manual cluster')),
+      );
       return;
     }
 
@@ -3146,7 +3218,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                         const SizedBox(height: 6),
                         _confirmRow('Purchase Date', _purchaseDateDisplay()),
                         const SizedBox(height: 6),
-                        _confirmRow('Trip', _selectedTripName),
+                        _confirmRow('Manual Cluster', _selectedClusterName),
                         const SizedBox(height: 6),
                         _confirmRow('Quantity', approvedQty.toStringAsFixed(2)),
                         const SizedBox(height: 6),
@@ -3245,7 +3317,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
         'price': price,
         'approved_by_id': approvedById,
         'approved_by_name': approvedByName,
-        'trip_id': _selectedTripId,
+        'delivery_cluster_id': _selectedClusterId,
         'purchase_date': _purchaseDateApi(),
       };
 
@@ -3737,10 +3809,11 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                             ),
                         const SizedBox(height: 20),
 
-                        // Trip Name — dropdown sourced from the get_trip API,
-                        // filtered to today's Purchase-department trips.
+                        // Manual Cluster — dropdown sourced from the
+                        // get_manual_cluster API, filtered to today's
+                        // Purchase-department manual clusters.
                         const Text(
-                          'Trip Name *',
+                          'Manual Cluster *',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -3750,7 +3823,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                         ),
                         const SizedBox(height: 8),
                         GestureDetector(
-                          onTap: _loadingTrips ? null : _showTripPicker,
+                          onTap: _loadingClusters ? null : _showClusterPicker,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -3761,7 +3834,9 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(
                                 color:
-                                    _selectedTripId != null ? _accent : _border,
+                                    _selectedClusterId != null
+                                        ? _accent
+                                        : _border,
                               ),
                             ),
                             child: Row(
@@ -3770,33 +3845,33 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                                   Icons.local_shipping_outlined,
                                   size: 16,
                                   color:
-                                      _selectedTripId != null
+                                      _selectedClusterId != null
                                           ? _accent
                                           : _inkLighter,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child:
-                                      _loadingTrips
+                                      _loadingClusters
                                           ? const Text(
-                                            'Loading trips...',
+                                            'Loading manual clusters...',
                                             style: TextStyle(
                                               fontSize: 13,
                                               color: _inkLighter,
                                             ),
                                           )
                                           : Text(
-                                            _selectedTripName.isNotEmpty
-                                                ? _selectedTripName
-                                                : 'Select trip',
+                                            _selectedClusterName.isNotEmpty
+                                                ? _selectedClusterName
+                                                : 'Select manual cluster',
                                             style: TextStyle(
                                               fontSize: 13.5,
                                               fontWeight:
-                                                  _selectedTripId != null
+                                                  _selectedClusterId != null
                                                       ? FontWeight.w700
                                                       : FontWeight.w500,
                                               color:
-                                                  _selectedTripId != null
+                                                  _selectedClusterId != null
                                                       ? _ink
                                                       : _inkLighter,
                                             ),
@@ -3804,7 +3879,7 @@ class _ApproveSheetState extends State<_ApproveSheet> {
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                 ),
-                                if (_loadingTrips)
+                                if (_loadingClusters)
                                   const SizedBox(
                                     width: 14,
                                     height: 14,

@@ -38,6 +38,14 @@ class _Cluster {
     id: j['id']?.toString() ?? '',
     name: j['name']?.toString() ?? '',
   );
+
+  // The `get_routine_cluster_list` response (used for Purchase clusters)
+  // keys its entries as `cluster_id` / `cluster_name` rather than the
+  // plain `id` / `name` used by `get_cluster_list`.
+  factory _Cluster.fromRoutineJson(Map<String, dynamic> j) => _Cluster(
+    id: j['cluster_id']?.toString() ?? '',
+    name: j['cluster_name']?.toString() ?? '',
+  );
 }
 
 class _Employee {
@@ -340,6 +348,8 @@ class AppUser {
   final String? userProofId;
   final String clusterId;
   final String clusterName;
+  final String? purchaseClusterId;
+  final String? purchaseClusterName;
   final String? teamName;
   final String? tags;
   final String? paymentMode;
@@ -369,6 +379,8 @@ class AppUser {
     this.userProofId,
     required this.clusterId,
     required this.clusterName,
+    this.purchaseClusterId,
+    this.purchaseClusterName,
     this.teamName,
     this.tags,
     this.paymentMode,
@@ -443,6 +455,8 @@ class AppUser {
       userProofId: j['user_proof_id']?.toString(),
       clusterId: j['cluster_id']?.toString() ?? '',
       clusterName: j['cluster_name']?.toString() ?? '',
+      purchaseClusterId: j['purchase_cluster_id']?.toString(),
+      purchaseClusterName: j['purchase_cluster_name']?.toString(),
       teamName: j['team_name']?.toString(),
       tags: j['tags']?.toString(),
       paymentMode: j['payment_mode']?.toString(),
@@ -521,6 +535,7 @@ class _UserListScreenState extends State<UserListScreen>
 
   List<AppUser> _users = [];
   List<_Cluster> _clusters = [];
+  List<_Cluster> _purchaseClusters = [];
   List<_Employee> _employees = [];
 
   int _currentPage = 1;
@@ -568,7 +583,11 @@ class _UserListScreenState extends State<UserListScreen>
   }
 
   Future<void> _loadInitialData() async {
-    await Future.wait([_fetchClusters(), _fetchEmployees()]);
+    await Future.wait([
+      _fetchClusters(),
+      _fetchPurchaseClusters(),
+      _fetchEmployees(),
+    ]);
     await _loadUsers();
   }
 
@@ -589,6 +608,31 @@ class _UserListScreenState extends State<UserListScreen>
       }
     } catch (e) {
       debugPrint('Error fetching clusters: $e');
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // API: FETCH PURCHASE CLUSTERS (for the Supplier-only "Purchase cluster"
+  // field shown on the Basic tab of the add/edit form)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  Future<void> _fetchPurchaseClusters() async {
+    try {
+      final data = await _api.callApi(
+        requestTag: 'get_routine_cluster_list',
+        vcon: {'department': 'Purchase'},
+      );
+      if (data['content'] != null && data['content']['error'] != true) {
+        final list = data['content']['clusters'] as List? ?? [];
+        if (mounted) {
+          setState(() {
+            _purchaseClusters =
+                list.map((e) => _Cluster.fromRoutineJson(e)).toList();
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Error fetching purchase clusters: $e');
     }
   }
 
@@ -855,6 +899,7 @@ class _UserListScreenState extends State<UserListScreen>
           (_) => _UserFormSheet(
             title: 'Add new user',
             clusters: _clusters,
+            purchaseClusters: _purchaseClusters,
             employees: _employees,
             defaultStaffId: _employeeId,
             defaultStaffName: _employeeName,
@@ -880,6 +925,7 @@ class _UserListScreenState extends State<UserListScreen>
             title: 'Edit user',
             existingUser: fullUser,
             clusters: _clusters,
+            purchaseClusters: _purchaseClusters,
             employees: _employees,
             defaultStaffId: _employeeId,
             defaultStaffName: _employeeName,
@@ -1928,6 +1974,8 @@ class _UserDetailSheetState extends State<_UserDetailSheet>
         ]),
         _detailSection('System information', [
           _detailRow('Cluster', user.clusterName),
+          if ((user.purchaseClusterName ?? '').isNotEmpty)
+            _detailRow('Purchase cluster', user.purchaseClusterName!),
           _detailRow('Payment mode', user.paymentMode ?? '-'),
           _detailRow('Added by', user.addedStaffName ?? '-'),
         ]),
@@ -2279,6 +2327,7 @@ class _UserFormSheet extends StatefulWidget {
   final String title;
   final AppUser? existingUser;
   final List<_Cluster> clusters;
+  final List<_Cluster> purchaseClusters;
   final List<_Employee> employees;
   final String defaultStaffId;
   final String defaultStaffName;
@@ -2288,6 +2337,7 @@ class _UserFormSheet extends StatefulWidget {
     required this.title,
     this.existingUser,
     required this.clusters,
+    required this.purchaseClusters,
     required this.employees,
     required this.defaultStaffId,
     required this.defaultStaffName,
@@ -2332,6 +2382,8 @@ class _UserFormSheetState extends State<_UserFormSheet>
 
   String? _selectedClusterId;
   String? _selectedClusterName;
+  String? _selectedPurchaseClusterId;
+  String? _selectedPurchaseClusterName;
   String _paymentMode = _kPaymentModeOptions.first;
   String _collectionDays = _kCollectionDayOptions.first;
   String _slotOne = _kSlotOptions.first;
@@ -2379,6 +2431,8 @@ class _UserFormSheetState extends State<_UserFormSheet>
 
     _selectedClusterId = u?.clusterId;
     _selectedClusterName = u?.clusterName;
+    _selectedPurchaseClusterId = u?.purchaseClusterId;
+    _selectedPurchaseClusterName = u?.purchaseClusterName;
     _paymentMode =
         _kPaymentModeOptions.contains(u?.paymentMode)
             ? u!.paymentMode!
@@ -2545,6 +2599,14 @@ class _UserFormSheetState extends State<_UserFormSheet>
       'user_proof_id': _userProofId.text.trim(),
       'cluster_id': _selectedClusterId ?? '',
       'cluster_name': _selectedClusterName ?? '',
+      'purchase_cluster_id':
+          (_roles['supplier'] ?? false)
+              ? (_selectedPurchaseClusterId ?? '')
+              : '',
+      'purchase_cluster_name':
+          (_roles['supplier'] ?? false)
+              ? (_selectedPurchaseClusterName ?? '')
+              : '',
       'tags': _tags.text.trim(),
       'payment_mode': _paymentMode,
       'collection_days': _collectionDays,
@@ -3011,6 +3073,7 @@ class _UserFormSheetState extends State<_UserFormSheet>
       const SizedBox(height: 8),
       _rolesGrid(_orderedRoleKeysForGrid()),
       const SizedBox(height: 16),
+      if (_roles['supplier'] ?? false) ...[_purchaseClusterDropdown()],
       _textField(
         _altMobile,
         'Alternate mobile number',
@@ -3511,6 +3574,59 @@ class _UserFormSheetState extends State<_UserFormSheet>
         fontWeight: FontWeight.w500,
       ),
       decoration: _dropdownDecoration('Cluster *', Icons.hub_outlined),
+    ),
+  );
+
+  // Only shown once the "Supplier" role is checked - purchase cluster is
+  // meaningless for any other role.
+  Widget _purchaseClusterDropdown() => Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: DropdownButtonFormField<String>(
+      value:
+          widget.purchaseClusters.any((c) => c.id == _selectedPurchaseClusterId)
+              ? _selectedPurchaseClusterId
+              : null,
+      icon: const Icon(Icons.expand_more_rounded, color: _kSubtext),
+      borderRadius: BorderRadius.circular(_kFieldRadius),
+      items:
+          widget.purchaseClusters
+              .map(
+                (c) => DropdownMenuItem(
+                  value: c.id,
+                  child: Text(
+                    c.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+      onChanged: (id) {
+        final cluster = widget.purchaseClusters.firstWhere(
+          (c) => c.id == id,
+          orElse: () => _Cluster(id: '', name: ''),
+        );
+        setState(() {
+          _selectedPurchaseClusterId = cluster.id;
+          _selectedPurchaseClusterName = cluster.name;
+        });
+      },
+      validator: (v) {
+        if (!(_roles['supplier'] ?? false)) return null;
+        return (v == null || v.isEmpty) ? 'Select a purchase cluster' : null;
+      },
+      style: const TextStyle(
+        fontSize: 14,
+        color: _kInk,
+        fontWeight: FontWeight.w500,
+      ),
+      decoration: _dropdownDecoration(
+        'Purchase cluster *',
+        Icons.storefront_outlined,
+      ),
     ),
   );
 

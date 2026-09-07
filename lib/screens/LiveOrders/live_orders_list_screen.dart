@@ -87,6 +87,7 @@ class LiveOrder {
   final String deliveryPersonName;
   final String deliveryClusterId;
   final String deliveryClusterName;
+  final List<String> stagesPresent;
 
   const LiveOrder({
     required this.guoruId,
@@ -118,6 +119,7 @@ class LiveOrder {
     this.deliveryPersonName = '',
     this.deliveryClusterId = '',
     this.deliveryClusterName = '',
+    this.stagesPresent = const [],
   });
 
   factory LiveOrder.fromJson(Map<String, dynamic> j) => LiveOrder(
@@ -150,9 +152,32 @@ class LiveOrder {
     deliveryPersonName: j['delivery_person_name'] ?? '',
     deliveryClusterId: j['delivery_cluster_id'] ?? '',
     deliveryClusterName: j['delivery_cluster_name'] ?? '',
+    stagesPresent:
+        (j['stages_present'] as List?)?.map((e) => e.toString()).toList() ??
+        const [],
   );
 
   bool get hasDeliveryPerson => deliveryPersonId.isNotEmpty;
+
+  /// Most recent / current stage the order is in (last entry of stages_present).
+  String get currentStage => stagesPresent.isNotEmpty ? stagesPresent.last : '';
+
+  // ── Order stage → color map ─────────────────────────────────────────────
+  static const Map<String, Color> _stageColors = {
+    'Order Placed': Color(0xFF2563EB), // Blue
+    'Order Approval': Color(0xFF4F46E5), // Indigo
+    'Packed': Color(0xFF0F766E), // Teal
+    'Packing Approval': Color(0xFF7C3AED), // Purple
+    'Delivery Grouping': Color(0xFF0891B2), // Cyan
+    'Delivery Approval': Color(0xFF6D28D9), // Violet
+    'Payment Received': Color(0xFF16A34A), // Green
+    'Payment Approval': Color(0xFF059669), // Emerald
+    'Delivered': Color(0xFF15803D), // Dark Green
+    'Billed': Color(0xFF475569), // Slate
+    'Canceled': Color(0xFFDC2626), // Red
+  };
+
+  Color get stageColor => _stageColors[currentStage] ?? const Color(0xFF6B7280);
 
   Color get orderTypeColor {
     switch (orderType.toLowerCase()) {
@@ -185,6 +210,12 @@ class LiveOrder {
   }
 
   bool get isStaffOrder => orderSource.toLowerCase().contains('staff');
+
+  // paid -> green, unpaid -> red (plain text color, no badge)
+  Color get paymentStatusColor =>
+      paymentStatus.toLowerCase() == 'paid'
+          ? const Color(0xFF16A34A)
+          : const Color(0xFFDC2626);
 
   // POD -> amber, Online Payment -> blue, anything else -> neutral grey
   Color get paymentModeColor {
@@ -273,6 +304,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   String _filterCategory = ''; // comma-separated product_category_ids
   String _filterProduct = ''; // comma-separated qs_product_ids
   String _filterDeliveryPerson = ''; // single delivery_person_id
+  String _filterStage = ''; // '' | one of the stage_name values below
 
   // Dynamic filter lists (loaded when filter sheet opens)
   List<Map<String, dynamic>> _teamList = [];
@@ -290,6 +322,49 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
     {'key': 'intercepted', 'label': 'Intercepted'},
     {'key': 'accepted', 'label': 'Accepted'},
     {'key': 'canceled', 'label': 'Canceled'},
+  ];
+
+  // Order stage filter options (mirrors `stage_name` accepted by the API)
+  static const List<Map<String, dynamic>> _stageOptions = [
+    {
+      'key': 'Order Placed',
+      'label': 'Order Placed',
+      'color': Color(0xFF2563EB),
+    },
+    {
+      'key': 'Order Approval',
+      'label': 'Order Approval',
+      'color': Color(0xFF4F46E5),
+    },
+    {'key': 'Packed', 'label': 'Packed', 'color': Color(0xFF0F766E)},
+    {
+      'key': 'Packing Approval',
+      'label': 'Packing Approval',
+      'color': Color(0xFF7C3AED),
+    },
+    {
+      'key': 'Delivery Grouping',
+      'label': 'Delivery Grouping',
+      'color': Color(0xFF0891B2),
+    },
+    {
+      'key': 'Delivery Approval',
+      'label': 'Delivery Approval',
+      'color': Color(0xFF6D28D9),
+    },
+    {
+      'key': 'Payment Received',
+      'label': 'Payment Received',
+      'color': Color(0xFF16A34A),
+    },
+    {
+      'key': 'Payment Approval',
+      'label': 'Payment Approval',
+      'color': Color(0xFF059669),
+    },
+    {'key': 'Delivered', 'label': 'Delivered', 'color': Color(0xFF15803D)},
+    {'key': 'Billed', 'label': 'Billed', 'color': Color(0xFF475569)},
+    {'key': 'Canceled', 'label': 'Canceled', 'color': Color(0xFFDC2626)},
   ];
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -364,27 +439,28 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       // Advanced modal filters (matches live_orders.php requestData.vcon logic)
       if (_filterDeliveryPerson.isNotEmpty)
         vcon['delivery_person_id'] = _filterDeliveryPerson;
+      if (_filterStage.isNotEmpty) vcon['stage_name'] = _filterStage;
       if (_filterOrderSource.isNotEmpty)
         vcon['order_source'] = _filterOrderSource;
       if (_filterSlot.isNotEmpty) vcon['slot_name'] = _filterSlot;
       if (_filterTeam.isNotEmpty) {
         final teams =
-        _filterTeam.split(',').where((s) => s.isNotEmpty).toList();
+            _filterTeam.split(',').where((s) => s.isNotEmpty).toList();
         vcon['team_id'] = teams.length == 1 ? teams[0] : teams;
       }
       if (_filterCustomer.isNotEmpty) {
         final custs =
-        _filterCustomer.split(',').where((s) => s.isNotEmpty).toList();
+            _filterCustomer.split(',').where((s) => s.isNotEmpty).toList();
         if (custs.isNotEmpty) vcon['user_id'] = custs[0];
       }
       if (_filterCategory.isNotEmpty) {
         final cats =
-        _filterCategory.split(',').where((s) => s.isNotEmpty).toList();
+            _filterCategory.split(',').where((s) => s.isNotEmpty).toList();
         vcon['product_category_id'] = cats.length == 1 ? cats[0] : cats;
       }
       if (_filterProduct.isNotEmpty) {
         final prods =
-        _filterProduct.split(',').where((s) => s.isNotEmpty).toList();
+            _filterProduct.split(',').where((s) => s.isNotEmpty).toList();
         vcon['qs_product_id'] = prods.length == 1 ? prods[0] : prods;
       }
 
@@ -418,14 +494,14 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
         } else {
           _orders.addAll(
             rawOrders.whereType<Map>().map(
-                  (e) => LiveOrder.fromJson(Map<String, dynamic>.from(e)),
+              (e) => LiveOrder.fromJson(Map<String, dynamic>.from(e)),
             ),
           );
         }
         _summary =
-        rawSummary.isNotEmpty
-            ? LiveOrderSummary.fromJson(rawSummary)
-            : null;
+            rawSummary.isNotEmpty
+                ? LiveOrderSummary.fromJson(rawSummary)
+                : null;
         _totalRecords = pagination['total_records'] ?? _orders.length;
         _hasNextPage = pagination['has_next_page'] ?? false;
         _isLoading = false;
@@ -511,7 +587,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
 
     await Future.wait([
       // ── Teams ──────────────────────────────────────────────────────────────
-          () async {
+      () async {
         try {
           final res = await _apiService.callApi(
             requestTag: 'get_team',
@@ -535,7 +611,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       }(),
 
       // ── Customers ──────────────────────────────────────────────────────────
-          () async {
+      () async {
         try {
           final res = await _apiService.callApi(
             requestTag: 'user_dropdown_list',
@@ -561,7 +637,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
 
       // ── Product Categories ─────────────────────────────────────────────────
       // Confirmed API key: content.product_category[], field: category_id + category_name
-          () async {
+      () async {
         try {
           final res = await _apiService.callApi(
             requestTag: 'get_product_category_list',
@@ -571,11 +647,11 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
           final content = res['content'] as Map<String, dynamic>? ?? {};
           final raw =
               content['product_category'] // ← confirmed key from live API
-                  ??
-                  content['categories'] ??
-                  content['category_list'] ??
-                  content['data'] ??
-                  [];
+              ??
+              content['categories'] ??
+              content['category_list'] ??
+              content['data'] ??
+              [];
           if (raw is List && mounted) {
             setState(() {
               _categoryList =
@@ -590,14 +666,14 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       }(),
 
       // ── Products ───────────────────────────────────────────────────────────
-          () async {
+      () async {
         try {
           final catIds =
-          _filterCategory.split(',').where((s) => s.isNotEmpty).toList();
+              _filterCategory.split(',').where((s) => s.isNotEmpty).toList();
           final vcon = <String, dynamic>{'per_page': 200};
           if (catIds.isNotEmpty) {
             vcon['product_category_id'] =
-            catIds.length == 1 ? catIds[0] : catIds;
+                catIds.length == 1 ? catIds[0] : catIds;
           }
           final res = await _apiService.callApi(
             requestTag: 'get_product_category',
@@ -607,9 +683,9 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
           final content = res['content'] as Map<String, dynamic>? ?? {};
           final raw =
               content['products'] ??
-                  content['product_list'] ??
-                  content['data'] ??
-                  [];
+              content['product_list'] ??
+              content['data'] ??
+              [];
           if (raw is List && mounted) {
             setState(() {
               _productList =
@@ -624,7 +700,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       }(),
 
       // ── Delivery Persons — only "Delivery Executive" designation ────────────
-          () async {
+      () async {
         try {
           final list = await _apiService.getDeliveryEmployeeList();
           if (mounted) {
@@ -633,9 +709,9 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                   list
                       .where(
                         (e) =>
-                    (e['designation_name'] ?? '').toString() ==
-                        'Delivery Executive',
-                  )
+                            (e['designation_name'] ?? '').toString() ==
+                            'Delivery Executive',
+                      )
                       .toList();
             });
             onUpdate?.call();
@@ -658,17 +734,17 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       lastDate: DateTime.now().add(const Duration(days: 30)),
       builder:
           (ctx, child) => Theme(
-        data: Theme.of(ctx).copyWith(
-          colorScheme: const ColorScheme.light(
-            primary: _accent,
-            onPrimary: _white,
-            surface: _white,
-            onSurface: _ink,
+            data: Theme.of(ctx).copyWith(
+              colorScheme: const ColorScheme.light(
+                primary: _accent,
+                onPrimary: _white,
+                surface: _white,
+                onSurface: _ink,
+              ),
+              dialogBackgroundColor: _white,
+            ),
+            child: child!,
           ),
-          dialogBackgroundColor: _white,
-        ),
-        child: child!,
-      ),
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -689,9 +765,10 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       MaterialPageRoute(
         builder:
             (_) => LiveOrderDetailScreen(
-          guoruId: order.guoruId,
-          orderSummary: order,
-        ),
+              guoruId: order.guoruId,
+              orderSummary: order,
+              mode: OrderDetailMode.full, // explicit: same as default
+            ),
       ),
     ).then((_) => _loadOrders());
   }
@@ -700,6 +777,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   int get _activeFilterCount {
     int n = 0;
     if (_filterType != 'all') n++;
+    if (_filterStage.isNotEmpty) n++;
     if (_filterOrderSource.isNotEmpty) n++;
     if (_filterSlot.isNotEmpty) n++;
     if (_filterTeam.isNotEmpty) n++;
@@ -734,6 +812,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       _filterProduct.split(',').where((s) => s.isNotEmpty),
     );
     String tmpDeliveryPerson = _filterDeliveryPerson;
+    String tmpStage = _filterStage;
     String activeCategory = 'orderStatus';
     String searchQuery = '';
 
@@ -744,96 +823,45 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       backgroundColor: Colors.transparent,
       builder:
           (_) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          // Kick off data load the first time the sheet is built, passing setModal so
-          // the sheet re-renders whenever a fetch completes.
-          if (!_filterDataLoading &&
-              _teamList.isEmpty &&
-              _customerList.isEmpty &&
-              _categoryList.isEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              _loadFilterData(
-                onUpdate: () {
-                  if (ctx.mounted) setModal(() {});
-                },
-              );
-            });
-          }
-          Widget _radioChip(
-              String label,
-              String val,
-              String current,
-              ValueChanged<String> onTap,
+            builder: (ctx, setModal) {
+              // Kick off data load the first time the sheet is built, passing setModal so
+              // the sheet re-renders whenever a fetch completes.
+              if (!_filterDataLoading &&
+                  _teamList.isEmpty &&
+                  _customerList.isEmpty &&
+                  _categoryList.isEmpty) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _loadFilterData(
+                    onUpdate: () {
+                      if (ctx.mounted) setModal(() {});
+                    },
+                  );
+                });
+              }
+              Widget _radioChip(
+                String label,
+                String val,
+                String current,
+                ValueChanged<String> onTap,
               ) {
-            final active = current == val;
-            return GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                onTap(val);
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: active ? _accent : _surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: active ? _accent : _border),
-                ),
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: active ? _white : _inkLight,
-                  ),
-                ),
-              ),
-            );
-          }
-
-          Widget _checkChip(
-              String label,
-              String val,
-              Set<String> selected,
-              ValueChanged<Set<String>> onChanged,
-              ) {
-            final active = selected.contains(val);
-            return GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                final next = Set<String>.from(selected);
-                if (active)
-                  next.remove(val);
-                else
-                  next.add(val);
-                onChanged(next);
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: active ? _accent : _surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: active ? _accent : _border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (active) ...[
-                      const Icon(
-                        Icons.check_rounded,
-                        size: 12,
-                        color: _white,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    Text(
+                final active = current == val;
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onTap(val);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active ? _accent : _surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: active ? _accent : _border),
+                    ),
+                    child: Text(
                       label,
                       style: TextStyle(
                         fontSize: 12,
@@ -841,597 +869,673 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                         color: active ? _white : _inkLight,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          // ── category badge count ──────────────────────────────────────────
-          int _catCount(String cat) {
-            switch (cat) {
-              case 'orderStatus':
-                return tmpStatus != 'all' ? 1 : 0;
-              case 'orderSource':
-                return tmpSource.isNotEmpty ? 1 : 0;
-              case 'deliverySlot':
-                return tmpSlot.isNotEmpty ? 1 : 0;
-              case 'team':
-                return tmpTeam.length;
-              case 'customer':
-                return tmpCustomer.length;
-              case 'category':
-                return tmpCategory.length;
-              case 'product':
-                return tmpProduct.length;
-              case 'deliveryPerson':
-                return tmpDeliveryPerson.isNotEmpty ? 1 : 0;
-              default:
-                return 0;
-            }
-          }
-
-          // ── left-panel category button ────────────────────────────────────
-          Widget _catButton(String cat, String label) {
-            final isActive = activeCategory == cat;
-            final count = _catCount(cat);
-            return GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                setModal(() {
-                  activeCategory = cat;
-                  searchQuery = '';
-                });
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 13,
-                ),
-                decoration: BoxDecoration(
-                  color: isActive ? _accent : Colors.transparent,
-                  border: const Border(
-                    bottom: BorderSide(color: Color(0xFFF3F4F6)),
                   ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                          isActive ? FontWeight.w700 : FontWeight.w500,
-                          color: isActive ? _white : _ink,
-                        ),
-                      ),
-                    ),
-                    if (count > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isActive ? _white : _accent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$count',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: isActive ? _accent : _white,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
+                );
+              }
 
-          // ── right panel content ───────────────────────────────────────────
-          // ── Radio list tile (same style as _checkListTile but single-select) ──
-          Widget _radioListTile(
-              String label,
-              String val,
-              String current,
-              ValueChanged<String> onSelect,
+              Widget _checkChip(
+                String label,
+                String val,
+                Set<String> selected,
+                ValueChanged<Set<String>> onChanged,
               ) {
-            final active = current == val;
-            return GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                onSelect(val);
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 11,
-                ),
-                decoration: BoxDecoration(
-                  color: active ? const Color(0xFFEFF6FF) : _white,
-                  border: Border(
-                    bottom: const BorderSide(color: Color(0xFFF3F4F6)),
-                    left: BorderSide(
-                      color: active ? _accent : Colors.transparent,
-                      width: 3,
+                final active = selected.contains(val);
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    final next = Set<String>.from(selected);
+                    if (active)
+                      next.remove(val);
+                    else
+                      next.add(val);
+                    onChanged(next);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active ? _accent : _surface,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: active ? _accent : _border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (active) ...[
+                          const Icon(
+                            Icons.check_rounded,
+                            size: 12,
+                            color: _white,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: active ? _white : _inkLight,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                          active ? FontWeight.w600 : FontWeight.w400,
-                          color: active ? _accent : _ink,
-                        ),
+                );
+              }
+
+              // ── category badge count ──────────────────────────────────────────
+              int _catCount(String cat) {
+                switch (cat) {
+                  case 'orderStatus':
+                    return tmpStatus != 'all' ? 1 : 0;
+                  case 'stage':
+                    return tmpStage.isNotEmpty ? 1 : 0;
+                  case 'orderSource':
+                    return tmpSource.isNotEmpty ? 1 : 0;
+                  case 'deliverySlot':
+                    return tmpSlot.isNotEmpty ? 1 : 0;
+                  case 'team':
+                    return tmpTeam.length;
+                  case 'customer':
+                    return tmpCustomer.length;
+                  case 'category':
+                    return tmpCategory.length;
+                  case 'product':
+                    return tmpProduct.length;
+                  case 'deliveryPerson':
+                    return tmpDeliveryPerson.isNotEmpty ? 1 : 0;
+                  default:
+                    return 0;
+                }
+              }
+
+              // ── left-panel category button ────────────────────────────────────
+              Widget _catButton(String cat, String label) {
+                final isActive = activeCategory == cat;
+                final count = _catCount(cat);
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setModal(() {
+                      activeCategory = cat;
+                      searchQuery = '';
+                    });
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isActive ? _accent : Colors.transparent,
+                      border: const Border(
+                        bottom: BorderSide(color: Color(0xFFF3F4F6)),
                       ),
                     ),
-                    if (active)
-                      Container(
-                        width: 18,
-                        height: 18,
-                        decoration: const BoxDecoration(
-                          color: _accent,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.check_rounded,
-                          color: _white,
-                          size: 11,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          Widget _buildRightPanel() {
-            switch (activeCategory) {
-            // ── Order Status (radio list) ──
-              case 'orderStatus':
-                return ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: [
-                    _radioListTile(
-                      'All',
-                      'all',
-                      tmpStatus,
-                          (v) => setModal(() => tmpStatus = v),
-                    ),
-                    _radioListTile(
-                      'Unintercepted',
-                      'unintercepted',
-                      tmpStatus,
-                          (v) => setModal(() => tmpStatus = v),
-                    ),
-                    _radioListTile(
-                      'Intercepted',
-                      'intercepted',
-                      tmpStatus,
-                          (v) => setModal(() => tmpStatus = v),
-                    ),
-                    _radioListTile(
-                      'Accepted',
-                      'accepted',
-                      tmpStatus,
-                          (v) => setModal(() => tmpStatus = v),
-                    ),
-                    _radioListTile(
-                      'Canceled',
-                      'canceled',
-                      tmpStatus,
-                          (v) => setModal(() => tmpStatus = v),
-                    ),
-                  ],
-                );
-
-            // ── Delivery Slot (radio list) ──
-              case 'deliverySlot':
-                return ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: [
-                    _radioListTile(
-                      'All',
-                      '',
-                      tmpSlot,
-                          (v) => setModal(() => tmpSlot = v),
-                    ),
-                    _radioListTile(
-                      'Early Morning',
-                      'Early Morning',
-                      tmpSlot,
-                          (v) => setModal(() => tmpSlot = v),
-                    ),
-                    _radioListTile(
-                      'Morning',
-                      'Morning',
-                      tmpSlot,
-                          (v) => setModal(() => tmpSlot = v),
-                    ),
-                    _radioListTile(
-                      'Noon',
-                      'Noon',
-                      tmpSlot,
-                          (v) => setModal(() => tmpSlot = v),
-                    ),
-                    _radioListTile(
-                      'Afternoon',
-                      'Afternoon',
-                      tmpSlot,
-                          (v) => setModal(() => tmpSlot = v),
-                    ),
-                    _radioListTile(
-                      'Evening',
-                      'Evening',
-                      tmpSlot,
-                          (v) => setModal(() => tmpSlot = v),
-                    ),
-                  ],
-                );
-
-            // ── Order Source (radio list) ──
-              case 'orderSource':
-                return ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: [
-                    _radioListTile(
-                      'All',
-                      '',
-                      tmpSource,
-                          (v) => setModal(() => tmpSource = v),
-                    ),
-                    _radioListTile(
-                      'App Order',
-                      'app',
-                      tmpSource,
-                          (v) => setModal(() => tmpSource = v),
-                    ),
-                    _radioListTile(
-                      'Staff Order',
-                      'staff',
-                      tmpSource,
-                          (v) => setModal(() => tmpSource = v),
-                    ),
-                  ],
-                );
-
-            // ── Team (multi-check, dynamic) ──
-              case 'team':
-                final filteredTeams =
-                _teamList
-                    .where(
-                      (t) =>
-                  searchQuery.isEmpty ||
-                      (t['team_name'] ?? '')
-                          .toString()
-                          .toLowerCase()
-                          .contains(searchQuery.toLowerCase()),
-                )
-                    .toList();
-                return Column(
-                  children: [
-                    _searchBar(
-                      searchQuery,
-                          (v) => setModal(() => searchQuery = v),
-                    ),
-                    Expanded(
-                      child:
-                      _filterDataLoading
-                          ? const Center(
-                        child: CircularProgressIndicator(
-                          color: _accent,
-                          strokeWidth: 2,
-                        ),
-                      )
-                          : filteredTeams.isEmpty
-                          ? _emptyFilterState('No teams found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                        ),
-                        children:
-                        filteredTeams.map((t) {
-                          final id =
-                              t['team_id']?.toString() ?? '';
-                          final name =
-                              t['team_name']?.toString() ?? '';
-                          return _checkListTile(
-                            name,
-                            id,
-                            tmpTeam,
-                                (next) =>
-                                setModal(() => tmpTeam = next),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-
-            // ── Customer (multi-check, dynamic) ──
-              case 'customer':
-                final filteredCusts =
-                _customerList
-                    .where(
-                      (c) =>
-                  searchQuery.isEmpty ||
-                      (c['first_name'] ?? c['user_name'] ?? '')
-                          .toString()
-                          .toLowerCase()
-                          .contains(searchQuery.toLowerCase()) ||
-                      (c['mobile_number'] ?? '')
-                          .toString()
-                          .contains(searchQuery),
-                )
-                    .toList();
-                return Column(
-                  children: [
-                    _searchBar(
-                      searchQuery,
-                          (v) => setModal(() => searchQuery = v),
-                    ),
-                    Expanded(
-                      child:
-                      _filterDataLoading
-                          ? const Center(
-                        child: CircularProgressIndicator(
-                          color: _accent,
-                          strokeWidth: 2,
-                        ),
-                      )
-                          : filteredCusts.isEmpty
-                          ? _emptyFilterState('No customers found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                        ),
-                        children:
-                        filteredCusts.map((c) {
-                          final id =
-                              c['user_id']?.toString() ?? '';
-                          final name =
-                              c['first_name']?.toString() ??
-                                  c['user_name']?.toString() ??
-                                  '';
-                          return _checkListTile(
-                            name,
-                            id,
-                            tmpCustomer,
-                                (next) => setModal(
-                                  () => tmpCustomer = next,
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-
-            // ── Category (multi-check, dynamic) ──
-              case 'category':
-                final filteredCats =
-                _categoryList
-                    .where(
-                      (c) =>
-                  searchQuery.isEmpty ||
-                      (c['category_name'] ?? '')
-                          .toString()
-                          .toLowerCase()
-                          .contains(searchQuery.toLowerCase()),
-                )
-                    .toList();
-                return Column(
-                  children: [
-                    _searchBar(
-                      searchQuery,
-                          (v) => setModal(() => searchQuery = v),
-                    ),
-                    Expanded(
-                      child:
-                      _filterDataLoading
-                          ? const Center(
-                        child: CircularProgressIndicator(
-                          color: _accent,
-                          strokeWidth: 2,
-                        ),
-                      )
-                          : filteredCats.isEmpty
-                          ? _emptyFilterState('No categories found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                        ),
-                        children:
-                        filteredCats.map((c) {
-                          // API field confirmed: category_id (not product_category_id)
-                          final id =
-                              c['category_id']?.toString() ??
-                                  c['product_category_id']
-                                      ?.toString() ??
-                                  '';
-                          final name =
-                              c['category_name']?.toString() ??
-                                  '';
-                          return _checkListTile(
-                            name,
-                            id,
-                            tmpCategory,
-                                (next) => setModal(
-                                  () => tmpCategory = next,
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-
-            // ── Product (multi-check, dynamic) ──
-              case 'product':
-                final filteredProds =
-                _productList
-                    .where(
-                      (p) =>
-                  searchQuery.isEmpty ||
-                      (p['display_name'] ?? p['product_name'] ?? '')
-                          .toString()
-                          .toLowerCase()
-                          .contains(searchQuery.toLowerCase()),
-                )
-                    .toList();
-                return Column(
-                  children: [
-                    _searchBar(
-                      searchQuery,
-                          (v) => setModal(() => searchQuery = v),
-                    ),
-                    if (tmpCategory.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.info_outline_rounded,
-                              size: 12,
-                              color: _accent,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Filtered by selected category',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: _accent,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    Expanded(
-                      child:
-                      _filterDataLoading
-                          ? const Center(
-                        child: CircularProgressIndicator(
-                          color: _accent,
-                          strokeWidth: 2,
-                        ),
-                      )
-                          : filteredProds.isEmpty
-                          ? _emptyFilterState('No products found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                        ),
-                        children:
-                        filteredProds.map((p) {
-                          final id =
-                              p['qs_product_id']?.toString() ??
-                                  p['product_id']?.toString() ??
-                                  '';
-                          final name =
-                              p['display_name']?.toString() ??
-                                  p['product_name']?.toString() ??
-                                  '';
-                          return _checkListTile(
-                            name,
-                            id,
-                            tmpProduct,
-                                (next) => setModal(
-                                  () => tmpProduct = next,
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-
-            // ── Delivery Person (single-select, dynamic, Delivery Executive only) ──
-              case 'deliveryPerson':
-                final filteredDelivery =
-                _deliveryPersonList
-                    .where(
-                      (e) =>
-                  searchQuery.isEmpty ||
-                      (e['employee_name'] ?? '')
-                          .toString()
-                          .toLowerCase()
-                          .contains(searchQuery.toLowerCase()) ||
-                      (e['employee_mobile_number'] ?? '')
-                          .toString()
-                          .contains(searchQuery),
-                )
-                    .toList();
-                return Column(
-                  children: [
-                    _searchBar(
-                      searchQuery,
-                          (v) => setModal(() => searchQuery = v),
-                    ),
-                    Expanded(
-                      child:
-                      _filterDataLoading
-                          ? const Center(
-                        child: CircularProgressIndicator(
-                          color: _accent,
-                          strokeWidth: 2,
-                        ),
-                      )
-                          : filteredDelivery.isEmpty
-                          ? _emptyFilterState('No delivery staff found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 4,
-                        ),
-                        children: [
-                          _radioListTile(
-                            'All',
-                            '',
-                            tmpDeliveryPerson,
-                                (v) => setModal(
-                                  () => tmpDeliveryPerson = v,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight:
+                                  isActive ? FontWeight.w700 : FontWeight.w500,
+                              color: isActive ? _white : _ink,
                             ),
                           ),
-                          ...filteredDelivery.map((e) {
-                            final id =
-                                e['employee_id']?.toString() ?? '';
-                            final name =
-                                e['employee_name']?.toString() ??
-                                    '';
-                            return _radioListTile(
-                              name,
-                              id,
-                              tmpDeliveryPerson,
-                                  (v) => setModal(
-                                    () => tmpDeliveryPerson = v,
+                        ),
+                        if (count > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isActive ? _white : _accent,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '$count',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: isActive ? _accent : _white,
                               ),
-                            );
-                          }),
-                        ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              // ── right panel content ───────────────────────────────────────────
+              // ── Radio list tile (same style as _checkListTile but single-select) ──
+              Widget _radioListTile(
+                String label,
+                String val,
+                String current,
+                ValueChanged<String> onSelect,
+              ) {
+                final active = current == val;
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onSelect(val);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active ? const Color(0xFFEFF6FF) : _white,
+                      border: Border(
+                        bottom: const BorderSide(color: Color(0xFFF3F4F6)),
+                        left: BorderSide(
+                          color: active ? _accent : Colors.transparent,
+                          width: 3,
+                        ),
                       ),
                     ),
-                  ],
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight:
+                                  active ? FontWeight.w600 : FontWeight.w400,
+                              color: active ? _accent : _ink,
+                            ),
+                          ),
+                        ),
+                        if (active)
+                          Container(
+                            width: 18,
+                            height: 18,
+                            decoration: const BoxDecoration(
+                              color: _accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.check_rounded,
+                              color: _white,
+                              size: 11,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 );
+              }
 
-              default:
-                return const SizedBox.shrink();
-            }
-          }
+              Widget _buildRightPanel() {
+                switch (activeCategory) {
+                  // ── Order Status (radio list) ──
+                  case 'orderStatus':
+                    return ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      children: [
+                        _radioListTile(
+                          'All',
+                          'all',
+                          tmpStatus,
+                          (v) => setModal(() => tmpStatus = v),
+                        ),
+                        _radioListTile(
+                          'Unintercepted',
+                          'unintercepted',
+                          tmpStatus,
+                          (v) => setModal(() => tmpStatus = v),
+                        ),
+                        _radioListTile(
+                          'Intercepted',
+                          'intercepted',
+                          tmpStatus,
+                          (v) => setModal(() => tmpStatus = v),
+                        ),
+                        _radioListTile(
+                          'Accepted',
+                          'accepted',
+                          tmpStatus,
+                          (v) => setModal(() => tmpStatus = v),
+                        ),
+                        _radioListTile(
+                          'Canceled',
+                          'canceled',
+                          tmpStatus,
+                          (v) => setModal(() => tmpStatus = v),
+                        ),
+                      ],
+                    );
 
-          // ── total active filters in temp state ────────────────────────────
-          int totalActive =
-              (tmpStatus != 'all' ? 1 : 0) +
+                  // ── Current Stage (radio list) ──
+                  case 'stage':
+                    return ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      children: [
+                        _radioListTile(
+                          'All',
+                          '',
+                          tmpStage,
+                          (v) => setModal(() => tmpStage = v),
+                        ),
+                        ..._stageOptions.map(
+                          (opt) => _radioListTile(
+                            opt['label'] as String,
+                            opt['key'] as String,
+                            tmpStage,
+                            (v) => setModal(() => tmpStage = v),
+                          ),
+                        ),
+                      ],
+                    );
+
+                  // ── Delivery Slot (radio list) ──
+                  case 'deliverySlot':
+                    return ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      children: [
+                        _radioListTile(
+                          'All',
+                          '',
+                          tmpSlot,
+                          (v) => setModal(() => tmpSlot = v),
+                        ),
+                        _radioListTile(
+                          'Early Morning',
+                          'Early Morning',
+                          tmpSlot,
+                          (v) => setModal(() => tmpSlot = v),
+                        ),
+                        _radioListTile(
+                          'Morning',
+                          'Morning',
+                          tmpSlot,
+                          (v) => setModal(() => tmpSlot = v),
+                        ),
+                        _radioListTile(
+                          'Noon',
+                          'Noon',
+                          tmpSlot,
+                          (v) => setModal(() => tmpSlot = v),
+                        ),
+                        _radioListTile(
+                          'Afternoon',
+                          'Afternoon',
+                          tmpSlot,
+                          (v) => setModal(() => tmpSlot = v),
+                        ),
+                        _radioListTile(
+                          'Evening',
+                          'Evening',
+                          tmpSlot,
+                          (v) => setModal(() => tmpSlot = v),
+                        ),
+                      ],
+                    );
+
+                  // ── Order Source (radio list) ──
+                  case 'orderSource':
+                    return ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      children: [
+                        _radioListTile(
+                          'All',
+                          '',
+                          tmpSource,
+                          (v) => setModal(() => tmpSource = v),
+                        ),
+                        _radioListTile(
+                          'App Order',
+                          'app',
+                          tmpSource,
+                          (v) => setModal(() => tmpSource = v),
+                        ),
+                        _radioListTile(
+                          'Staff Order',
+                          'staff',
+                          tmpSource,
+                          (v) => setModal(() => tmpSource = v),
+                        ),
+                      ],
+                    );
+
+                  // ── Team (multi-check, dynamic) ──
+                  case 'team':
+                    final filteredTeams =
+                        _teamList
+                            .where(
+                              (t) =>
+                                  searchQuery.isEmpty ||
+                                  (t['team_name'] ?? '')
+                                      .toString()
+                                      .toLowerCase()
+                                      .contains(searchQuery.toLowerCase()),
+                            )
+                            .toList();
+                    return Column(
+                      children: [
+                        _searchBar(
+                          searchQuery,
+                          (v) => setModal(() => searchQuery = v),
+                        ),
+                        Expanded(
+                          child:
+                              _filterDataLoading
+                                  ? const Center(
+                                    child: CircularProgressIndicator(
+                                      color: _accent,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                  : filteredTeams.isEmpty
+                                  ? _emptyFilterState('No teams found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children:
+                                        filteredTeams.map((t) {
+                                          final id =
+                                              t['team_id']?.toString() ?? '';
+                                          final name =
+                                              t['team_name']?.toString() ?? '';
+                                          return _checkListTile(
+                                            name,
+                                            id,
+                                            tmpTeam,
+                                            (next) =>
+                                                setModal(() => tmpTeam = next),
+                                          );
+                                        }).toList(),
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  // ── Customer (multi-check, dynamic) ──
+                  case 'customer':
+                    final filteredCusts =
+                        _customerList
+                            .where(
+                              (c) =>
+                                  searchQuery.isEmpty ||
+                                  (c['first_name'] ?? c['user_name'] ?? '')
+                                      .toString()
+                                      .toLowerCase()
+                                      .contains(searchQuery.toLowerCase()) ||
+                                  (c['mobile_number'] ?? '')
+                                      .toString()
+                                      .contains(searchQuery),
+                            )
+                            .toList();
+                    return Column(
+                      children: [
+                        _searchBar(
+                          searchQuery,
+                          (v) => setModal(() => searchQuery = v),
+                        ),
+                        Expanded(
+                          child:
+                              _filterDataLoading
+                                  ? const Center(
+                                    child: CircularProgressIndicator(
+                                      color: _accent,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                  : filteredCusts.isEmpty
+                                  ? _emptyFilterState('No customers found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children:
+                                        filteredCusts.map((c) {
+                                          final id =
+                                              c['user_id']?.toString() ?? '';
+                                          final name =
+                                              c['first_name']?.toString() ??
+                                              c['user_name']?.toString() ??
+                                              '';
+                                          return _checkListTile(
+                                            name,
+                                            id,
+                                            tmpCustomer,
+                                            (next) => setModal(
+                                              () => tmpCustomer = next,
+                                            ),
+                                          );
+                                        }).toList(),
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  // ── Category (multi-check, dynamic) ──
+                  case 'category':
+                    final filteredCats =
+                        _categoryList
+                            .where(
+                              (c) =>
+                                  searchQuery.isEmpty ||
+                                  (c['category_name'] ?? '')
+                                      .toString()
+                                      .toLowerCase()
+                                      .contains(searchQuery.toLowerCase()),
+                            )
+                            .toList();
+                    return Column(
+                      children: [
+                        _searchBar(
+                          searchQuery,
+                          (v) => setModal(() => searchQuery = v),
+                        ),
+                        Expanded(
+                          child:
+                              _filterDataLoading
+                                  ? const Center(
+                                    child: CircularProgressIndicator(
+                                      color: _accent,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                  : filteredCats.isEmpty
+                                  ? _emptyFilterState('No categories found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children:
+                                        filteredCats.map((c) {
+                                          // API field confirmed: category_id (not product_category_id)
+                                          final id =
+                                              c['category_id']?.toString() ??
+                                              c['product_category_id']
+                                                  ?.toString() ??
+                                              '';
+                                          final name =
+                                              c['category_name']?.toString() ??
+                                              '';
+                                          return _checkListTile(
+                                            name,
+                                            id,
+                                            tmpCategory,
+                                            (next) => setModal(
+                                              () => tmpCategory = next,
+                                            ),
+                                          );
+                                        }).toList(),
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  // ── Product (multi-check, dynamic) ──
+                  case 'product':
+                    final filteredProds =
+                        _productList
+                            .where(
+                              (p) =>
+                                  searchQuery.isEmpty ||
+                                  (p['display_name'] ?? p['product_name'] ?? '')
+                                      .toString()
+                                      .toLowerCase()
+                                      .contains(searchQuery.toLowerCase()),
+                            )
+                            .toList();
+                    return Column(
+                      children: [
+                        _searchBar(
+                          searchQuery,
+                          (v) => setModal(() => searchQuery = v),
+                        ),
+                        if (tmpCategory.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.info_outline_rounded,
+                                  size: 12,
+                                  color: _accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Filtered by selected category',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: _accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Expanded(
+                          child:
+                              _filterDataLoading
+                                  ? const Center(
+                                    child: CircularProgressIndicator(
+                                      color: _accent,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                  : filteredProds.isEmpty
+                                  ? _emptyFilterState('No products found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children:
+                                        filteredProds.map((p) {
+                                          final id =
+                                              p['qs_product_id']?.toString() ??
+                                              p['product_id']?.toString() ??
+                                              '';
+                                          final name =
+                                              p['display_name']?.toString() ??
+                                              p['product_name']?.toString() ??
+                                              '';
+                                          return _checkListTile(
+                                            name,
+                                            id,
+                                            tmpProduct,
+                                            (next) => setModal(
+                                              () => tmpProduct = next,
+                                            ),
+                                          );
+                                        }).toList(),
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  // ── Delivery Person (single-select, dynamic, Delivery Executive only) ──
+                  case 'deliveryPerson':
+                    final filteredDelivery =
+                        _deliveryPersonList
+                            .where(
+                              (e) =>
+                                  searchQuery.isEmpty ||
+                                  (e['employee_name'] ?? '')
+                                      .toString()
+                                      .toLowerCase()
+                                      .contains(searchQuery.toLowerCase()) ||
+                                  (e['employee_mobile_number'] ?? '')
+                                      .toString()
+                                      .contains(searchQuery),
+                            )
+                            .toList();
+                    return Column(
+                      children: [
+                        _searchBar(
+                          searchQuery,
+                          (v) => setModal(() => searchQuery = v),
+                        ),
+                        Expanded(
+                          child:
+                              _filterDataLoading
+                                  ? const Center(
+                                    child: CircularProgressIndicator(
+                                      color: _accent,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                  : filteredDelivery.isEmpty
+                                  ? _emptyFilterState('No delivery staff found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children: [
+                                      _radioListTile(
+                                        'All',
+                                        '',
+                                        tmpDeliveryPerson,
+                                        (v) => setModal(
+                                          () => tmpDeliveryPerson = v,
+                                        ),
+                                      ),
+                                      ...filteredDelivery.map((e) {
+                                        final id =
+                                            e['employee_id']?.toString() ?? '';
+                                        final name =
+                                            e['employee_name']?.toString() ??
+                                            '';
+                                        return _radioListTile(
+                                          name,
+                                          id,
+                                          tmpDeliveryPerson,
+                                          (v) => setModal(
+                                            () => tmpDeliveryPerson = v,
+                                          ),
+                                        );
+                                      }),
+                                    ],
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  default:
+                    return const SizedBox.shrink();
+                }
+              }
+
+              // ── total active filters in temp state ────────────────────────────
+              int totalActive =
+                  (tmpStatus != 'all' ? 1 : 0) +
+                  (tmpStage.isNotEmpty ? 1 : 0) +
                   (tmpSource.isNotEmpty ? 1 : 0) +
                   (tmpSlot.isNotEmpty ? 1 : 0) +
                   tmpTeam.length +
@@ -1440,215 +1544,218 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                   tmpProduct.length +
                   (tmpDeliveryPerson.isNotEmpty ? 1 : 0);
 
-          return Container(
-            height: MediaQuery.of(ctx).size.height * 0.85,
-            decoration: const BoxDecoration(
-              color: _white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              children: [
-                // ── header ──────────────────────────────────────────────────
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: _border)),
-                  ),
-                  child: Column(
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: _border,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
+              return Container(
+                height: MediaQuery.of(ctx).size.height * 0.85,
+                decoration: const BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Column(
+                  children: [
+                    // ── header ──────────────────────────────────────────────────
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: _border)),
                       ),
-                      const SizedBox(height: 14),
-                      Row(
+                      child: Column(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [_accent, _accentDeep],
+                          Center(
+                            child: Container(
+                              width: 36,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: _border,
+                                borderRadius: BorderRadius.circular(2),
                               ),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(
-                              Icons.tune_rounded,
-                              color: _white,
-                              size: 16,
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          const Text(
-                            'Filter Orders',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: _ink,
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [_accent, _accentDeep],
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.tune_rounded,
+                                  color: _white,
+                                  size: 16,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const Text(
+                                'Filter Orders',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: _ink,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (totalActive > 0)
+                                GestureDetector(
+                                  onTap:
+                                      () => setModal(() {
+                                        tmpStatus = 'all';
+                                        tmpStage = '';
+                                        tmpSource = '';
+                                        tmpSlot = '';
+                                        tmpTeam = {};
+                                        tmpCustomer = {};
+                                        tmpCategory = {};
+                                        tmpProduct = {};
+                                        tmpDeliveryPerson = '';
+                                      }),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _danger.withOpacity(0.08),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: _danger.withOpacity(0.2),
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'Clear all',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: _danger,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── body: left categories + right options ─────────────────
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Left category list
+                          Container(
+                            width: 130,
+                            color: const Color(0xFFF9FAFB),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                children: [
+                                  _catButton('orderStatus', 'Order Status'),
+                                  _catButton('stage', 'Current Stage'),
+                                  _catButton('deliverySlot', 'Delivery Slot'),
+                                  _catButton('orderSource', 'Order Source'),
+                                  _catButton('team', 'Team'),
+                                  _catButton('customer', 'Customer'),
+                                  _catButton('category', 'Category'),
+                                  _catButton('product', 'Product'),
+                                  _catButton(
+                                    'deliveryPerson',
+                                    'Delivery Person',
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Container(width: 1, color: _border),
+                          // Right options panel
+                          Expanded(child: _buildRightPanel()),
+                        ],
+                      ),
+                    ),
+
+                    // ── footer: cancel + apply ────────────────────────────────
+                    Container(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        12,
+                        16,
+                        MediaQuery.of(ctx).padding.bottom + 12,
+                      ),
+                      decoration: const BoxDecoration(
+                        border: Border(top: BorderSide(color: _border)),
+                      ),
+                      child: Row(
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: _inkLight,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                           const Spacer(),
-                          if (totalActive > 0)
-                            GestureDetector(
-                              onTap:
-                                  () => setModal(() {
-                                tmpStatus = 'all';
-                                tmpSource = '';
-                                tmpSlot = '';
-                                tmpTeam = {};
-                                tmpCustomer = {};
-                                tmpCategory = {};
-                                tmpProduct = {};
-                                tmpDeliveryPerson = '';
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _filterType = tmpStatus;
+                                _filterStage = tmpStage;
+                                _filterOrderSource = tmpSource;
+                                _filterSlot = tmpSlot;
+                                _filterTeam = tmpTeam.join(',');
+                                _filterCustomer = tmpCustomer.join(',');
+                                _filterCategory = tmpCategory.join(',');
+                                _filterProduct = tmpProduct.join(',');
+                                _filterDeliveryPerson = tmpDeliveryPerson;
+                              });
+                              Navigator.pop(ctx);
+                              _loadOrders();
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [_accent, _accentDeep],
                                 ),
-                                decoration: BoxDecoration(
-                                  color: _danger.withOpacity(0.08),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: _danger.withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.check_rounded,
+                                    color: _white,
+                                    size: 14,
                                   ),
-                                ),
-                                child: const Text(
-                                  'Clear all',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: _danger,
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    totalActive > 0
+                                        ? 'Apply ($totalActive)'
+                                        : 'Apply Filters',
+                                    style: const TextStyle(
+                                      color: _white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
+                          ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-
-                // ── body: left categories + right options ─────────────────
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Left category list
-                      Container(
-                        width: 130,
-                        color: const Color(0xFFF9FAFB),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              _catButton('orderStatus', 'Order Status'),
-                              _catButton('deliverySlot', 'Delivery Slot'),
-                              _catButton('orderSource', 'Order Source'),
-                              _catButton('team', 'Team'),
-                              _catButton('customer', 'Customer'),
-                              _catButton('category', 'Category'),
-                              _catButton('product', 'Product'),
-                              _catButton(
-                                'deliveryPerson',
-                                'Delivery Person',
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Container(width: 1, color: _border),
-                      // Right options panel
-                      Expanded(child: _buildRightPanel()),
-                    ],
-                  ),
-                ),
-
-                // ── footer: cancel + apply ────────────────────────────────
-                Container(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    MediaQuery.of(ctx).padding.bottom + 12,
-                  ),
-                  decoration: const BoxDecoration(
-                    border: Border(top: BorderSide(color: _border)),
-                  ),
-                  child: Row(
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text(
-                          'Cancel',
-                          style: TextStyle(
-                            color: _inkLight,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _filterType = tmpStatus;
-                            _filterOrderSource = tmpSource;
-                            _filterSlot = tmpSlot;
-                            _filterTeam = tmpTeam.join(',');
-                            _filterCustomer = tmpCustomer.join(',');
-                            _filterCategory = tmpCategory.join(',');
-                            _filterProduct = tmpProduct.join(',');
-                            _filterDeliveryPerson = tmpDeliveryPerson;
-                          });
-                          Navigator.pop(ctx);
-                          _loadOrders();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 12,
-                          ),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [_accent, _accentDeep],
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.check_rounded,
-                                color: _white,
-                                size: 14,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                totalActive > 0
-                                    ? 'Apply ($totalActive)'
-                                    : 'Apply Filters',
-                                style: const TextStyle(
-                                  color: _white,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
     );
   }
 
@@ -1696,11 +1803,11 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
 
   /// Checkbox-style list tile for multi-select filters
   Widget _checkListTile(
-      String label,
-      String id,
-      Set<String> selected,
-      ValueChanged<Set<String>> onChanged,
-      ) {
+    String label,
+    String id,
+    Set<String> selected,
+    ValueChanged<Set<String>> onChanged,
+  ) {
     final active = selected.contains(id);
     return GestureDetector(
       onTap: () {
@@ -1767,13 +1874,13 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
             _buildFilterBar(),
             Expanded(
               child:
-              _isLoading
-                  ? _buildShimmer()
-                  : _errorMessage.isNotEmpty
-                  ? _buildError()
-                  : _orders.isEmpty
-                  ? _buildEmpty()
-                  : _buildBody(),
+                  _isLoading
+                      ? _buildShimmer()
+                      : _errorMessage.isNotEmpty
+                      ? _buildError()
+                      : _orders.isEmpty
+                      ? _buildEmpty()
+                      : _buildBody(),
             ),
           ],
         ),
@@ -1865,7 +1972,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                 child: _datePicker(
                   'From',
                   _fromDate,
-                      () => _pickDate(true),
+                  () => _pickDate(true),
                   isFrom: true,
                 ),
               ),
@@ -1874,7 +1981,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                 child: _datePicker(
                   'To',
                   _toDate,
-                      () => _pickDate(false),
+                  () => _pickDate(false),
                   isFrom: false,
                 ),
               ),
@@ -1896,20 +2003,20 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                       size: 18,
                     ),
                     suffixIcon:
-                    _search.isNotEmpty
-                        ? IconButton(
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: 16,
-                        color: _inkLight,
-                      ),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _search = '');
-                        _loadOrders();
-                      },
-                    )
-                        : null,
+                        _search.isNotEmpty
+                            ? IconButton(
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: _inkLight,
+                              ),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _search = '');
+                                _loadOrders();
+                              },
+                            )
+                            : null,
                     filled: true,
                     fillColor: _surface,
                     contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -2043,11 +2150,11 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   }
 
   Widget _datePicker(
-      String label,
-      DateTime date,
-      VoidCallback onTap, {
-        required bool isFrom,
-      }) {
+    String label,
+    DateTime date,
+    VoidCallback onTap, {
+    required bool isFrom,
+  }) {
     return Container(
       decoration: BoxDecoration(
         color: _surface,
@@ -2173,12 +2280,12 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   }
 
   Widget _summaryCard(
-      String label,
-      int count,
-      Color bg,
-      Color color,
-      IconData icon,
-      ) {
+    String label,
+    int count,
+    Color bg,
+    Color color,
+    IconData icon,
+  ) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
@@ -2241,7 +2348,10 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
               itemBuilder: (ctx, i) {
                 if (i == _orders.length) return _buildLoadMore();
                 final order = _orders[i];
-                return _OrderCard(order: order, onTap: () => _openDetail(order));
+                return _OrderCard(
+                  order: order,
+                  onTap: () => _openDetail(order),
+                );
               },
             ),
           ),
@@ -2454,7 +2564,7 @@ class _OrderCard extends StatelessWidget {
       final day = dateParts[2];
       final month = int.tryParse(dateParts[1]) ?? 0;
       final monthStr =
-      (month >= 1 && month <= 12) ? _months[month] : dateParts[1];
+          (month >= 1 && month <= 12) ? _months[month] : dateParts[1];
       final time = _fmtTime(raw);
       return time.isNotEmpty ? '$day $monthStr, $time' : '$day $monthStr';
     } catch (_) {
@@ -2493,11 +2603,11 @@ class _OrderCard extends StatelessWidget {
     final isCancelled = order.orderType.toLowerCase() == 'canceled';
     final cardBg = isCancelled ? const Color(0xFFF3F4F6) : _white;
     final cardBorder =
-    isCancelled
-        ? const Color(0xFFD1D5DB)
-        : isStaff
-        ? const Color(0xFFE9D5FF)
-        : _border;
+        isCancelled
+            ? const Color(0xFFD1D5DB)
+            : isStaff
+            ? const Color(0xFFE9D5FF)
+            : _border;
 
     return GestureDetector(
       onTap: () {
@@ -2517,371 +2627,374 @@ class _OrderCard extends StatelessWidget {
             ),
           ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── TOP HALF: User Details ─────────────────────────────────────
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
+                    // ── TOP HALF: User Details ─────────────────────────────────────
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Row 1: person icon | user name | payment status badge
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              const Icon(
-                                Icons.person_rounded,
-                                size: 14,
-                                color: _inkLight,
-                              ),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  order.userName,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: _ink,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: order.paymentModeBg,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: order.paymentModeColor.withOpacity(
-                                      0.35,
-                                    ),
-                                  ),
-                                ),
-                                child: Text(
-                                  order.paymentStatus.toLowerCase() == 'paid'
-                                      ? 'Paid'
-                                      : 'Unpaid',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: order.paymentModeColor,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          // Row 2: user ID | order placed on (date + time)
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Row(
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                // Row 1: person icon | user name | payment status badge
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
                                     const Icon(
-                                      Icons.badge_outlined,
-                                      size: 11,
+                                      Icons.person_rounded,
+                                      size: 14,
                                       color: _inkLight,
                                     ),
-                                    const SizedBox(width: 3),
+                                    const SizedBox(width: 5),
                                     Expanded(
                                       child: Text(
-                                        _displayUserId(order.userId),
+                                        order.userName,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: _ink,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (order.currentStage.isNotEmpty)
+                                      Text(
+                                        order.currentStage,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: order.stageColor,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                // Row 2: user ID | order placed on (date + time)
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.badge_outlined,
+                                            size: 11,
+                                            color: _inkLight,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Expanded(
+                                            child: Text(
+                                              _displayUserId(order.userId),
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w500,
+                                                color: _inkLight,
+                                                fontFamily: 'monospace',
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (_fmtDateTime(
+                                      order.orderPlacedOn,
+                                    ).isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      const Icon(
+                                        Icons.access_time_rounded,
+                                        size: 11,
+                                        color: _inkLight,
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        _fmtDateTime(order.orderPlacedOn),
                                         style: const TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w500,
                                           color: _inkLight,
-                                          fontFamily: 'monospace',
                                         ),
-                                        overflow: TextOverflow.ellipsis,
                                       ),
-                                    ),
+                                    ],
                                   ],
                                 ),
-                              ),
-                              if (_fmtDateTime(
-                                order.orderPlacedOn,
-                              ).isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                const Icon(
-                                  Icons.access_time_rounded,
-                                  size: 11,
-                                  color: _inkLight,
-                                ),
-                                const SizedBox(width: 2),
-                                Text(
-                                  _fmtDateTime(order.orderPlacedOn),
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: _inkLight,
-                                  ),
-                                ),
                               ],
-                            ],
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-              // Row 3: Location | Mobile number
-              Row(
-                children: [
-                  Icon(
-                    Icons.location_on_rounded,
-                    size: 13,
-                    color:
-                    order.latLong.isNotEmpty
-                        ? const Color(0xFF34A853)
-                        : _inkLight,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap:
-                      order.latLong.isNotEmpty
-                          ? () async {
-                        final parts = order.latLong.split(',');
-                        final lat =
-                        parts.isNotEmpty ? parts[0].trim() : '';
-                        final lng =
-                        parts.length > 1 ? parts[1].trim() : '';
-                        // Try native Maps app first; fall back to browser
-                        final nativeUri = Uri.parse(
-                          'geo:$lat,$lng?q=$lat,$lng',
-                        );
-                        final webUri = Uri.parse(
-                          'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
-                        );
-                        try {
-                          await launchUrl(
-                            nativeUri,
-                            mode: LaunchMode.externalApplication,
-                          );
-                        } catch (_) {
-                          await launchUrl(
-                            webUri,
-                            mode: LaunchMode.externalApplication,
-                          );
-                        }
-                      }
-                          : null,
-                      child: Text(
-                        [
-                          order.area,
-                          order.city,
-                        ].where((s) => s.isNotEmpty).join(', '),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: _inkLight,
-                          fontWeight:
-                          order.latLong.isNotEmpty
-                              ? FontWeight.w500
-                              : FontWeight.w400,
-                          decoration: TextDecoration.none,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () async {
-                      final uri = Uri(
-                        scheme: 'tel',
-                        path: order.mobileNumber,
-                      );
-                      if (await canLaunchUrl(uri)) launchUrl(uri);
-                    },
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.call_rounded,
-                          size: 13,
-                          color: _accent,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          order.mobileNumber,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: _accent,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 6),
-              Container(height: 1, color: _border),
-              const SizedBox(height: 6),
-
-              // ── BOTTOM HALF: Order Details ─────────────────────────────────
-              // Row 1: Order ID | ₹Amount
-              Row(
-                children: [
-                  Expanded(
-                    child: Row(
+                    const SizedBox(height: 6),
+                    // Row 3: Location | Mobile number
+                    Row(
                       children: [
                         Icon(
-                          Icons.receipt_long_rounded,
+                          Icons.location_on_rounded,
                           size: 13,
                           color:
-                          order.orderType.toLowerCase() == 'unintercepted'
-                              ? const Color(0xFFEF4444)
-                              : order.orderType.toLowerCase() ==
-                              'intercepted'
-                              ? const Color(0xFF10B981)
-                              : _inkLight,
+                              order.latLong.isNotEmpty
+                                  ? const Color(0xFF34A853)
+                                  : _inkLight,
                         ),
                         const SizedBox(width: 4),
                         Expanded(
-                          child: Text(
-                            order.guoruId,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color:
-                              order.orderType.toLowerCase() ==
-                                  'unintercepted'
-                                  ? const Color(0xFFEF4444)
-                                  : order.orderType.toLowerCase() ==
-                                  'intercepted'
-                                  ? const Color(0xFF10B981)
-                                  : _ink,
-                              letterSpacing: -0.1,
+                          child: GestureDetector(
+                            onTap:
+                                order.latLong.isNotEmpty
+                                    ? () async {
+                                      final parts = order.latLong.split(',');
+                                      final lat =
+                                          parts.isNotEmpty
+                                              ? parts[0].trim()
+                                              : '';
+                                      final lng =
+                                          parts.length > 1
+                                              ? parts[1].trim()
+                                              : '';
+                                      // Try native Maps app first; fall back to browser
+                                      final nativeUri = Uri.parse(
+                                        'geo:$lat,$lng?q=$lat,$lng',
+                                      );
+                                      final webUri = Uri.parse(
+                                        'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
+                                      );
+                                      try {
+                                        await launchUrl(
+                                          nativeUri,
+                                          mode: LaunchMode.externalApplication,
+                                        );
+                                      } catch (_) {
+                                        await launchUrl(
+                                          webUri,
+                                          mode: LaunchMode.externalApplication,
+                                        );
+                                      }
+                                    }
+                                    : null,
+                            child: Text(
+                              [
+                                order.area,
+                                order.city,
+                              ].where((s) => s.isNotEmpty).join(', '),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _inkLight,
+                                fontWeight:
+                                    order.latLong.isNotEmpty
+                                        ? FontWeight.w500
+                                        : FontWeight.w400,
+                                decoration: TextDecoration.none,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () async {
+                            final uri = Uri(
+                              scheme: 'tel',
+                              path: order.mobileNumber,
+                            );
+                            if (await canLaunchUrl(uri)) launchUrl(uri);
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.call_rounded,
+                                size: 13,
+                                color: _accent,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                order.mobileNumber,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: _accent,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  if (order.orderValue > 0) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '₹${order.orderValue % 1 == 0 ? order.orderValue.toInt().toString() : order.orderValue.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFF10B981),
-                      ),
-                    ),
                   ],
-                ],
-              ),
-              const SizedBox(height: 4),
-
-              // Row 3: Delivery date + slot | items icon+count (end)
-              Row(
-                children: [
-                  const Icon(
-                    Icons.local_shipping_outlined,
-                    size: 12,
-                    color: Color(0xFF10B981),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    _fmtDDMMYYYY(order.deliveryDate),
-                    style: const TextStyle(fontSize: 11, color: _inkLight),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD1FAE5),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '${order.deliverySlot} (${order.noon})',
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF10B981),
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  Icon(
-                    Icons.inventory_2_rounded,
-                    size: 13,
-                    color: isStaff ? const Color(0xFF6D28D9) : _accent,
-                  ),
-                  const SizedBox(width: 3),
-                  Text(
-                    '${order.itemsCount}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: isStaff ? const Color(0xFF6D28D9) : _accent,
-                    ),
-                  ),
-                ],
+                ),
               ),
 
-              if (order.hasDeliveryPerson) ...[
-                const SizedBox(height: 4),
-                Row(
+              // divider spans the full card width
+              Container(height: 1, color: _border),
+
+              // ── BOTTOM HALF: Order Details — tinted with a mild wash of the
+              // current stage's color so the stage is readable at a glance ──
+              Container(
+                color: order.stageColor.withOpacity(0.06),
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
-                      Icons.two_wheeler_rounded,
-                      size: 12,
-                      color: _accent,
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        order.deliveryPersonName.isNotEmpty
-                            ? order.deliveryPersonName
-                            : order.deliveryPersonId,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: _accent,
+                    // Row 1: Order ID | Paid/Unpaid | items count | ₹Amount
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.receipt_long_rounded,
+                                size: 13,
+                                color:
+                                    order.orderType.toLowerCase() ==
+                                            'unintercepted'
+                                        ? const Color(0xFFEF4444)
+                                        : order.orderType.toLowerCase() ==
+                                            'intercepted'
+                                        ? const Color(0xFF10B981)
+                                        : _inkLight,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  order.guoruId,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color:
+                                        order.orderType.toLowerCase() ==
+                                                'unintercepted'
+                                            ? const Color(0xFFEF4444)
+                                            : order.orderType.toLowerCase() ==
+                                                'intercepted'
+                                            ? const Color(0xFF10B981)
+                                            : _ink,
+                                    letterSpacing: -0.1,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        const SizedBox(width: 8),
+                        const Icon(
+                          Icons.inventory_2_rounded,
+                          size: 13,
+                          color: _inkLight,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          '${order.itemsCount}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: _inkLight,
+                          ),
+                        ),
+                        if (order.orderValue > 0) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            '₹${order.orderValue % 1 == 0 ? order.orderValue.toInt().toString() : order.orderValue.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
+                    const SizedBox(height: 4),
+
+                    // Row 3: Delivery date + slot
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.local_shipping_outlined,
+                          size: 12,
+                          color: Color(0xFF10B981),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _fmtDDMMYYYY(order.deliveryDate),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: _inkLight,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD1FAE5),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${order.deliverySlot} (${order.noon})',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          order.paymentStatus.toLowerCase() == 'paid'
+                              ? 'Paid'
+                              : 'Unpaid',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: order.paymentStatusColor,
+                          ),
+                        ),
+                      ],
+                    ),
+
                     if (order.deliveryClusterName.isNotEmpty) ...[
-                      const Spacer(),
-                      const Icon(
-                        Icons.share_location_rounded,
-                        size: 12,
-                        color: Color(0xFF6D28D9),
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        order.deliveryClusterName,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF6D28D9),
-                        ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.share_location_rounded,
+                            size: 12,
+                            color: Color(0xFF6D28D9),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              order.deliveryClusterName,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF6D28D9),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ],
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -2955,11 +3068,11 @@ class _ShimmerCardState extends State<_ShimmerCard>
       animation: _anim,
       builder: (_, __) {
         final c =
-        Color.lerp(
-          const Color(0xFFE4E8F0),
-          const Color(0xFFF6F7FA),
-          _anim.value,
-        )!;
+            Color.lerp(
+              const Color(0xFFE4E8F0),
+              const Color(0xFFF6F7FA),
+              _anim.value,
+            )!;
         return Container(
           height: 110,
           decoration: BoxDecoration(

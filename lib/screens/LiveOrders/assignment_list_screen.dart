@@ -3,30 +3,18 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // ASSIGNMENT LIST SCREEN
 //
-// Opened by tapping a manual-cluster card on ManageTripScreen (tapping the
-// small info icon next to the cluster name instead opens the existing
-// cluster-details popup — this screen is for the card tap itself).
-//
-// API (web PHP endpoint, same acon/vcon/redir contract as the rest of the
-// app — ApiService.callApi() injects `redir` + `acon` automatically):
-//
-//   • routine_eligible_orders → paginated list of approved, unclustered
-//     orders that are eligible for routine/manual cluster assignment
-//     (vcon: { date, page, per_page })
-//
-// The main thing each card needs to surface:
-//   • routine_cluster_eligible — whether the order can be auto/routine
-//     assigned to a cluster
-//   • cluster_assignment_type — "routine" or "manual"
+// Displays eligible unassigned orders that can be assigned to clusters.
+// Supports filtering by cluster ID (e.g. drilling in from a manual cluster).
 // ─────────────────────────────────────────────────────────────────────────────
 
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
+import '../../shared/stage_orders_tab.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DESIGN TOKENS (matches ManageTripScreen / OrderReturnScreen)
+// DESIGN TOKENS
 // ─────────────────────────────────────────────────────────────────────────────
 const Color _white = Color(0xFFFFFFFF);
 const Color _surface = Color(0xFFF5F7FB);
@@ -47,6 +35,45 @@ const Color _indigo = Color(0xFF6366F1);
 // ─────────────────────────────────────────────────────────────────────────────
 // MODEL
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Single line-item inside an order — used by the "View Items" popup.
+class OrderItem {
+  final String productId;
+  final String productName;
+  final double qty;
+  final double packedQty;
+  final double rate;
+  final double price;
+  final String unitName;
+  // ── return-type only ──────────────────────────────────────────────────
+  final String billId; // per-item bill id, used when assigning return pickups
+  final double returnValue; // per-item return amount (replaces `price`)
+
+  const OrderItem({
+    required this.productId,
+    required this.productName,
+    this.qty = 0,
+    this.packedQty = 0,
+    this.rate = 0,
+    this.price = 0,
+    this.unitName = '',
+    this.billId = '',
+    this.returnValue = 0,
+  });
+
+  factory OrderItem.fromJson(Map<String, dynamic> j) => OrderItem(
+    productId: j['product_id']?.toString() ?? '',
+    productName: j['product_name']?.toString() ?? '',
+    qty: double.tryParse(j['qty']?.toString() ?? '') ?? 0,
+    packedQty: double.tryParse(j['packed_qty']?.toString() ?? '') ?? 0,
+    rate: double.tryParse(j['rate']?.toString() ?? '') ?? 0,
+    price: double.tryParse(j['price']?.toString() ?? '') ?? 0,
+    unitName: j['unit_name']?.toString() ?? '',
+    billId: j['bill_id']?.toString() ?? '',
+    returnValue: double.tryParse(j['return_value']?.toString() ?? '') ?? 0,
+  );
+}
+
 class AssignmentOrder {
   final String guoruId;
   final String userId;
@@ -62,15 +89,30 @@ class AssignmentOrder {
   final String city;
   final String pincode;
   final String userClusterId;
+  final String userClusterName;
   final String teamId;
   final String teamName;
   final String orderSource;
   final int itemsCount;
   final double orderValue;
+  final List<OrderItem> items;
   final bool isApproved;
   final String? deliveryClusterId;
+  final String deliveryClusterName;
+  final bool isClustered;
+  final String assignedEmployeeName;
+  final bool reassignmentWindowWaived;
   final bool routineClusterEligible;
   final String clusterAssignmentType; // "routine" | "manual"
+
+  // ── order type + return-only fields ───────────────────────────────────
+  // "live_orders" (packed/unapproved orders) or "return" (return-pickup
+  // eligible orders). The combined list API tags every order with this.
+  final String type;
+  final String billDate; // return-type equivalent of orderPlacedOn
+  final double returnValue; // return-type equivalent of orderValue
+  final String deliveryClusterAssignedAt;
+  final bool reassignmentWindowOpen; // return-type equivalent of *Waived
 
   const AssignmentOrder({
     required this.guoruId,
@@ -87,18 +129,55 @@ class AssignmentOrder {
     this.city = '',
     this.pincode = '',
     this.userClusterId = '',
+    this.userClusterName = '',
     this.teamId = '',
     this.teamName = '',
     this.orderSource = '',
     this.itemsCount = 0,
     this.orderValue = 0,
+    this.items = const [],
     this.isApproved = false,
     this.deliveryClusterId,
+    this.deliveryClusterName = '',
+    this.isClustered = false,
+    this.assignedEmployeeName = '',
+    this.reassignmentWindowWaived = false,
     this.routineClusterEligible = false,
     this.clusterAssignmentType = '',
+    this.type = 'live_orders',
+    this.billDate = '',
+    this.returnValue = 0,
+    this.deliveryClusterAssignedAt = '',
+    this.reassignmentWindowOpen = false,
   });
 
   bool get isManualOnly => clusterAssignmentType.toLowerCase() == 'manual';
+  bool get hasAssignedEmployee => assignedEmployeeName.isNotEmpty;
+  bool get isReturn => type.toLowerCase() == 'return';
+
+  // ── type-aware accessors ───────────────────────────────────────────────
+  // Return-pickup orders carry the "order placed at" / "order value" /
+  // "clustered" / "reassignable" concepts under different field names
+  // (bill_date, return_value, delivery_cluster_id presence,
+  // reassignment_window_open) — these getters pick the right source so the
+  // UI doesn't need type-checks scattered everywhere.
+  double get displayValue => isReturn ? returnValue : orderValue;
+
+  String get displayPlacedOnRaw => isReturn ? billDate : orderPlacedOn;
+
+  int get displayItemsCount => isReturn ? items.length : itemsCount;
+
+  bool get effectiveIsClustered =>
+      isReturn ? (deliveryClusterId?.isNotEmpty ?? false) : isClustered;
+
+  bool get canReassign =>
+      isReturn ? reassignmentWindowOpen : reassignmentWindowWaived;
+
+  // Bill ids for this order's line items — required when assigning
+  // return-pickup orders to a manual cluster (sent as `bill_ids` instead of
+  // `guoru_ids`).
+  List<String> get billIds =>
+      items.map((it) => it.billId).where((id) => id.isNotEmpty).toList();
 
   factory AssignmentOrder.fromJson(Map<String, dynamic> j) => AssignmentOrder(
     guoruId: j['guoru_id']?.toString() ?? '',
@@ -115,25 +194,40 @@ class AssignmentOrder {
     city: j['city']?.toString() ?? '',
     pincode: j['pincode']?.toString() ?? '',
     userClusterId: j['user_cluster_id']?.toString() ?? '',
+    userClusterName: j['user_cluster_name']?.toString() ?? '',
     teamId: j['team_id']?.toString() ?? '',
     teamName: j['team_name']?.toString() ?? '',
     orderSource: j['order_source']?.toString() ?? '',
     itemsCount: int.tryParse(j['items_count']?.toString() ?? '') ?? 0,
     orderValue: double.tryParse(j['order_value']?.toString() ?? '') ?? 0,
+    items: [
+      for (final it in (j['items'] as List? ?? []))
+        if (it is Map) OrderItem.fromJson(Map<String, dynamic>.from(it)),
+    ],
     isApproved: j['is_approved'] == true,
     deliveryClusterId:
         (j['delivery_cluster_id']?.toString().isNotEmpty ?? false)
             ? j['delivery_cluster_id'].toString()
             : null,
+    deliveryClusterName: j['delivery_cluster_name']?.toString() ?? '',
+    isClustered: j['is_clustered'] == true,
+    // Assigned rider's name, once the order is clustered.
+    assignedEmployeeName: j['delivery_person_name']?.toString() ?? '',
+    reassignmentWindowWaived: j['reassignment_window_waived'] == true,
     routineClusterEligible: j['routine_cluster_eligible'] == true,
     clusterAssignmentType: j['cluster_assignment_type']?.toString() ?? '',
+    type: j['type']?.toString() ?? 'live_orders',
+    billDate: j['bill_date']?.toString() ?? '',
+    returnValue: double.tryParse(j['return_value']?.toString() ?? '') ?? 0,
+    deliveryClusterAssignedAt:
+        j['delivery_cluster_assigned_at']?.toString() ?? '',
+    reassignmentWindowOpen: j['reassignment_window_open'] == true,
   );
 }
 
-// Lightweight option model for the "Assign to Manual Cluster" dropdown —
-// sourced from get_manual_cluster (content.manual_clusters_list).
+// Lightweight option model for the "Assign to Manual Cluster" dropdown
 class ManualClusterOption {
-  final String manualClusterId; // e.g. "MCL_00018" — sent as cluster_id
+  final String manualClusterId;
   final String manualClusterName;
   final String employeeName;
   final int assignedOrderCount;
@@ -160,27 +254,35 @@ class ManualClusterOption {
 // ─────────────────────────────────────────────────────────────────────────────
 class AssignmentListScreen extends StatefulWidget {
   final DateTime? initialDate;
-  // Context only (which manual cluster the user tapped from) — the
-  // routine_eligible_orders endpoint itself is not cluster-scoped, it just
-  // returns approved/unclustered orders eligible for assignment on a date.
   final String? clusterId;
   final String? clusterName;
+  final Function(DateTime)? onDateChanged; // ← NEW: callback for parent
+  final bool showHeader; // ← NEW: hide title/back button when embedded
 
   const AssignmentListScreen({
     super.key,
     this.initialDate,
     this.clusterId,
     this.clusterName,
+    this.onDateChanged,
+    this.showHeader = true,
   });
 
   @override
-  State<AssignmentListScreen> createState() => _AssignmentListScreenState();
+  State<AssignmentListScreen> createState() => AssignmentListScreenState();
 }
 
-class _AssignmentListScreenState extends State<AssignmentListScreen> {
+// Make state public for parent widgets that hold a GlobalKey to this screen
+class AssignmentListScreenState extends State<AssignmentListScreen>
+    with SingleTickerProviderStateMixin {
   final ApiService _apiService = ApiService();
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   Timer? _searchDebounce;
+  bool _searchExpanded = false;
+
+  // ── Tabs: Grouping list | Grouped List ───────────────────────────────
+  late final TabController _tabController;
 
   // ── State ──────────────────────────────────────────────────────────────
   List<AssignmentOrder> _orders = [];
@@ -189,6 +291,7 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
 
   DateTime? _selectedDate;
   String _search = '';
+  String? _filterClusterId; // ← NEW: filter by cluster ID
 
   int _currentPage = 1;
   int _totalPages = 1;
@@ -202,15 +305,33 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.indexIsChanging) return;
+      setState(() {}); // refresh AppBar/FAB — only shown on "Grouping list"
+    });
     _selectedDate = widget.initialDate ?? DateTime.now();
+    _filterClusterId = widget.clusterId;
     _loadOrders();
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     _searchDebounce?.cancel();
+    _tabController.dispose();
     super.dispose();
+  }
+
+  // ── Public refresh method for parent widgets holding a GlobalKey ──────────────────────
+  void refresh({String? clusterId}) {
+    setState(() {
+      if (clusterId != null) _filterClusterId = clusterId;
+      _currentPage = 1;
+      _selectedGuoruIds.clear();
+    });
+    _loadOrders();
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────
@@ -277,7 +398,12 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
   }
 
   // ── Selection helpers ─────────────────────────────────────────────────
+  // Only unclustered orders (is_clustered == false) can be selected for the
+  // assign flow. Clustered orders are excluded either way — if the
+  // reassignment window is waived they can still be individually edited via
+  // the cluster row's edit icon, otherwise they're fully locked.
   void _toggleSelected(AssignmentOrder order) {
+    if (order.effectiveIsClustered) return;
     HapticFeedback.selectionClick();
     setState(() {
       if (_selectedGuoruIds.contains(order.guoruId)) {
@@ -325,25 +451,15 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // API: assign_manual_cluster (both "manual" and "routine" flows use the
-  // same request tag — only manual_cluster + cluster_id differ)
+  // API: assign_manual_cluster (shared by both the bulk "Assign" flow and
+  // the single-order "Edit" flow — same endpoint, same request shape)
   // ═══════════════════════════════════════════════════════════════════════
-  //
-  // Manual: one call — cluster_id = the manual cluster chosen in the
-  //         dropdown, guoru_ids = every selected order, manual_cluster: true.
-  //
-  // Routine: each order already carries its own eligible cluster in
-  //         user_cluster_id. Selected orders can legitimately belong to
-  //         different clusters, so they're grouped by user_cluster_id and
-  //         one call is fired per group, each with manual_cluster: false.
-  //         Orders that aren't routine_cluster_eligible are skipped.
-  Future<void> _submitAssignment({
+  Future<void> _submitAssignmentFor(
+    List<AssignmentOrder> orders, {
     required bool isManual,
     String? manualClusterId,
   }) async {
-    final selected =
-        _orders.where((o) => _selectedGuoruIds.contains(o.guoruId)).toList();
-    if (selected.isEmpty) return;
+    if (orders.isEmpty) return;
 
     setState(() => _isAssigning = true);
 
@@ -356,29 +472,73 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
         if (manualClusterId == null || manualClusterId.isEmpty) {
           throw Exception('Please select a manual cluster');
         }
-        final res = await _apiService.callApi(
-          requestTag: 'assign_manual_cluster',
-          vcon: {
-            'cluster_id': manualClusterId,
-            'guoru_ids': [for (final o in selected) o.guoruId],
-            'manual_cluster': true,
-          },
-          requireAuth: true,
-        );
-        final content = res['content'] as Map<String, dynamic>? ?? {};
-        if (content['error'] == true) {
-          throw Exception(
-            content['message']?.toString() ?? 'Assignment failed',
+
+        // The combined list mixes two order types with different assignment
+        // payloads: live orders are assigned by `guoru_ids`, while return
+        // pickups are assigned by the individual `bill_ids` of their line
+        // items. Split the selection and fire one call per type present.
+        final liveOrders = orders.where((o) => !o.isReturn).toList();
+        final returnOrders = orders.where((o) => o.isReturn).toList();
+
+        if (liveOrders.isNotEmpty) {
+          final res = await _apiService.callApi(
+            requestTag: 'assign_manual_cluster',
+            vcon: {
+              'cluster_id': manualClusterId,
+              'guoru_ids': [for (final o in liveOrders) o.guoruId],
+              'manual_cluster': true,
+            },
+            requireAuth: true,
           );
+          final content = res['content'] as Map<String, dynamic>? ?? {};
+          if (content['error'] == true) {
+            throw Exception(
+              content['message']?.toString() ?? 'Assignment failed',
+            );
+          }
+          final assigned = content['assigned'] as Map<String, dynamic>? ?? {};
+          successCount +=
+              int.tryParse(assigned['success_count']?.toString() ?? '') ?? 0;
+          failedCount +=
+              int.tryParse(assigned['failed_count']?.toString() ?? '') ?? 0;
         }
-        final assigned = content['assigned'] as Map<String, dynamic>? ?? {};
-        successCount +=
-            int.tryParse(assigned['success_count']?.toString() ?? '') ?? 0;
-        failedCount +=
-            int.tryParse(assigned['failed_count']?.toString() ?? '') ?? 0;
+
+        if (returnOrders.isNotEmpty) {
+          final billIds = [for (final o in returnOrders) ...o.billIds];
+          if (billIds.isEmpty) {
+            throw Exception(
+              'No bill IDs found for the selected return order(s)',
+            );
+          }
+          final res = await _apiService.callApi(
+            requestTag: 'assign_manual_cluster',
+            vcon: {
+              'cluster_id': manualClusterId,
+              'bill_ids': billIds,
+              'manual_cluster': true,
+            },
+            requireAuth: true,
+          );
+          final content = res['content'] as Map<String, dynamic>? ?? {};
+          if (content['error'] == true) {
+            throw Exception(
+              content['message']?.toString() ?? 'Assignment failed',
+            );
+          }
+          final assignedReturns =
+              content['assigned_returns'] as Map<String, dynamic>? ?? {};
+          successCount +=
+              int.tryParse(
+                assignedReturns['success_count']?.toString() ?? '',
+              ) ??
+              0;
+          failedCount +=
+              int.tryParse(assignedReturns['failed_count']?.toString() ?? '') ??
+              0;
+        }
       } else {
         final groups = <String, List<String>>{};
-        for (final o in selected) {
+        for (final o in orders) {
           if (!o.routineClusterEligible || o.userClusterId.isEmpty) continue;
           groups.putIfAbsent(o.userClusterId, () => []).add(o.guoruId);
         }
@@ -434,6 +594,20 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
     }
   }
 
+  // Bulk "Assign" flow — operates on whatever is currently multi-selected.
+  Future<void> _submitAssignment({
+    required bool isManual,
+    String? manualClusterId,
+  }) {
+    final selected =
+        _orders.where((o) => _selectedGuoruIds.contains(o.guoruId)).toList();
+    return _submitAssignmentFor(
+      selected,
+      isManual: isManual,
+      manualClusterId: manualClusterId,
+    );
+  }
+
   // ── Assign modal ───────────────────────────────────────────────────────
   void _openAssignModal() {
     if (_selectedGuoruIds.isEmpty) {
@@ -444,15 +618,24 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
     final selectedOrders =
         _orders.where((o) => _selectedGuoruIds.contains(o.guoruId)).toList();
 
-    showModalBottomSheet(
+    showDialog(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      barrierDismissible: true,
       builder:
-          (ctx) => _AssignSheet(
-            selectedOrders: selectedOrders,
-            fetchManualClusters: _fetchManualClusters,
-            onSubmit: _submitAssignment,
+          (ctx) => Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 24,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: _AssignSheet(
+                selectedOrders: selectedOrders,
+                fetchManualClusters: _fetchManualClusters,
+                onSubmit: _submitAssignment,
+              ),
+            ),
           ),
     );
   }
@@ -474,6 +657,8 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
         'page': _currentPage,
         'per_page': _perPage,
         if (_search.isNotEmpty) 'search': _search,
+        if (_filterClusterId != null && _filterClusterId!.isNotEmpty)
+          'cluster_id': _filterClusterId, // ← NEW: filter by cluster
       };
 
       final res = await _apiService.callApi(
@@ -516,6 +701,9 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
             orders.length;
         _isLoading = false;
       });
+
+      // Notify parent of date change
+      widget.onDateChanged?.call(_selectedDate!);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -544,6 +732,7 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
       _selectedDate = d;
       _currentPage = 1;
       _selectedGuoruIds.clear();
+      _filterClusterId = null; // Clear cluster filter when date changes
     });
     _loadOrders();
   }
@@ -572,22 +761,21 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
         child: Column(
           children: [
             _buildAppBar(),
-            _buildFilterBar(),
+            _buildTabBar(),
             Expanded(
-              child:
-                  _isLoading
-                      ? _buildShimmer()
-                      : _errorMessage.isNotEmpty
-                      ? _buildError()
-                      : _orders.isEmpty
-                      ? _buildEmpty()
-                      : _buildList(),
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  _buildGroupingListTab(),
+                  const StageOrdersTab(stageName: 'Delivery Grouping'),
+                ],
+              ),
             ),
           ],
         ),
       ),
       floatingActionButton:
-          _selectedGuoruIds.isNotEmpty
+          _tabController.index == 0 && _selectedGuoruIds.isNotEmpty
               ? FloatingActionButton.extended(
                 onPressed: _openAssignModal,
                 backgroundColor: _accent,
@@ -602,8 +790,61 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
     );
   }
 
+  // ── Tab 1: Grouping list (original filter bar + order cards) ──────────
+  Widget _buildGroupingListTab() {
+    return Column(
+      children: [
+        _buildFilterBar(),
+        Expanded(
+          child:
+              _isLoading
+                  ? _buildShimmer()
+                  : _errorMessage.isNotEmpty
+                  ? _buildError()
+                  : _orders.isEmpty
+                  ? _buildEmpty()
+                  : _buildList(),
+        ),
+      ],
+    );
+  }
+
+  // ── Tabs row: Grouping list | Grouped List ─────────────────────────────
+  Widget _buildTabBar() {
+    return Container(
+      color: _white,
+      child: Column(
+        children: [
+          TabBar(
+            controller: _tabController,
+            labelColor: _accent,
+            unselectedLabelColor: _inkLight,
+            indicatorColor: _accent,
+            indicatorWeight: 3,
+            labelStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+            ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+            tabs: const [Tab(text: 'Grouping list'), Tab(text: 'Grouped List')],
+          ),
+          Container(height: 1, color: _border),
+        ],
+      ),
+    );
+  }
+
   // ── AppBar ─────────────────────────────────────────────────────────────
   Widget _buildAppBar() {
+    // Nothing to show at all → collapse the bar entirely (e.g. embedded,
+    // no active selection, and no pagination needed).
+    if (!widget.showHeader && (_tabController.index != 0 || _totalPages <= 1)) {
+      return const SizedBox.shrink();
+    }
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
@@ -619,93 +860,71 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
       ),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: () {
-              HapticFeedback.lightImpact();
-              Navigator.pop(context);
-            },
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    _accent.withOpacity(0.1),
-                    _accentDeep.withOpacity(0.1),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.arrow_back_rounded,
-                color: _accent,
-                size: 19,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Assignment List',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: _ink,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                if ((widget.clusterName ?? '').isNotEmpty)
-                  Text(
-                    'From "${widget.clusterName}"',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: _inkLight,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (_selectedGuoruIds.isNotEmpty)
+          // Only show back button if used standalone (no parent context)
+          if (widget.showHeader &&
+              widget.clusterName == null &&
+              widget.clusterId == null)
             GestureDetector(
               onTap: () {
-                HapticFeedback.selectionClick();
-                _clearSelection();
+                HapticFeedback.lightImpact();
+                Navigator.pop(context);
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
-                ),
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
-                  color: _accentSoft,
+                  gradient: LinearGradient(
+                    colors: [
+                      _accent.withOpacity(0.1),
+                      _accentDeep.withOpacity(0.1),
+                    ],
+                  ),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${_selectedGuoruIds.length} selected',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: _accent,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.close_rounded, size: 14, color: _accent),
-                  ],
+                child: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: _accent,
+                  size: 19,
                 ),
               ),
             ),
-          if (_totalPages > 1) ...[
+          if (widget.showHeader &&
+              widget.clusterName == null &&
+              widget.clusterId == null)
+            const SizedBox(width: 10),
+          if (widget.showHeader)
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Delivery Grouping',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: _ink,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  if (_filterClusterId != null && _filterClusterId!.isNotEmpty)
+                    Text(
+                      'Filtered by: ${widget.clusterName ?? _filterClusterId}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: _inkLight,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
+            )
+          else
+            const Spacer(),
+          if (_tabController.index == 0 && _totalPages > 1) ...[
             IconButton(
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 32),
@@ -866,63 +1085,144 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _searchExpanded = !_searchExpanded);
+                  if (_searchExpanded) {
+                    Future.delayed(const Duration(milliseconds: 220), () {
+                      if (mounted) _searchFocusNode.requestFocus();
+                    });
+                  } else if (_search.isNotEmpty) {
+                    _searchController.clear();
+                    setState(() => _search = '');
+                    _loadOrders();
+                  }
+                },
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: _searchExpanded ? _accentSoft : _surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _searchExpanded ? _accent : _border,
+                    ),
+                  ),
+                  child: Icon(
+                    _searchExpanded
+                        ? Icons.close_rounded
+                        : Icons.search_rounded,
+                    size: 18,
+                    color: _searchExpanded ? _accent : _inkLight,
+                  ),
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _searchController,
-            style: const TextStyle(fontSize: 14, color: _ink),
-            decoration: InputDecoration(
-              hintText: 'Search order id or customer…',
-              hintStyle: const TextStyle(color: _inkLight, fontSize: 13),
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                color: _inkLight,
-                size: 18,
-              ),
-              suffixIcon:
-                  _search.isNotEmpty
-                      ? IconButton(
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 16,
-                          color: _inkLight,
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            child:
+                _searchExpanded
+                    ? Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: TextField(
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        style: const TextStyle(fontSize: 14, color: _ink),
+                        decoration: InputDecoration(
+                          hintText: 'Search order id or customer…',
+                          hintStyle: const TextStyle(
+                            color: _inkLight,
+                            fontSize: 13,
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            color: _inkLight,
+                            size: 18,
+                          ),
+                          suffixIcon:
+                              _search.isNotEmpty
+                                  ? IconButton(
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 16,
+                                      color: _inkLight,
+                                    ),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _search = '');
+                                      _loadOrders();
+                                    },
+                                  )
+                                  : null,
+                          filled: true,
+                          fillColor: _surface,
+                          contentPadding: const EdgeInsets.symmetric(
+                            vertical: 8,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: _border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: _border),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: _accent,
+                              width: 1.5,
+                            ),
+                          ),
                         ),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _search = '');
-                          _loadOrders();
-                        },
-                      )
-                      : null,
-              filled: true,
-              fillColor: _surface,
-              contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: _border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: _border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: _accent, width: 1.5),
-              ),
-            ),
-            onChanged: _onSearchChanged,
+                        onChanged: _onSearchChanged,
+                      ),
+                    )
+                    : const SizedBox(width: double.infinity, height: 0),
           ),
-          if (_totalRecords > 0) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '$_totalRecords order${_totalRecords == 1 ? '' : 's'} eligible for assignment',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: _inkLight,
+          // ── Clear cluster filter button ──────────────────────────────────
+          if (_filterClusterId != null && _filterClusterId!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            GestureDetector(
+              onTap: () {
+                setState(() {
+                  _filterClusterId = null;
+                  _currentPage = 1;
+                  _selectedGuoruIds.clear();
+                });
+                _loadOrders();
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: _accentSoft,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.filter_alt_off_rounded,
+                      size: 12,
+                      color: _accent,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Clear cluster filter',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: _accent,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -948,14 +1248,15 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
 
   Widget _orderCard(AssignmentOrder order, int serialNo) {
     final selected = _selectedGuoruIds.contains(order.guoruId);
+    final lockedFromSelection = order.effectiveIsClustered;
     return GestureDetector(
-      onTap: () => _toggleSelected(order),
+      onTap: lockedFromSelection ? null : () => _toggleSelected(order),
       child: Container(
         decoration: BoxDecoration(
-          color: selected ? _accentSoft : _white,
+          color: _white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: selected ? _accent : _border,
+            color: selected ? _success : _border,
             width: selected ? 1.5 : 1,
           ),
           boxShadow: [
@@ -979,13 +1280,28 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 150),
                     child:
-                        selected
+                        lockedFromSelection
+                            ? Container(
+                              key: const ValueKey('locked'),
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: _inkLighter.withOpacity(0.25),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: const Icon(
+                                Icons.lock_rounded,
+                                size: 17,
+                                color: _inkLight,
+                              ),
+                            )
+                            : selected
                             ? Container(
                               key: const ValueKey('checked'),
                               width: 34,
                               height: 34,
                               decoration: BoxDecoration(
-                                color: _accent,
+                                color: _success,
                                 borderRadius: BorderRadius.circular(9),
                               ),
                               child: const Icon(
@@ -1036,9 +1352,12 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
                         const SizedBox(height: 2),
                         Text(
                           order.guoruId.isNotEmpty ? order.guoruId : '—',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: _inkLight,
+                            color:
+                                order.orderSource == 'Staff Order'
+                                    ? _ink
+                                    : _inkLight,
                             fontWeight: FontWeight.w600,
                           ),
                           overflow: TextOverflow.ellipsis,
@@ -1046,32 +1365,14 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
                       ],
                     ),
                   ),
-                  if (order.orderSource.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _accentSoft,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        order.orderSource,
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: _accent,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                    ),
+                  const SizedBox(width: 8),
+                  _assignmentTypeTag(order),
                 ],
               ),
               const SizedBox(height: 10),
               Container(height: 1, color: _border),
               const SizedBox(height: 10),
-              // ── Mobile · slot · area/city ────────────────────────────────
+              // ── Mobile · area/city ────────────────────────────────────────
               Row(
                 children: [
                   Icon(Icons.call_outlined, size: 13, color: _accent),
@@ -1081,21 +1382,6 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
                     style: const TextStyle(fontSize: 11.5, color: _inkLight),
                   ),
                   const SizedBox(width: 12),
-                  const Icon(
-                    Icons.schedule_rounded,
-                    size: 13,
-                    color: _inkLight,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    order.deliverySlot.isNotEmpty ? order.deliverySlot : '—',
-                    style: const TextStyle(fontSize: 11.5, color: _inkLight),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
                   const Icon(
                     Icons.location_on_outlined,
                     size: 13,
@@ -1120,30 +1406,67 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
               // ── Items · value · placed time ─────────────────────────────
               Row(
                 children: [
-                  const Icon(
-                    Icons.inventory_2_outlined,
-                    size: 13,
-                    color: _inkLight,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '${order.itemsCount} items',
-                    style: const TextStyle(fontSize: 11.5, color: _inkLight),
+                  GestureDetector(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      _showItemsPopup(order);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _accentSoft,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 13,
+                            color: _accent,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${order.displayItemsCount} items',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _accent,
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 14,
+                            color: _accent,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 12),
-                  const Icon(
-                    Icons.access_time_rounded,
+                  Icon(
+                    order.isReturn
+                        ? Icons.event_outlined
+                        : Icons.access_time_rounded,
                     size: 13,
                     color: _inkLight,
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    _fmtTime(order.orderPlacedOn),
+                    // Live orders show the placed time; return orders don't
+                    // have a placed time, so show the bill date instead.
+                    order.isReturn
+                        ? _fmtDisplay(order.displayPlacedOnRaw)
+                        : _fmtTime(order.displayPlacedOnRaw),
                     style: const TextStyle(fontSize: 11.5, color: _inkLight),
                   ),
                   const Spacer(),
                   Text(
-                    _fmtCurrency(order.orderValue),
+                    _fmtCurrency(order.displayValue),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w800,
@@ -1152,15 +1475,10 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              // ── Main: routine-eligible + assignment-type pills ──────────
-              Row(
-                children: [
-                  Expanded(child: _eligibilityPill(order)),
-                  const SizedBox(width: 8),
-                  Expanded(child: _assignmentTypePill(order)),
-                ],
-              ),
+              if (order.effectiveIsClustered) ...[
+                const SizedBox(height: 10),
+                _clusterInfoRow(order),
+              ],
             ],
           ),
         ),
@@ -1168,74 +1486,178 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
     );
   }
 
-  Widget _eligibilityPill(AssignmentOrder order) {
-    final eligible = order.routineClusterEligible;
-    final color = eligible ? _success : _warning;
-    final bg = eligible ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7);
-    final fg = eligible ? const Color(0xFF047857) : const Color(0xFF92400E);
+  // ── Cluster name + assigned rider (edit enabled when reassignment
+  // window is waived) ──────────────────────────────────────────────────
+  Widget _clusterInfoRow(AssignmentOrder order) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: bg,
+        color: _surface,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            eligible ? Icons.check_circle_rounded : Icons.error_outline_rounded,
-            size: 14,
-            color: color,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              eligible ? 'Routine Eligible' : 'Not Eligible',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: fg,
-              ),
-              overflow: TextOverflow.ellipsis,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.alt_route_rounded,
+                      size: 13,
+                      color: _inkLight,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        order.deliveryClusterName.isNotEmpty
+                            ? order.deliveryClusterName
+                            : (order.deliveryClusterId ?? '—'),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: _ink,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Icon(
+                      order.hasAssignedEmployee
+                          ? Icons.person_rounded
+                          : Icons.person_off_rounded,
+                      size: 12,
+                      color: _inkLight,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        order.hasAssignedEmployee
+                            ? order.assignedEmployeeName
+                            : 'No rider assigned yet',
+                        style: const TextStyle(fontSize: 11, color: _inkLight),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
+          if (order.canReassign)
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                _editClusterAssignment(order);
+              },
+              child: Container(
+                width: 28,
+                height: 28,
+                margin: const EdgeInsets.only(left: 8),
+                decoration: BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _border),
+                ),
+                child: const Icon(
+                  Icons.edit_outlined,
+                  size: 14,
+                  color: _accent,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  Widget _assignmentTypePill(AssignmentOrder order) {
-    final isManual = order.isManualOnly;
-    final color = isManual ? _accentDeep : _indigo;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withOpacity(0.25)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isManual ? Icons.pan_tool_alt_outlined : Icons.alt_route_rounded,
-            size: 14,
-            color: color,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              isManual ? 'Manual Assignment' : 'Routine Assignment',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                color: color,
+  // Reopens rider/cluster assignment for an already-clustered order.
+  // Only reachable when reassignment_window_waived is true. Reuses the same
+  // _AssignSheet + assign_manual_cluster endpoint as the bulk assign flow,
+  // pre-selected to the order's current assignment type so it can be
+  // switched between Manual ⇄ Routine.
+  void _editClusterAssignment(AssignmentOrder order) {
+    HapticFeedback.lightImpact();
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder:
+          (ctx) => Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 24,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: _AssignSheet(
+                selectedOrders: [order],
+                fetchManualClusters: _fetchManualClusters,
+                onSubmit:
+                    ({required isManual, manualClusterId}) =>
+                        _submitAssignmentFor(
+                          [order],
+                          isManual: isManual,
+                          manualClusterId: manualClusterId,
+                        ),
+                isEdit: true,
               ),
-              overflow: TextOverflow.ellipsis,
             ),
           ),
-        ],
-      ),
+    );
+  }
+
+  // ── Items popup: shows product name / qty / price per line item,
+  // plus the overall order value. Scrollable + height-capped so it stays
+  // usable however many products the order has.
+  void _showItemsPopup(AssignmentOrder order) {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder:
+          (ctx) => Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 24,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: _OrderItemsSheet(order: order, fmtCurrency: _fmtCurrency),
+            ),
+          ),
+    );
+  }
+
+  // ── Compact top-right identification: tick + "Routine"/"Manual" ────────
+  // Sits in the header row alongside the user name, replacing the old
+  // eligibility + assignment-type pill pair.
+  Widget _assignmentTypeTag(AssignmentOrder order) {
+    final isManual = order.isManualOnly;
+    final color = isManual ? _warning : _success;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          isManual ? Icons.pan_tool_alt_rounded : Icons.check_circle_rounded,
+          size: 15,
+          color: color,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          isManual ? 'Manual' : 'Routine',
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1318,18 +1740,23 @@ class _AssignmentListScreenState extends State<AssignmentListScreen> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ASSIGN SHEET — "Assign" bottom sheet: Manual vs Routine cluster assignment
+// ASSIGN SHEET — "Assign" bottom sheet
 // ─────────────────────────────────────────────────────────────────────────────
 class _AssignSheet extends StatefulWidget {
   final List<AssignmentOrder> selectedOrders;
   final Future<List<ManualClusterOption>> Function() fetchManualClusters;
   final Future<void> Function({required bool isManual, String? manualClusterId})
   onSubmit;
+  // When true, this sheet is editing a single already-clustered order rather
+  // than bulk-assigning a fresh selection. The current assignment type
+  // (manual/routine) is pre-selected and can be switched either way.
+  final bool isEdit;
 
   const _AssignSheet({
     required this.selectedOrders,
     required this.fetchManualClusters,
     required this.onSubmit,
+    this.isEdit = false,
   });
 
   @override
@@ -1337,20 +1764,41 @@ class _AssignSheet extends StatefulWidget {
 }
 
 class _AssignSheetState extends State<_AssignSheet> {
-  bool _isManual = true; // "Manual" tab selected by default
+  late bool _isManual;
   bool _submitting = false;
 
   Future<List<ManualClusterOption>>? _manualClustersFuture;
   ManualClusterOption? _selectedCluster;
 
+  // The single order being edited, when in edit mode.
+  AssignmentOrder? get _editingOrder =>
+      widget.isEdit && widget.selectedOrders.length == 1
+          ? widget.selectedOrders.first
+          : null;
+
   @override
   void initState() {
     super.initState();
+    final editing = _editingOrder;
+    // Pre-select whatever the order is currently assigned as; default to
+    // Manual for the fresh bulk-assign flow.
+    _isManual = editing != null ? editing.isManualOnly : true;
     _manualClustersFuture = widget.fetchManualClusters();
+    if (editing != null &&
+        editing.isManualOnly &&
+        (editing.deliveryClusterId?.isNotEmpty ?? false)) {
+      _manualClustersFuture!.then((clusters) {
+        if (!mounted) return;
+        for (final c in clusters) {
+          if (c.manualClusterId == editing.deliveryClusterId) {
+            setState(() => _selectedCluster = c);
+            break;
+          }
+        }
+      });
+    }
   }
 
-  // Orders eligible for routine assignment, grouped by their existing
-  // user_cluster_id — mirrors the grouping done server-side per call.
   Map<String, List<AssignmentOrder>> get _routineGroups {
     final map = <String, List<AssignmentOrder>>{};
     for (final o in widget.selectedOrders) {
@@ -1378,49 +1826,64 @@ class _AssignSheetState extends State<_AssignSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final editing = _editingOrder;
     final count = widget.selectedOrders.length;
     final canSubmit =
         !_submitting &&
         (_isManual ? _selectedCluster != null : _routineGroups.isNotEmpty);
 
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.8,
       ),
-      child: Container(
-        decoration: const BoxDecoration(
-          color: _white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.15),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+      child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: _border,
-                  borderRadius: BorderRadius.circular(3),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    editing != null
+                        ? 'Edit Assignment'
+                        : 'Assign $count Order${count == 1 ? '' : 's'}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: _ink,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Assign $count Order${count == 1 ? '' : 's'}',
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: _ink,
-                letterSpacing: -0.3,
-              ),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: const Icon(
+                    Icons.close_rounded,
+                    color: _inkLight,
+                    size: 20,
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 4),
-            const Text(
-              'Choose how these orders should be assigned to a cluster',
-              style: TextStyle(fontSize: 12, color: _inkLight),
+            Text(
+              editing != null
+                  ? 'Currently assigned via ${editing.isManualOnly ? 'Manual' : 'Routine'} Cluster${editing.deliveryClusterName.isNotEmpty ? ' (${editing.deliveryClusterName})' : ''}. Switch below to reassign.'
+                  : 'Choose how these orders should be assigned to a cluster',
+              style: const TextStyle(fontSize: 12, color: _inkLight),
             ),
             const SizedBox(height: 16),
             // ── Type selector: Manual / Routine ─────────────────────────
@@ -1487,9 +1950,11 @@ class _AssignSheetState extends State<_AssignSheet> {
                           ),
                         )
                         : Text(
-                          _isManual
-                              ? 'Assign to Manual Cluster'
-                              : 'Assign to Routine Cluster${_routineGroups.length > 1 ? 's' : ''}',
+                          editing != null
+                              ? 'Update Assignment'
+                              : (_isManual
+                                  ? 'Assign to Manual Cluster'
+                                  : 'Assign to Routine Cluster${_routineGroups.length > 1 ? 's' : ''}'),
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
@@ -1643,6 +2108,16 @@ class _AssignSheetState extends State<_AssignSheet> {
     final groups = _routineGroups;
     final ineligible = _routineIneligible;
 
+    String _clusterLabelFor(List<AssignmentOrder> orders, String fallbackId) {
+      for (final o in orders) {
+        if (o.userClusterName.isNotEmpty) return o.userClusterName;
+      }
+      for (final o in orders) {
+        if (o.deliveryClusterName.isNotEmpty) return o.deliveryClusterName;
+      }
+      return fallbackId;
+    }
+
     if (groups.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 4),
@@ -1688,7 +2163,7 @@ class _AssignSheetState extends State<_AssignSheet> {
                   borderRadius: BorderRadius.circular(9),
                 ),
                 child: Text(
-                  '${entry.key} · ${entry.value.length} order${entry.value.length == 1 ? '' : 's'}',
+                  '${_clusterLabelFor(entry.value, entry.key)} · ${entry.value.length} order${entry.value.length == 1 ? '' : 's'}',
                   style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w800,
@@ -1719,6 +2194,217 @@ class _AssignSheetState extends State<_AssignSheet> {
           ),
         ],
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ORDER ITEMS SHEET — small popup listing product name / qty / price
+// ─────────────────────────────────────────────────────────────────────────────
+class _OrderItemsSheet extends StatelessWidget {
+  final AssignmentOrder order;
+  final String Function(double) fmtCurrency;
+
+  const _OrderItemsSheet({required this.order, required this.fmtCurrency});
+
+  String _fmtQty(double qty) {
+    // Show whole numbers without a trailing ".0", keep decimals otherwise.
+    return qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = order.items;
+    final screenHeight = MediaQuery.of(context).size.height;
+
+    return Container(
+      constraints: BoxConstraints(maxHeight: screenHeight * 0.75),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.15),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Header ───────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 16, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Order Items',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: _ink,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        order.guoruId.isNotEmpty ? order.guoruId : '—',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: _inkLight,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: _surface,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      color: _inkLight,
+                      size: 16,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(height: 1, color: _border),
+          // ── Product list — scrollable, so it handles any item count ──
+          Flexible(
+            child:
+                items.isEmpty
+                    ? const Padding(
+                      padding: EdgeInsets.symmetric(
+                        vertical: 32,
+                        horizontal: 20,
+                      ),
+                      child: Center(
+                        child: Text(
+                          'No product details available for this order.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, color: _inkLight),
+                        ),
+                      ),
+                    )
+                    : ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      itemCount: items.length,
+                      separatorBuilder:
+                          (_, __) => Container(height: 1, color: _border),
+                      itemBuilder: (_, i) => _itemRow(items[i]),
+                    ),
+          ),
+          Container(height: 1, color: _border),
+          // ── Footer: item count + total order value ──────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${items.isNotEmpty ? items.length : order.displayItemsCount} product${(items.isNotEmpty ? items.length : order.displayItemsCount) == 1 ? '' : 's'}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _inkLight,
+                    ),
+                  ),
+                ),
+                Text(
+                  order.isReturn ? 'Return Value  ' : 'Order Value  ',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: _inkLight,
+                  ),
+                ),
+                Text(
+                  fmtCurrency(order.displayValue),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: _ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _itemRow(OrderItem item) {
+    final qty = item.qty > 0 ? item.qty : item.packedQty;
+    final unitPrice = item.rate;
+    // Return-pickup items carry their line total in `return_value` instead
+    // of `price` — fall back through both so live and return items render
+    // correctly from the same row widget.
+    final lineTotal =
+        item.returnValue > 0
+            ? item.returnValue
+            : (item.price > 0 ? item.price : (unitPrice * qty));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.productName.isNotEmpty ? item.productName : '—',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Qty: ${_fmtQty(qty)}${item.unitName.isNotEmpty ? ' ${item.unitName}' : ''}'
+                  '${unitPrice > 0 ? '  ·  ${fmtCurrency(unitPrice)} each' : ''}',
+                  style: const TextStyle(fontSize: 11, color: _inkLight),
+                ),
+                if (item.billId.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Bill: ${item.billId}',
+                    style: const TextStyle(fontSize: 10, color: _inkLighter),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            fmtCurrency(lineTotal),
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: _ink,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

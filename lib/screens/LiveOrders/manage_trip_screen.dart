@@ -1,48 +1,26 @@
 // lib/screens/operations/manage_trip_screen.dart
 //
 // ─────────────────────────────────────────────────────────────────────────────
-// MANAGE TRIP SCREEN
+// MANAGE CLUSTERS SCREEN
 //
-// (Formerly "Manage Trip" — the underlying concept, endpoints, and field
-// names have all been renamed server-side from "trip" to "manual cluster".)
+// Manual Cluster management (create, filter, assign delivery boys).
 //
-// API used (web PHP endpoint, same acon/vcon/redir contract as the rest of
-// the app — ApiService.callApi() injects `redir` + `acon` automatically):
+// The "Delivery grouping" view that used to live here as a toggle now has
+// its own menu entry ("Manage Deliveries") and opens AssignmentListScreen
+// directly — see operations_department_screen.dart.
 //
-//   • get_manual_cluster     → paginated manual cluster list
-//                     (vcon: { from_date, to_date, employee_id, department,
-//                     search, sort_order, page, per_page })
-//   • create_manual_cluster  → creates a manual cluster, employee_id is
-//                     optional at creation time
-//                     (vcon: { manual_cluster_name, employee_id, department, date })
-//   • update_manual_cluster  → full record update — re-used here purely to
-//                     (re)assign the employee for a manual cluster, but the
-//                     API expects the complete record on every call
-//                     (vcon: { cluster_id, employee_id, manual_cluster_name,
-//                     department, date })
-//   • delivery_employee_list → dropdown source for the employee picker
-//     (called directly via ApiService.callApi() with vcon: {}; parses
-//     content.employees the same way get_manual_cluster parses
-//     content.manual_clusters_list)
-//
-// UX, deliberately mirrored from OrderReturnScreen / LiveOrdersListScreen so
-// this screen feels native to the rest of the app:
-//   • AppBar: back • icon • title • inline "x/y" page indicator + chevrons
-//   • Filter bar: prev/today/next date arrows (date) + debounced search
-//   • Cluster cards: name, date, order/item counts, assigned employee (or an
-//     "Unassigned" pill) with a tap target to assign/change the employee
-//   • FAB → "Create Manual Cluster" bottom sheet (name, date, optional employee)
-//   • Assign/change flows through a shared searchable employee-picker sheet
+// Tapping a cluster card here opens the employee picker so you can
+// assign/change the delivery employee for that cluster. Tapping the info
+// icon opens a details modal instead of navigating anywhere.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
-import 'assignment_list_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DESIGN TOKENS (matches OrderReturnScreen / LiveOrdersListScreen)
+// DESIGN TOKENS
 // ─────────────────────────────────────────────────────────────────────────────
 const Color _white = Color(0xFFFFFFFF);
 const Color _surface = Color(0xFFF5F7FB);
@@ -60,12 +38,11 @@ const Color _warning = Color(0xFFF59E0B);
 const Color _danger = Color(0xFFEF4444);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MODEL
+// MODEL (ManualCluster)
 // ─────────────────────────────────────────────────────────────────────────────
 class ManualCluster {
   final int id;
-  final String
-  manualClusterId; // e.g. "MCL_00018" — used as cluster_id in update_manual_cluster
+  final String manualClusterId;
   final String manualClusterName;
   final String employeeId;
   final String employeeName;
@@ -74,14 +51,14 @@ class ManualCluster {
   final String createdAt;
   final String createdById;
   final String createdByName;
-  final int orderCount; // assigned_order_count from get_manual_cluster
-  final int itemCount; // assigned_item_count from get_manual_cluster
+  final int orderCount;
+  final int itemCount;
   final int customerCount;
   final String updatedAt;
-  final double? tat; // turnaround time (minutes), null until computed
-  final double? weight; // kg, null until computed
-  final double? value; // ₹, null until computed
-  final double? distance; // km, null until computed
+  final double? tat;
+  final double? weight;
+  final double? value;
+  final double? distance;
 
   const ManualCluster({
     required this.id,
@@ -150,9 +127,6 @@ class ManualCluster {
     createdAt: j['created_at']?.toString() ?? '',
     createdById: j['created_by_id']?.toString() ?? '',
     createdByName: j['created_by_name']?.toString() ?? '',
-    // The list endpoint reports both the cluster's own order_count (0 until
-    // orders are assigned) and assigned_order_count/assigned_item_count —
-    // prefer the "assigned_*" figures since those reflect actual assignment.
     orderCount:
         int.tryParse(j['assigned_order_count']?.toString() ?? '') ??
         int.tryParse(j['order_count']?.toString() ?? '') ??
@@ -168,21 +142,124 @@ class ManualCluster {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SCREEN
+// MODEL (RoutineCluster)
 // ─────────────────────────────────────────────────────────────────────────────
-class ManageTripScreen extends StatefulWidget {
-  const ManageTripScreen({super.key});
+class RoutineCluster {
+  final String department;
+  final String clusterId;
+  final String clusterName;
+  final String location;
+  final String pincode;
+  final String groupId;
+  final String zoneId;
+  final String zoneName;
+  final String dcmId;
+  final String dcmName;
+  final int distancePriority;
+  final String status;
 
-  @override
-  State<ManageTripScreen> createState() => _ManageTripScreenState();
+  const RoutineCluster({
+    required this.department,
+    required this.clusterId,
+    required this.clusterName,
+    this.location = '',
+    this.pincode = '',
+    this.groupId = '',
+    this.zoneId = '',
+    this.zoneName = '',
+    this.dcmId = '',
+    this.dcmName = '',
+    this.distancePriority = 0,
+    this.status = '',
+  });
+
+  bool get isActive => status.toLowerCase() == 'active';
+
+  factory RoutineCluster.fromJson(Map<String, dynamic> j) => RoutineCluster(
+    department: j['department']?.toString() ?? '',
+    clusterId: j['cluster_id']?.toString() ?? '',
+    clusterName: j['cluster_name']?.toString() ?? '',
+    location: j['location']?.toString() ?? '',
+    pincode: j['pincode']?.toString() ?? '',
+    groupId: j['group_id']?.toString() ?? '',
+    zoneId: j['zone_id']?.toString() ?? '',
+    zoneName: j['zone_name']?.toString() ?? '',
+    dcmId: j['dcm_id']?.toString() ?? '',
+    dcmName: j['dcm_name']?.toString() ?? '',
+    distancePriority:
+        int.tryParse(j['distance_priority']?.toString() ?? '') ?? 0,
+    status: j['status']?.toString() ?? '',
+  );
 }
 
-class _ManageTripScreenState extends State<ManageTripScreen> {
+// ─────────────────────────────────────────────────────────────────────────────
+// AUTO NAME GENERATION (Manual cluster names)
+//
+// Format: <prefix>_<employee name>_<last 3 chars of employee id>_dd_mm_yyyy_hh_mm_am/pm
+// Delivery -> D_...   e.g. D_Ravi_Kumar_042_04_09_2026_12_02_am
+// Purchase -> P_...   e.g. P_Ravi_Kumar_042_04_09_2026_12_02_am
+// ─────────────────────────────────────────────────────────────────────────────
+String _autoClusterName(Map<String, dynamic> employee, String prefix) {
+  final now = DateTime.now();
+
+  final rawName = (employee['employee_name']?.toString() ?? '').trim();
+  final safeName =
+      rawName.isEmpty ? 'Employee' : rawName.replaceAll(RegExp(r'\s+'), '_');
+
+  final empId = (employee['employee_id']?.toString() ?? '').trim();
+  final last3 =
+      empId.length >= 3
+          ? empId.substring(empId.length - 3)
+          : empId.padLeft(3, '0');
+
+  final dd = now.day.toString().padLeft(2, '0');
+  final mm = now.month.toString().padLeft(2, '0');
+  final yyyy = now.year.toString();
+
+  int hour12 = now.hour % 12;
+  if (hour12 == 0) hour12 = 12;
+  final hh = hour12.toString().padLeft(2, '0');
+  final min = now.minute.toString().padLeft(2, '0');
+  final ampm = now.hour >= 12 ? 'pm' : 'am';
+
+  return '${prefix}_${safeName}_${last3}_${dd}_${mm}_${yyyy}_${hh}_${min}_$ampm';
+}
+
+String _autoDeliveryClusterName(Map<String, dynamic> employee) =>
+    _autoClusterName(employee, 'D');
+
+String _autoPurchaseClusterName(Map<String, dynamic> employee) =>
+    _autoClusterName(employee, 'P');
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SCREEN
+// ─────────────────────────────────────────────────────────────────────────────
+class ManageClustersScreen extends StatefulWidget {
+  const ManageClustersScreen({super.key});
+
+  @override
+  State<ManageClustersScreen> createState() => _ManageClustersScreenState();
+}
+
+class _ManageClustersScreenState extends State<ManageClustersScreen>
+    with SingleTickerProviderStateMixin {
   final ApiService _apiService = ApiService();
+
+  // ── Tabs: Manual Clusters | Routine Clusters ─────────────────────────
+  late final TabController _tabController;
+
+  // ── Routine Clusters View State ──────────────────────────────────────
+  List<RoutineCluster> _routineClusters = [];
+  Map<String, int> _routineCountByDepartment = {};
+  bool _routineLoading = false;
+  bool _routineLoaded = false;
+  String _routineErrorMessage = '';
+
+  // ── Clusters View State ──────────────────────────────────────────────
+  DateTime? _selectedDate = DateTime.now();
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
-  // ── State ──────────────────────────────────────────────────────────────
   List<ManualCluster> _clusters = [];
   List<Map<String, dynamic>> _employeeList = [];
   bool _employeeListLoading = false;
@@ -190,15 +267,13 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   bool _isLoading = false;
   String _errorMessage = '';
 
-  DateTime? _selectedDate = DateTime.now();
   String _search = '';
 
-  // ── Filter sheet state (from/to date, employee, department) ──────────────
   DateTime? _filterFromDate;
   DateTime? _filterToDate;
   String _filterEmployeeId = '';
   String _filterEmployeeName = '';
-  String _filterDepartment = 'All'; // All / Delivery / Purchase
+  String _filterDepartment = 'All';
 
   bool get _hasActiveFilters =>
       _filterFromDate != null ||
@@ -211,18 +286,25 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   int _totalRecords = 0;
   static const int _perPage = 20;
 
-  // cluster.id currently being mutated (create / assign) — blocks double taps
   int? _processingClusterId;
 
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this)..addListener(() {
+      if (_tabController.indexIsChanging) return;
+      setState(() {}); // refresh AppBar (e.g. hide/show create button)
+      if (_tabController.index == 1 && !_routineLoaded) {
+        _loadRoutineClusters();
+      }
+    });
     _loadManualClusters();
     _loadEmployees();
   }
 
   @override
   void dispose() {
+    _tabController.dispose();
     _searchController.dispose();
     _searchDebounce?.cancel();
     super.dispose();
@@ -343,8 +425,6 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
             int.tryParse(pagination['total_records']?.toString() ?? '') ??
             clusters.length;
 
-        // Server defaults to "today" the first time no date is chosen —
-        // reflect that back into the date picker so the UI + query line up.
         if (_selectedDate == null &&
             filterApplied['defaulted_to_today'] == true &&
             filterApplied['from_date']?.toString().isNotEmpty == true) {
@@ -365,7 +445,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // API: delivery_employee_list (dropdown source)
+  // API: delivery_employee_list
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _loadEmployees() async {
     if (_employeeListLoading) return;
@@ -408,6 +488,69 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
+  // API: get_routine_cluster_list  (display-only)
+  // ═══════════════════════════════════════════════════════════════════════
+  Future<void> _loadRoutineClusters() async {
+    if (!mounted) return;
+    setState(() {
+      _routineLoading = true;
+      _routineErrorMessage = '';
+    });
+
+    try {
+      final res = await _apiService.callApi(
+        requestTag: 'get_routine_cluster_list',
+        vcon: const {},
+        requireAuth: true,
+      );
+
+      if (!mounted) return;
+      final content = res['content'] as Map<String, dynamic>? ?? {};
+
+      if (content['error'] == true) {
+        setState(() {
+          _routineErrorMessage =
+              content['message']?.toString() ??
+              'Failed to load routine clusters';
+          _routineLoading = false;
+          _routineClusters = [];
+          _routineLoaded = true;
+        });
+        return;
+      }
+
+      final rawClusters = content['clusters'] as List? ?? [];
+      final clusters = <RoutineCluster>[
+        for (final item in rawClusters)
+          if (item is Map)
+            RoutineCluster.fromJson(Map<String, dynamic>.from(item)),
+      ];
+
+      final rawCountByDept =
+          content['count_by_department'] as Map<String, dynamic>? ?? {};
+      final countByDept = <String, int>{
+        for (final e in rawCountByDept.entries)
+          e.key: int.tryParse(e.value?.toString() ?? '') ?? 0,
+      };
+
+      setState(() {
+        _routineClusters = clusters;
+        _routineCountByDepartment = countByDept;
+        _routineLoading = false;
+        _routineLoaded = true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _routineErrorMessage = e.toString().replaceFirst('Exception: ', '');
+        _routineLoading = false;
+        _routineClusters = [];
+        _routineLoaded = true;
+      });
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
   // API: create_manual_cluster
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _createManualCluster({
@@ -416,7 +559,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
     required String department,
     String? employeeId,
   }) async {
-    setState(() => _processingClusterId = -1); // -1 = "creating" sentinel
+    setState(() => _processingClusterId = -1);
     try {
       final vcon = <String, dynamic>{
         'manual_cluster_name': clusterName,
@@ -446,7 +589,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       _showSnack(
         'Manual cluster "${content['manual_cluster_name'] ?? clusterName}" created',
       );
-      Navigator.pop(context); // close the create sheet
+      Navigator.pop(context);
       setState(() => _currentPage = 1);
       await _loadManualClusters();
     } catch (e) {
@@ -458,11 +601,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // API: update_manual_cluster (assign / change the employee for a cluster)
-  //
-  // NOTE: unlike the old update_trip, this endpoint expects the FULL record
-  // on every call — not just the field being changed — so the existing
-  // cluster name/department/date are sent back alongside the new employee.
+  // API: update_manual_cluster
   // ═══════════════════════════════════════════════════════════════════════
   Future<void> _assignEmployee(
     ManualCluster cluster,
@@ -550,7 +689,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // EMPLOYEE PICKER (shared by Create + Assign flows)
+  // EMPLOYEE PICKER
   // ═══════════════════════════════════════════════════════════════════════
   Future<Map<String, dynamic>?> _showEmployeePicker({
     String currentEmployeeId = '',
@@ -784,11 +923,10 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // CREATE MANUAL CLUSTER POPUP (small centered dialog, not a bottom sheet)
+  // CREATE MANUAL CLUSTER DIALOG
   // ═══════════════════════════════════════════════════════════════════════
   void _openCreateManualClusterDialog() {
     HapticFeedback.lightImpact();
-    final nameController = TextEditingController();
     DateTime clusterDate = DateTime.now();
     String selectedDepartment = 'Delivery';
     Map<String, dynamic>? selectedEmployee;
@@ -850,7 +988,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                           ),
                           const SizedBox(height: 16),
 
-                          // Department: Delivery / Purchase
+                          // Department
                           const Text(
                             'Department',
                             style: TextStyle(
@@ -887,146 +1025,184 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                           ),
                           const SizedBox(height: 14),
 
-                          // Cluster name
-                          const Text(
-                            'Cluster Name',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _inkLight,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: nameController,
-                            style: const TextStyle(fontSize: 14, color: _ink),
-                            decoration: InputDecoration(
-                              hintText: 'e.g. Morning Delivery Round 1',
-                              hintStyle: const TextStyle(
-                                color: _inkLighter,
-                                fontSize: 13,
-                              ),
-                              filled: true,
-                              fillColor: _surface,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(color: _border),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(color: _border),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                  color: _accent,
-                                  width: 1.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Cluster date
-                          const Text(
-                            'Cluster Date',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _inkLight,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          GestureDetector(
-                            onTap: () async {
-                              final picked = await showDatePicker(
-                                context: ctx,
-                                initialDate: clusterDate,
-                                firstDate: DateTime.now().subtract(
-                                  const Duration(days: 7),
-                                ),
-                                lastDate: DateTime.now().add(
-                                  const Duration(days: 60),
-                                ),
-                                builder:
-                                    (dctx, child) => Theme(
-                                      data: Theme.of(dctx).copyWith(
-                                        colorScheme: const ColorScheme.light(
-                                          primary: _accent,
-                                          onPrimary: _white,
-                                          surface: _white,
-                                          onSurface: _ink,
+                          // Cluster date  +  Assign employee (same row)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // Cluster date
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Cluster Date',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _inkLight,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    GestureDetector(
+                                      onTap: () async {
+                                        final picked = await showDatePicker(
+                                          context: ctx,
+                                          initialDate: clusterDate,
+                                          firstDate: DateTime.now().subtract(
+                                            const Duration(days: 7),
+                                          ),
+                                          lastDate: DateTime.now().add(
+                                            const Duration(days: 60),
+                                          ),
+                                          builder:
+                                              (dctx, child) => Theme(
+                                                data: Theme.of(dctx).copyWith(
+                                                  colorScheme:
+                                                      const ColorScheme.light(
+                                                        primary: _accent,
+                                                        onPrimary: _white,
+                                                        surface: _white,
+                                                        onSurface: _ink,
+                                                      ),
+                                                ),
+                                                child: child!,
+                                              ),
+                                        );
+                                        if (picked != null) {
+                                          setModal(() => clusterDate = picked);
+                                        }
+                                      },
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 12,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _surface,
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                          border: Border.all(color: _border),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                              Icons.calendar_today_rounded,
+                                              size: 16,
+                                              color: _accent,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                _fmtDisplay(
+                                                  _fmtApi(clusterDate),
+                                                ),
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: _ink,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      child: child!,
                                     ),
-                              );
-                              if (picked != null) {
-                                setModal(() => clusterDate = picked);
-                              }
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _surface,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: _border),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.calendar_today_rounded,
-                                    size: 16,
-                                    color: _accent,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    _fmtDisplay(_fmtApi(clusterDate)),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: _ink,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Employee — dropdown with autocomplete
-                          Row(
-                            children: const [
-                              Text(
-                                'Assign Employee',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _inkLight,
+                                  ],
                                 ),
                               ),
-                              SizedBox(width: 6),
-                              Text(
-                                '(optional)',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: _inkLighter,
+                              const SizedBox(width: 10),
+                              // Assign employee
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Text(
+                                          'Employee',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: _inkLight,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Text(
+                                          '(required)',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            color: _inkLighter,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    _employeeAutocompleteField(
+                                      selectedEmployee: selectedEmployee,
+                                      onChanged:
+                                          (e) => setModal(() {
+                                            selectedEmployee = e;
+                                          }),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          _employeeAutocompleteField(
-                            selectedEmployee: selectedEmployee,
-                            onChanged:
-                                (e) => setModal(() => selectedEmployee = e),
+                          const SizedBox(height: 14),
+
+                          // Cluster name — auto-generated for both
+                          // departments, shown as plain text (not editable).
+                          // D_ prefix for Delivery, P_ prefix for Purchase.
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _accentSoft,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: _accent.withOpacity(0.25),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Name : ',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _inkLight,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    selectedEmployee != null
+                                        ? (selectedDepartment == 'Delivery'
+                                            ? _autoDeliveryClusterName(
+                                              selectedEmployee!,
+                                            )
+                                            : _autoPurchaseClusterName(
+                                              selectedEmployee!,
+                                            ))
+                                        : 'Select an employee to generate the name',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color:
+                                          selectedEmployee != null
+                                              ? _ink
+                                              : _inkLighter,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 20),
 
@@ -1037,14 +1213,24 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                                   submitting
                                       ? null
                                       : () async {
-                                        final name = nameController.text.trim();
-                                        if (name.isEmpty) {
+                                        if (selectedEmployee == null) {
                                           _showSnack(
-                                            'Cluster name is required',
+                                            'Select an employee to generate the cluster name',
                                             success: false,
                                           );
                                           return;
                                         }
+                                        // Re-generate right before submit
+                                        // so the timestamp reflects the
+                                        // actual creation time.
+                                        final name =
+                                            selectedDepartment == 'Delivery'
+                                                ? _autoDeliveryClusterName(
+                                                  selectedEmployee!,
+                                                )
+                                                : _autoPurchaseClusterName(
+                                                  selectedEmployee!,
+                                                );
                                         setModal(() => submitting = true);
                                         await _createManualCluster(
                                           clusterName: name,
@@ -1096,7 +1282,6 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
     );
   }
 
-  // Small pill-style radio option used for the Delivery / Purchase choice
   Widget _radioOption({
     required String label,
     required bool selected,
@@ -1136,7 +1321,6 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
     );
   }
 
-  // Employee field: tap-to-open text box with live autocomplete suggestions
   Widget _employeeAutocompleteField({
     required Map<String, dynamic>? selectedEmployee,
     required ValueChanged<Map<String, dynamic>?> onChanged,
@@ -1152,148 +1336,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
-  // BUILD
-  // ═══════════════════════════════════════════════════════════════════════
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _surface,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildAppBar(),
-            _buildFilterBar(),
-            Expanded(
-              child:
-                  _isLoading
-                      ? _buildShimmer()
-                      : _errorMessage.isNotEmpty
-                      ? _buildError()
-                      : _clusters.isEmpty
-                      ? _buildEmpty()
-                      : _buildList(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── AppBar ─────────────────────────────────────────────────────────────
-  Widget _buildAppBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(
-        color: _white,
-        border: const Border(bottom: BorderSide(color: _border)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 4,
-            offset: const Offset(0, 1),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          GestureDetector(
-            onTap: () {
-              HapticFeedback.lightImpact();
-              Navigator.pop(context);
-            },
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    _accent.withOpacity(0.1),
-                    _accentDeep.withOpacity(0.1),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.arrow_back_rounded,
-                color: _accent,
-                size: 19,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          const Expanded(
-            child: Text(
-              'Manage Manual Clusters',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: _ink,
-                letterSpacing: -0.3,
-              ),
-            ),
-          ),
-          if (_totalPages > 1) ...[
-            IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32),
-              icon: Icon(
-                Icons.chevron_left_rounded,
-                size: 24,
-                color: _currentPage > 1 ? _accent : _inkLighter,
-              ),
-              onPressed:
-                  _currentPage > 1 && !_isLoading
-                      ? () => _goToPage(_currentPage - 1)
-                      : null,
-            ),
-            Text(
-              '$_currentPage/$_totalPages',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: _ink,
-              ),
-            ),
-            IconButton(
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32),
-              icon: Icon(
-                Icons.chevron_right_rounded,
-                size: 24,
-                color: _currentPage < _totalPages ? _accent : _inkLighter,
-              ),
-              onPressed:
-                  _currentPage < _totalPages && !_isLoading
-                      ? () => _goToPage(_currentPage + 1)
-                      : null,
-            ),
-            const SizedBox(width: 8),
-          ],
-          GestureDetector(
-            onTap: _openCreateManualClusterDialog,
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [_accent, _accentDeep],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.add_rounded, color: _white, size: 20),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ═══════════════════════════════════════════════════════════════════════
-  // FILTER BOTTOM SHEET — from/to date, employee, department
+  // FILTER BOTTOM SHEET
   // ═══════════════════════════════════════════════════════════════════════
   void _openFilterSheet() {
     HapticFeedback.lightImpact();
@@ -1634,8 +1677,172 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
     );
   }
 
-  // ── Filter bar: prev/today/next date + search ────────────────────────
-  Widget _buildFilterBar() {
+  // ═══════════════════════════════════════════════════════════════════════
+  // BUILD
+  // ═══════════════════════════════════════════════════════════════════════
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _white,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildAppBar(),
+            _buildClusterTypeTabBar(),
+            Expanded(
+              child: TabBarView(
+                controller: _tabController,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [_buildClustersView(), _buildRoutineClustersView()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Tab Bar: Manual Clusters | Routine Clusters ──────────────────────
+  Widget _buildClusterTypeTabBar() {
+    return Container(
+      color: _white,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      child: Container(
+        height: 42,
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        padding: const EdgeInsets.all(3),
+        child: TabBar(
+          controller: _tabController,
+          indicator: BoxDecoration(
+            color: _white,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.06),
+                blurRadius: 6,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          indicatorSize: TabBarIndicatorSize.tab,
+          dividerColor: Colors.transparent,
+          labelColor: _ink,
+          unselectedLabelColor: _inkLight,
+          labelStyle: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+          ),
+          unselectedLabelStyle: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+          splashBorderRadius: BorderRadius.circular(10),
+          tabs: const [
+            Tab(text: 'Manual Clusters'),
+            Tab(text: 'Routine Clusters'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── AppBar ────────────────────────────────────────────────────────────
+  Widget _buildAppBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      decoration: const BoxDecoration(
+        color: _white,
+        border: Border(bottom: BorderSide(color: _border, width: 1)),
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.pop(context);
+            },
+            child: const Icon(Icons.arrow_back_rounded, color: _ink, size: 22),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Text(
+              'Manage Clusters',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: _ink,
+                letterSpacing: -0.4,
+              ),
+            ),
+          ),
+          // Create Cluster button — Manual Clusters tab only.
+          // Routine Clusters is a display-only tab (no creation from app).
+          // A fixed-size slot is always reserved here (even when empty) so
+          // the app bar height stays the same across both tabs.
+          SizedBox(
+            width: 36,
+            height: 36,
+            child:
+                _tabController.index == 0
+                    ? GestureDetector(
+                      onTap: _openCreateManualClusterDialog,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [_accent, _accentDeep],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: _accent.withOpacity(0.28),
+                              blurRadius: 10,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          color: _white,
+                          size: 20,
+                        ),
+                      ),
+                    )
+                    : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Orders View ──────────────────────────────────────────────────────
+  // ── Clusters View ─────────────────────────────────────────────────────
+  Widget _buildClustersView() {
+    return Column(
+      children: [
+        _buildClusterFilterBar(),
+        Expanded(
+          child:
+              _isLoading
+                  ? _buildShimmer()
+                  : _errorMessage.isNotEmpty
+                  ? _buildError()
+                  : _clusters.isEmpty
+                  ? _buildEmpty()
+                  : _buildClusterList(),
+        ),
+      ],
+    );
+  }
+
+  // ── Cluster Filter Bar ──────────────────────────────────────────────
+  Widget _buildClusterFilterBar() {
     final date = _selectedDate ?? DateTime.now();
     return Container(
       color: _white,
@@ -1841,13 +2048,36 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
             ),
             onChanged: _onSearchChanged,
           ),
+          if (_currentPage < _totalPages) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GestureDetector(
+                onTap: () => _goToPage(_currentPage + 1),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Load more',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: _accent,
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, size: 14, color: _accent),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  // ── List ──────────────────────────────────────────────────────────────
-  Widget _buildList() {
+  // ── Cluster List ─────────────────────────────────────────────────────
+  Widget _buildClusterList() {
     return RefreshIndicator(
       color: _accent,
       onRefresh: _loadManualClusters,
@@ -1880,21 +2110,19 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () {
-            HapticFeedback.lightImpact();
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder:
-                    (_) => AssignmentListScreen(
-                      initialDate:
-                          DateTime.tryParse(cluster.date) ?? _selectedDate,
-                      clusterId: cluster.manualClusterId,
-                      clusterName: cluster.manualClusterName,
-                    ),
-              ),
-            );
-          },
+          onTap:
+              isProcessing
+                  ? null
+                  : () async {
+                    HapticFeedback.lightImpact();
+                    // Tapping the card lets you assign/change the
+                    // delivery employee — it no longer opens the
+                    // assignment/orders screen.
+                    final picked = await _showEmployeePicker(
+                      currentEmployeeId: cluster.employeeId,
+                    );
+                    if (picked != null) await _assignEmployee(cluster, picked);
+                  },
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -1927,10 +2155,7 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    // Info icon — opens the cluster-details popup (TAT, weight,
-                    // value, distance, counts). Sits in its own tap target so
-                    // it wins the gesture arena over the card's own onTap
-                    // (which now navigates to the Assignment List screen).
+                    // Info icon — cluster details
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
@@ -2085,19 +2310,15 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
                     ),
                   ),
                 ),
-              ], // end Column children (card body)
-            ), // end Column
-          ), // end Padding
-        ), // end InkWell
-      ), // end Material
-    ); // end Container
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // CLUSTER DETAILS POPUP — tap anywhere on a card (except the employee
-  // assign/change row) to see TAT, weight, value, distance, customer count
-  // and order count for that manual cluster.
-  // ═══════════════════════════════════════════════════════════════════════
+  // ── Cluster Details Dialog ───────────────────────────────────────────
   String _fmtStat(double? v, {String suffix = ''}) {
     if (v == null) return '—';
     final isWhole = v == v.roundToDouble();
@@ -2456,13 +2677,275 @@ class _ManageTripScreenState extends State<ManageTripScreen> {
       itemBuilder: (_, __) => const _ShimmerCard(),
     );
   }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // ROUTINE CLUSTERS — display-only tab (get_routine_cluster_list)
+  // ═══════════════════════════════════════════════════════════════════════
+  Widget _buildRoutineClustersView() {
+    if (_routineLoading && !_routineLoaded) return _buildRoutineShimmer();
+    if (_routineErrorMessage.isNotEmpty) return _buildRoutineError();
+    if (_routineClusters.isEmpty && _routineLoaded) return _buildRoutineEmpty();
+    if (!_routineLoaded) return _buildRoutineShimmer();
+
+    // Group clusters by department, keeping "Delivery" then "Purchase"
+    // first (as returned by count_by_department), then any others.
+    final byDept = <String, List<RoutineCluster>>{};
+    for (final c in _routineClusters) {
+      final dept = c.department.isNotEmpty ? c.department : 'Other';
+      byDept.putIfAbsent(dept, () => []).add(c);
+    }
+
+    const preferredOrder = ['Delivery', 'Purchase'];
+    final deptKeys =
+        byDept.keys.toList()..sort((a, b) {
+          final ia = preferredOrder.indexOf(a);
+          final ib = preferredOrder.indexOf(b);
+          if (ia != -1 && ib != -1) return ia.compareTo(ib);
+          if (ia != -1) return -1;
+          if (ib != -1) return 1;
+          return a.compareTo(b);
+        });
+
+    return RefreshIndicator(
+      color: _accent,
+      onRefresh: _loadRoutineClusters,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+        children: [
+          for (final dept in deptKeys) ...[
+            _buildRoutineSectionHeader(
+              dept,
+              byDept[dept]!.length,
+              _routineCountByDepartment[dept],
+            ),
+            const SizedBox(height: 8),
+            ...byDept[dept]!.map(
+              (c) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _buildRoutineClusterCard(c),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRoutineSectionHeader(
+    String department,
+    int shownCount,
+    int? apiCount,
+  ) {
+    final isDelivery = department.toLowerCase() == 'delivery';
+    final color = isDelivery ? _accent : _accentDeep;
+    return Row(
+      children: [
+        Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.12),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Icon(
+            isDelivery
+                ? Icons.local_shipping_rounded
+                : Icons.shopping_bag_rounded,
+            size: 15,
+            color: color,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            department,
+            style: const TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              color: _ink,
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: _surface,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            '${apiCount ?? shownCount}',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRoutineClusterCard(RoutineCluster c) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  c.clusterName.isNotEmpty ? c.clusterName : c.clusterId,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: _ink,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color:
+                      c.isActive
+                          ? _success.withOpacity(0.12)
+                          : _inkLighter.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  c.status.isNotEmpty ? c.status : '—',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: c.isActive ? _success : _inkLight,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(width: double.infinity, height: 1, color: _border),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 14,
+            runSpacing: 8,
+            children: [
+              _buildRoutineMeta(
+                Icons.map_outlined,
+                c.zoneName.isNotEmpty ? 'Zone: ${c.zoneName}' : '',
+              ),
+              _buildRoutineMeta(
+                Icons.warehouse_outlined,
+                c.dcmName.isNotEmpty ? 'DCM: ${c.dcmName}' : '',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRoutineMeta(IconData icon, String text) {
+    if (text.isEmpty) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: _inkLight),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 11.5,
+            color: _inkLight,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRoutineEmpty() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: _accentSoft,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.alt_route_rounded,
+              size: 32,
+              color: _accent,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'No routine clusters found',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: _ink,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRoutineError() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline_rounded, size: 40, color: _danger),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Text(
+              _routineErrorMessage,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, color: _inkLight),
+            ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton(
+            onPressed: _loadRoutineClusters,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _accent,
+              foregroundColor: _white,
+              elevation: 0,
+            ),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRoutineShimmer() {
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 90),
+      itemCount: 6,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (_, __) => const _ShimmerCard(),
+    );
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// EMPLOYEE PICKER FIELD — search box with an inline (non-overlay) dropdown.
-// Renders its options directly in the widget tree instead of a positioned
-// overlay, so it always shows correctly even inside a scrollable bottom
-// sheet where an overlay can end up clipped or positioned off-screen.
+// EMPLOYEE PICKER FIELD
 // ─────────────────────────────────────────────────────────────────────────────
 class _EmployeePickerField extends StatefulWidget {
   final List<Map<String, dynamic>> employees;
@@ -2485,8 +2968,9 @@ class _EmployeePickerField extends StatefulWidget {
 class _EmployeePickerFieldState extends State<_EmployeePickerField> {
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
+  final LayerLink _layerLink = LayerLink();
   Map<String, dynamic>? _selected;
-  bool _showOptions = false;
+  OverlayEntry? _overlayEntry;
 
   @override
   void initState() {
@@ -2498,18 +2982,32 @@ class _EmployeePickerFieldState extends State<_EmployeePickerField> {
     _focusNode = FocusNode();
     _focusNode.addListener(() {
       if (_focusNode.hasFocus) {
-        setState(() => _showOptions = true);
+        _showOverlay();
       } else {
-        // Give an onTap on the options list time to register before hiding.
         Future.delayed(const Duration(milliseconds: 150), () {
-          if (mounted) setState(() => _showOptions = false);
+          if (mounted) _removeOverlay();
         });
       }
     });
   }
 
   @override
+  void didUpdateWidget(covariant _EmployeePickerField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The dropdown list lives in a separate OverlayEntry, so when the
+    // parent's employee list finishes loading (or the list itself changes)
+    // we must explicitly tell that overlay to rebuild — otherwise it keeps
+    // showing whatever it rendered (e.g. the loading spinner) the moment
+    // it was opened.
+    if (oldWidget.loading != widget.loading ||
+        oldWidget.employees != widget.employees) {
+      _overlayEntry?.markNeedsBuild();
+    }
+  }
+
+  @override
   void dispose() {
+    _removeOverlay();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -2529,8 +3027,8 @@ class _EmployeePickerFieldState extends State<_EmployeePickerField> {
     setState(() {
       _selected = e;
       _controller.text = e['employee_name']?.toString() ?? '';
-      _showOptions = false;
     });
+    _removeOverlay();
     _focusNode.unfocus();
     widget.onChanged(e);
   }
@@ -2540,139 +3038,162 @@ class _EmployeePickerFieldState extends State<_EmployeePickerField> {
       _selected = null;
       _controller.clear();
     });
+    _overlayEntry?.markNeedsBuild();
     widget.onChanged(null);
+  }
+
+  // Shows the option list in the app-level Overlay via a
+  // CompositedTransformFollower anchored to this field, so opening it
+  // never resizes or pushes the surrounding layout (e.g. the dialog card).
+  void _showOverlay() {
+    _removeOverlay();
+    final overlay = Overlay.of(context);
+    final box = context.findRenderObject() as RenderBox?;
+    final fieldWidth = box?.size.width ?? 260;
+
+    _overlayEntry = OverlayEntry(
+      builder: (context) {
+        return Positioned(
+          width: fieldWidth,
+          child: CompositedTransformFollower(
+            link: _layerLink,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomLeft,
+            followerAnchor: Alignment.topLeft,
+            offset: const Offset(0, 6),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                constraints: const BoxConstraints(maxHeight: 220),
+                decoration: BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.12),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: _buildOptionsList(),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    overlay.insert(_overlayEntry!);
+  }
+
+  void _removeOverlay() {
+    _overlayEntry?.remove();
+    _overlayEntry = null;
+  }
+
+  Widget _buildOptionsList() {
+    if (widget.loading) {
+      return const Padding(
+        padding: EdgeInsets.all(14),
+        child: Center(
+          child: SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
+          ),
+        ),
+      );
+    }
+    final filtered = _filtered;
+    if (filtered.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.all(14),
+        child: Text(
+          'No employees found',
+          style: TextStyle(fontSize: 12.5, color: _inkLight),
+        ),
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      shrinkWrap: true,
+      itemCount: filtered.length,
+      itemBuilder: (_, i) {
+        final e = filtered[i];
+        final name = e['employee_name']?.toString() ?? '';
+        final active =
+            _selected != null &&
+            _selected!['employee_id']?.toString() ==
+                e['employee_id']?.toString();
+        return ListTile(
+          dense: true,
+          tileColor: active ? _accentSoft : null,
+          title: Text(
+            name,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _ink,
+            ),
+          ),
+          onTap: () => _select(e),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          controller: _controller,
-          focusNode: _focusNode,
-          style: const TextStyle(fontSize: 13, color: _ink),
-          onChanged: (_) => setState(() => _showOptions = true),
-          decoration: InputDecoration(
-            hintText:
-                widget.loading
-                    ? 'Loading employees…'
-                    : 'Search employee by name or mobile…',
-            hintStyle: const TextStyle(color: _inkLighter, fontSize: 12.5),
-            prefixIcon: Icon(
-              Icons.person_outline_rounded,
-              size: 16,
-              color: _selected != null ? _accent : _inkLight,
-            ),
-            suffixIcon:
-                _selected != null
-                    ? GestureDetector(
-                      onTap: _clear,
-                      child: const Icon(
-                        Icons.close_rounded,
-                        size: 16,
-                        color: _inkLight,
-                      ),
-                    )
-                    : const Icon(
-                      Icons.arrow_drop_down_rounded,
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: TextField(
+        controller: _controller,
+        focusNode: _focusNode,
+        style: const TextStyle(fontSize: 13, color: _ink),
+        onChanged: (_) => _overlayEntry?.markNeedsBuild(),
+        decoration: InputDecoration(
+          hintText:
+              widget.loading
+                  ? 'Loading employees…'
+                  : 'Search employee by name or mobile…',
+          hintStyle: const TextStyle(color: _inkLighter, fontSize: 12.5),
+          prefixIcon: Icon(
+            Icons.person_outline_rounded,
+            size: 16,
+            color: _selected != null ? _accent : _inkLight,
+          ),
+          suffixIcon:
+              _selected != null
+                  ? GestureDetector(
+                    onTap: _clear,
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 16,
                       color: _inkLight,
                     ),
-            filled: true,
-            fillColor: _surface,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 12,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: _border),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: _border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: _accent, width: 1.5),
-            ),
+                  )
+                  : const Icon(Icons.arrow_drop_down_rounded, color: _inkLight),
+          filled: true,
+          fillColor: _surface,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 12,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _border),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _border),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: _accent, width: 1.5),
           ),
         ),
-        if (_showOptions) ...[
-          const SizedBox(height: 6),
-          Container(
-            constraints: const BoxConstraints(maxHeight: 220),
-            decoration: BoxDecoration(
-              color: _white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _border),
-            ),
-            child:
-                widget.loading
-                    ? const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: Center(
-                        child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: _accent,
-                          ),
-                        ),
-                      ),
-                    )
-                    : _filtered.isEmpty
-                    ? const Padding(
-                      padding: EdgeInsets.all(14),
-                      child: Text(
-                        'No employees found',
-                        style: TextStyle(fontSize: 12.5, color: _inkLight),
-                      ),
-                    )
-                    : ListView.builder(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      shrinkWrap: true,
-                      itemCount: _filtered.length,
-                      itemBuilder: (_, i) {
-                        final e = _filtered[i];
-                        final name = e['employee_name']?.toString() ?? '';
-                        final designation =
-                            e['designation_name']?.toString() ?? '';
-                        final mobile =
-                            e['employee_mobile_number']?.toString() ?? '';
-                        final active =
-                            _selected != null &&
-                            _selected!['employee_id']?.toString() ==
-                                e['employee_id']?.toString();
-                        return ListTile(
-                          dense: true,
-                          tileColor: active ? _accentSoft : null,
-                          title: Text(
-                            name,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: _ink,
-                            ),
-                          ),
-                          subtitle: Text(
-                            [
-                              designation,
-                              mobile,
-                            ].where((s) => s.isNotEmpty).join(' · '),
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: _inkLight,
-                            ),
-                          ),
-                          onTap: () => _select(e),
-                        );
-                      },
-                    ),
-          ),
-        ],
-      ],
+      ),
     );
   }
 }

@@ -83,7 +83,7 @@ class PendingPurchaseRequirement {
   final String purReqId;
   final double requiredQty;
   final String purchaseDate;
-  final String? tripName;
+  final String? deliveryClusterName;
   final String? assignedPurchasedPersonName;
   final String raisedById;
   final String raisedByName;
@@ -94,7 +94,7 @@ class PendingPurchaseRequirement {
     required this.purReqId,
     required this.requiredQty,
     required this.purchaseDate,
-    this.tripName,
+    this.deliveryClusterName,
     this.assignedPurchasedPersonName,
     required this.raisedById,
     required this.raisedByName,
@@ -107,7 +107,7 @@ class PendingPurchaseRequirement {
         purReqId: j['pur_req_id']?.toString() ?? '',
         requiredQty: _num(j['required_qty']),
         purchaseDate: j['purchase_date']?.toString() ?? '',
-        tripName: j['trip_name']?.toString(),
+        deliveryClusterName: j['delivery_cluster_name']?.toString(),
         assignedPurchasedPersonName:
             j['assigned_purchased_person_name']?.toString(),
         raisedById: j['raised_by_id']?.toString() ?? '',
@@ -124,6 +124,8 @@ class ApprovedPurchaseRequirement {
   final String purReqId;
   final double requiredQty;
   final String purchaseDate;
+  final String? deliveryClusterName;
+  final String? assignedPurchasedPersonName;
   final String raisedById;
   final String raisedByName;
   final String raisedAt;
@@ -133,6 +135,8 @@ class ApprovedPurchaseRequirement {
     required this.purReqId,
     required this.requiredQty,
     required this.purchaseDate,
+    this.deliveryClusterName,
+    this.assignedPurchasedPersonName,
     required this.raisedById,
     required this.raisedByName,
     required this.raisedAt,
@@ -144,6 +148,9 @@ class ApprovedPurchaseRequirement {
         purReqId: j['pur_req_id']?.toString() ?? '',
         requiredQty: _num(j['required_qty']),
         purchaseDate: j['purchase_date']?.toString() ?? '',
+        deliveryClusterName: j['delivery_cluster_name']?.toString(),
+        assignedPurchasedPersonName:
+            j['assigned_purchased_person_name']?.toString(),
         raisedById: j['raised_by_id']?.toString() ?? '',
         raisedByName: j['raised_by_name']?.toString() ?? '',
         raisedAt: j['raised_at']?.toString() ?? '',
@@ -597,10 +604,20 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
   List<Map<String, dynamic>> _productList = [];
   bool _filterDataLoading = false;
 
-  // Trip list for the Raise Purchase sheet's Trip Name dropdown — sourced
-  // from get_trip, scoped to the Purchase department.
-  List<Map<String, dynamic>> _tripList = [];
-  bool _tripListLoading = false;
+  // Debounced remote product search used by the Raise Purchase sheet's
+  // product Autocomplete (searches get_quick_store_product_list_pagination
+  // by search_term instead of only filtering the locally cached page).
+  Timer? _productSearchDebounce;
+  bool _productAutocompleteLoading = false;
+
+  // Manual cluster list for the Raise Purchase sheet's Delivery Cluster
+  // dropdown — sourced from get_manual_cluster, scoped to the Purchase
+  // department AND the currently-selected purchase date (clusters are
+  // day-specific), so it's cached per date rather than once per screen
+  // lifetime like _productList/_categoryList are.
+  List<Map<String, dynamic>> _manualClusterList = [];
+  bool _manualClusterListLoading = false;
+  String? _manualClusterListDate;
 
   @override
   void initState() {
@@ -612,6 +629,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
 
   @override
   void dispose() {
+    _productSearchDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -732,8 +750,17 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
           [];
 
       final prodRes = await _apiService.callApi(
-        requestTag: 'get_product_category',
-        vcon: {'per_page': 500},
+        requestTag: 'get_quick_store_product_list_pagination',
+        vcon: {
+          'page': 1,
+          'per_page': 100, // Fetch enough products for autocomplete
+          'search_term': '', // Empty for initial load, will be filtered later
+          'status_filter': 'active',
+          'shelf_life_filter': [],
+          'stock_filter': [],
+          'category_id': [],
+          'sort_filter': 'default',
+        },
         requireAuth: true,
       );
       final prodContent = prodRes['content'] as Map<String, dynamic>? ?? {};
@@ -767,34 +794,46 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
     }
   }
 
-  // Loads the trip list for the Raise Purchase sheet's Trip Name picker.
-  // Mirrors _loadFilterData's guard-and-cache pattern so it only fetches
-  // once per screen lifetime. Scoped to the Purchase department, matching
-  // get_trip's department_name filter.
-  Future<void> _loadTripData() async {
-    if (_tripListLoading || _tripList.isNotEmpty) return;
-    if (mounted) setState(() => _tripListLoading = true);
+  // Loads the manual cluster list for the Raise Purchase sheet's Delivery
+  // Cluster picker. Delivery clusters are day-specific, so this is scoped
+  // to the given purchase date (from_date == to_date) as well as the
+  // Purchase department, and caches per date — re-opening the picker for
+  // a date already fetched won't re-hit the API.
+  Future<void> _loadManualClusterData(String dateStr) async {
+    if (_manualClusterListLoading) return;
+    if (_manualClusterListDate == dateStr && _manualClusterList.isNotEmpty) {
+      return;
+    }
+    if (mounted) setState(() => _manualClusterListLoading = true);
 
     try {
       final res = await _apiService.callApi(
-        requestTag: 'get_trip',
-        vcon: {'department_name': 'Purchase'},
+        requestTag: 'get_manual_cluster',
+        vcon: {
+          'from_date': dateStr,
+          'to_date': dateStr,
+          'department': 'Purchase',
+          'sort_order': 'recent',
+          'page': 1,
+          'per_page': 100,
+        },
         requireAuth: true,
       );
       final content = res['content'] as Map<String, dynamic>? ?? {};
-      final rawList = content['trips_list'] as List? ?? [];
+      final rawList = content['manual_clusters_list'] as List? ?? [];
       if (mounted) {
         setState(() {
-          _tripList =
+          _manualClusterList =
               rawList
                   .whereType<Map>()
                   .map((e) => Map<String, dynamic>.from(e))
                   .toList();
-          _tripListLoading = false;
+          _manualClusterListDate = dateStr;
+          _manualClusterListLoading = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _tripListLoading = false);
+      if (mounted) setState(() => _manualClusterListLoading = false);
     }
   }
 
@@ -2726,6 +2765,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
     required IconData icon,
     required String query,
     required void Function(Map<String, dynamic>) onSelected,
+    bool isLoading = false,
   }) {
     return Align(
       alignment: Alignment.topLeft,
@@ -2742,7 +2782,28 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
             border: Border.all(color: _accentSoft, width: 1.2),
           ),
           child:
-              options.isEmpty
+              isLoading
+                  ? const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: _accent,
+                          ),
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Searching…',
+                          style: TextStyle(color: _inkLight, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  )
+                  : options.isEmpty
                   ? Padding(
                     padding: const EdgeInsets.all(16),
                     child: Row(
@@ -2829,7 +2890,6 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
     if (_categoryList.isEmpty && _productList.isEmpty) {
       _loadFilterData();
     }
-    _loadTripData();
 
     String categoryId = product?.categoryId ?? '';
     String categoryName = product?.categoryName ?? '';
@@ -2844,12 +2904,14 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
     );
     final notesCtrl = TextEditingController();
 
-    // Trip Name — optional, picked from the get_trip dropdown. tripId is
-    // what's sent to the API; tripName/tripEmployeeName are display-only,
-    // shown together as "Trip Name (Employee Name)".
-    String tripId = '';
-    String tripName = '';
-    String tripEmployeeName = '';
+    // Delivery Cluster — optional, picked from the get_manual_cluster
+    // dropdown. deliveryClusterId (the cluster's manual_cluster_id, e.g.
+    // "MCL_00024") is what's sent to the API; deliveryClusterName/
+    // deliveryClusterEmployeeName are display-only, shown together as
+    // "Cluster Name (Employee Name)".
+    String deliveryClusterId = '';
+    String deliveryClusterName = '';
+    String deliveryClusterEmployeeName = '';
 
     // Purchase date defaults to tomorrow (matches the future-date-only
     // validation) so the user doesn't have to pick it for the common case.
@@ -2862,6 +2924,11 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
 
     String fmtDate(DateTime d) =>
         '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    // Delivery clusters are day-specific, so kick off the fetch for the
+    // default purchase date now; it'll usually have landed by the time the
+    // user opens the cluster picker.
+    _loadManualClusterData(fmtDate(purchaseDate));
 
     // Display-only — the Purchase Date picker field shows "DD-MM-YYYY"
     // (e.g. "31-07-2026"). fmtDate above (ISO "YYYY-MM-DD") still goes to
@@ -3132,34 +3199,57 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                   lastDate: tomorrow.add(const Duration(days: 365)),
                   builder: (dctx, child) => _datePickerThemeWrap(dctx, child),
                 );
-                if (picked != null) setModal(() => purchaseDate = picked);
+                if (picked != null) {
+                  setModal(() {
+                    purchaseDate = picked;
+                    // The previously-picked cluster belonged to the old
+                    // date — clear it so the user re-picks one that's
+                    // actually valid for the new delivery date.
+                    deliveryClusterId = '';
+                    deliveryClusterName = '';
+                    deliveryClusterEmployeeName = '';
+                  });
+                  _loadManualClusterData(fmtDate(picked));
+                }
               }
 
-              // Bottom sheet picker for Trip Name — search + radio list,
-              // sourced from get_trip. Each row shows "Trip Name (Employee Name)".
-              void showTripPicker() {
-                String tripQuery = '';
+              // Bottom sheet picker for Delivery Cluster — search + radio
+              // list, sourced from get_manual_cluster for the currently
+              // selected purchase date. Each row shows
+              // "Cluster Name (Employee Name)".
+              void showManualClusterPicker() {
+                String clusterQuery = '';
+                final clusterDateStr = fmtDate(purchaseDate);
+                _loadManualClusterData(clusterDateStr);
                 showModalBottomSheet(
                   context: ctx,
                   isScrollControlled: true,
                   backgroundColor: Colors.transparent,
                   builder:
                       (_) => StatefulBuilder(
-                        builder: (sctx, setTripModal) {
+                        builder: (sctx, setClusterModal) {
+                          if (_manualClusterListLoading &&
+                              _manualClusterListDate != clusterDateStr) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (sctx.mounted) setClusterModal(() {});
+                            });
+                          }
                           final filtered =
-                              _tripList.where((t) {
-                                if (tripQuery.isEmpty) return true;
-                                final q = tripQuery.toLowerCase();
-                                final name =
-                                    (t['trip_name'] ?? '')
-                                        .toString()
-                                        .toLowerCase();
-                                final emp =
-                                    (t['employee_name'] ?? '')
-                                        .toString()
-                                        .toLowerCase();
-                                return name.contains(q) || emp.contains(q);
-                              }).toList();
+                              _manualClusterListDate == clusterDateStr
+                                  ? _manualClusterList.where((c) {
+                                    if (clusterQuery.isEmpty) return true;
+                                    final q = clusterQuery.toLowerCase();
+                                    final name =
+                                        (c['manual_cluster_name'] ?? '')
+                                            .toString()
+                                            .toLowerCase();
+                                    final emp =
+                                        (c['employee_name'] ?? '')
+                                            .toString()
+                                            .toLowerCase();
+                                    return name.contains(q) || emp.contains(q);
+                                  }).toList()
+                                  : <Map<String, dynamic>>[];
 
                           return Container(
                             constraints: BoxConstraints(
@@ -3206,7 +3296,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                         children: [
                                           const Expanded(
                                             child: Text(
-                                              'Trip Name',
+                                              'Delivery Cluster',
                                               style: TextStyle(
                                                 fontSize: 15,
                                                 fontWeight: FontWeight.w800,
@@ -3223,17 +3313,26 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                           ),
                                         ],
                                       ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'For ${fmtDateDMY(purchaseDate)}',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: _inkLight,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
                                       const SizedBox(height: 10),
                                       TextField(
                                         autofocus: false,
                                         onChanged:
-                                            (v) => setTripModal(
-                                              () => tripQuery = v,
+                                            (v) => setClusterModal(
+                                              () => clusterQuery = v,
                                             ),
                                         style: const TextStyle(fontSize: 13),
                                         decoration: InputDecoration(
                                           hintText:
-                                              'Search trip or employee name',
+                                              'Search cluster or employee name',
                                           hintStyle: const TextStyle(
                                             fontSize: 12.5,
                                             color: _inkLight,
@@ -3264,7 +3363,9 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                 ),
                                 Flexible(
                                   child:
-                                      _tripListLoading && _tripList.isEmpty
+                                      _manualClusterListLoading &&
+                                              _manualClusterListDate !=
+                                                  clusterDateStr
                                           ? const Padding(
                                             padding: EdgeInsets.symmetric(
                                               vertical: 24,
@@ -3283,7 +3384,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                             ),
                                             child: Center(
                                               child: Text(
-                                                'No trips found',
+                                                'No clusters found for this date',
                                                 style: TextStyle(
                                                   fontSize: 12,
                                                   color: _inkLight,
@@ -3298,20 +3399,24 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                             shrinkWrap: true,
                                             itemCount: filtered.length,
                                             itemBuilder: (ctx2, i) {
-                                              final t = filtered[i];
+                                              final c = filtered[i];
                                               final id =
-                                                  (t['id']?.toString() ?? '')
+                                                  (c['manual_cluster_id']
+                                                              ?.toString() ??
+                                                          '')
                                                       .trim();
                                               if (id.isEmpty)
                                                 return const SizedBox.shrink();
                                               final name =
-                                                  t['trip_name']?.toString() ??
-                                                  'Trip $id';
+                                                  c['manual_cluster_name']
+                                                      ?.toString() ??
+                                                  'Cluster $id';
                                               final emp =
-                                                  t['employee_name']
+                                                  c['employee_name']
                                                       ?.toString() ??
                                                   '';
-                                              final isSelected = tripId == id;
+                                              final isSelected =
+                                                  deliveryClusterId == id;
                                               return ListTile(
                                                 dense: true,
                                                 title: Text(
@@ -3335,9 +3440,10 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                                         : null,
                                                 onTap: () {
                                                   setModal(() {
-                                                    tripId = id;
-                                                    tripName = name;
-                                                    tripEmployeeName = emp;
+                                                    deliveryClusterId = id;
+                                                    deliveryClusterName = name;
+                                                    deliveryClusterEmployeeName =
+                                                        emp;
                                                   });
                                                   Navigator.pop(sctx);
                                                 },
@@ -3420,8 +3526,8 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                   'required_qty': qty,
                                   'purchase_date': fmtDate(purchaseDate),
                                   'notes': notesCtrl.text.trim(),
-                                  if (tripId.isNotEmpty)
-                                    'trip_id': int.tryParse(tripId) ?? tripId,
+                                  if (deliveryClusterId.isNotEmpty)
+                                    'delivery_cluster_id': deliveryClusterId,
                                 },
                                 requireAuth: true,
                               );
@@ -3523,10 +3629,10 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
-                                        if (tripName.isNotEmpty) ...[
+                                        if (deliveryClusterName.isNotEmpty) ...[
                                           const SizedBox(height: 4),
                                           Text(
-                                            'Trip: $tripName${tripEmployeeName.isNotEmpty ? ' ($tripEmployeeName)' : ''}',
+                                            'Cluster: $deliveryClusterName${deliveryClusterEmployeeName.isNotEmpty ? ' ($deliveryClusterEmployeeName)' : ''}',
                                             style: const TextStyle(
                                               fontSize: 12,
                                               color: _inkLight,
@@ -3854,23 +3960,127 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
 
                                       return Autocomplete<Map<String, dynamic>>(
                                         displayStringForOption: plabel,
-                                        optionsBuilder: (v) {
+                                        optionsBuilder: (v) async {
                                           productQuery = v.text;
-                                          if (v.text.isEmpty)
-                                            return _productList;
-                                          final q = v.text.toLowerCase();
-                                          return _productList.where((p) {
-                                            final name =
-                                                plabel(p).toLowerCase();
-                                            final id =
-                                                (p['product_id'] ??
-                                                        p['id'] ??
-                                                        '')
-                                                    .toString()
-                                                    .toLowerCase();
-                                            return name.contains(q) ||
-                                                id.contains(q);
-                                          });
+                                          final text = v.text.trim();
+
+                                          // Below the minimum length, just
+                                          // show the cached/default list
+                                          // (no server round-trip needed).
+                                          if (text.length < 2) {
+                                            _productSearchDebounce?.cancel();
+                                            if (_productAutocompleteLoading) {
+                                              setModal(
+                                                () =>
+                                                    _productAutocompleteLoading =
+                                                        false,
+                                              );
+                                            }
+                                            return text.isEmpty
+                                                ? _productList
+                                                : _productList.where((p) {
+                                                  final q = text.toLowerCase();
+                                                  final name =
+                                                      plabel(p).toLowerCase();
+                                                  final id =
+                                                      (p['product_id'] ??
+                                                              p['id'] ??
+                                                              '')
+                                                          .toString()
+                                                          .toLowerCase();
+                                                  return name.contains(q) ||
+                                                      id.contains(q);
+                                                });
+                                          }
+
+                                          // Debounce: wait for the user to
+                                          // pause typing before hitting the
+                                          // API, and drop stale responses
+                                          // from a query that's since
+                                          // changed.
+                                          _productSearchDebounce?.cancel();
+                                          setModal(
+                                            () =>
+                                                _productAutocompleteLoading =
+                                                    true,
+                                          );
+
+                                          final completer =
+                                              Completer<
+                                                Iterable<Map<String, dynamic>>
+                                              >();
+                                          _productSearchDebounce = Timer(
+                                            const Duration(milliseconds: 300),
+                                            () async {
+                                              try {
+                                                final result = await _apiService
+                                                    .callApi(
+                                                      requestTag:
+                                                          'get_quick_store_product_list_pagination',
+                                                      vcon: {
+                                                        'page': 1,
+                                                        'per_page': 50,
+                                                        'search_term': text,
+                                                        'status_filter':
+                                                            'active',
+                                                        'shelf_life_filter': [],
+                                                        'stock_filter': [],
+                                                        'category_id': [],
+                                                        'sort_filter':
+                                                            'default',
+                                                      },
+                                                      requireAuth: true,
+                                                    );
+                                                final content =
+                                                    result['content']
+                                                        as Map<
+                                                          String,
+                                                          dynamic
+                                                        >? ??
+                                                    {};
+                                                final raw =
+                                                    content['products'] ??
+                                                    content['product_list'] ??
+                                                    content['data'] ??
+                                                    [];
+                                                final results =
+                                                    (raw is List)
+                                                        ? raw
+                                                            .whereType<Map>()
+                                                            .map(
+                                                              (e) => Map<
+                                                                String,
+                                                                dynamic
+                                                              >.from(e),
+                                                            )
+                                                            .toList()
+                                                        : <
+                                                          Map<String, dynamic>
+                                                        >[];
+                                                if (!completer.isCompleted) {
+                                                  completer.complete(results);
+                                                }
+                                              } catch (_) {
+                                                if (!completer.isCompleted) {
+                                                  completer.complete(
+                                                    const <
+                                                      Map<String, dynamic>
+                                                    >[],
+                                                  );
+                                                }
+                                              } finally {
+                                                if (mounted) {
+                                                  setModal(
+                                                    () =>
+                                                        _productAutocompleteLoading =
+                                                            false,
+                                                  );
+                                                }
+                                              }
+                                            },
+                                          );
+
+                                          return completer.future;
                                         },
                                         onSelected: (p) {
                                           HapticFeedback.selectionClick();
@@ -3927,6 +4137,8 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                               icon: Icons.inventory_2_outlined,
                                               query: productQuery,
                                               onSelected: onSel,
+                                              isLoading:
+                                                  _productAutocompleteLoading,
                                             ),
                                         fieldViewBuilder: (
                                           fctx,
@@ -3948,7 +4160,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                             ),
                                             decoration: InputDecoration(
                                               hintText:
-                                                  'Search product by name or ID',
+                                                  'Search product by name or ID (min 2 chars)',
                                               hintStyle: const TextStyle(
                                                 fontSize: 13,
                                                 color: _inkLight,
@@ -3969,6 +4181,10 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                                         ),
                                                         onPressed:
                                                             () => setModal(() {
+                                                              _productSearchDebounce
+                                                                  ?.cancel();
+                                                              _productAutocompleteLoading =
+                                                                  false;
                                                               controller
                                                                   .clear();
                                                               productId = '';
@@ -4173,9 +4389,11 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                 ),
                                 const SizedBox(height: 14),
 
-                                // Trip Name — optional, dropdown sourced from get_trip.
+                                // Delivery Cluster — optional, dropdown
+                                // sourced from get_manual_cluster for the
+                                // selected purchase date.
                                 const Text(
-                                  'Trip Name (optional)',
+                                  'Delivery Cluster (optional)',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
@@ -4184,7 +4402,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                 ),
                                 const SizedBox(height: 6),
                                 GestureDetector(
-                                  onTap: showTripPicker,
+                                  onTap: showManualClusterPicker,
                                   child: Container(
                                     width: double.infinity,
                                     padding: const EdgeInsets.symmetric(
@@ -4194,7 +4412,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                     decoration: BoxDecoration(
                                       border: Border.all(
                                         color:
-                                            tripId.isNotEmpty
+                                            deliveryClusterId.isNotEmpty
                                                 ? _accent
                                                 : _border,
                                       ),
@@ -4206,35 +4424,36 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                           Icons.map_outlined,
                                           size: 16,
                                           color:
-                                              tripId.isNotEmpty
+                                              deliveryClusterId.isNotEmpty
                                                   ? _accent
                                                   : _inkLight,
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
-                                            tripName.isNotEmpty
-                                                ? '$tripName${tripEmployeeName.isNotEmpty ? ' ($tripEmployeeName)' : ''}'
-                                                : 'Select trip (optional)',
+                                            deliveryClusterName.isNotEmpty
+                                                ? '$deliveryClusterName${deliveryClusterEmployeeName.isNotEmpty ? ' ($deliveryClusterEmployeeName)' : ''}'
+                                                : 'Select cluster (optional)',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.w600,
                                               color:
-                                                  tripName.isNotEmpty
+                                                  deliveryClusterName.isNotEmpty
                                                       ? _ink
                                                       : _inkLight,
                                             ),
                                           ),
                                         ),
-                                        if (tripId.isNotEmpty)
+                                        if (deliveryClusterId.isNotEmpty)
                                           GestureDetector(
                                             onTap:
                                                 () => setModal(() {
-                                                  tripId = '';
-                                                  tripName = '';
-                                                  tripEmployeeName = '';
+                                                  deliveryClusterId = '';
+                                                  deliveryClusterName = '';
+                                                  deliveryClusterEmployeeName =
+                                                      '';
                                                 }),
                                             child: const Icon(
                                               Icons.close_rounded,
@@ -4995,7 +5214,8 @@ class _LowStockCard extends StatelessWidget {
                               ),
                             ],
                           ),
-                          if (r.tripName != null && r.tripName!.isNotEmpty) ...[
+                          if (r.deliveryClusterName != null &&
+                              r.deliveryClusterName!.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Row(
                               children: [
@@ -5007,7 +5227,7 @@ class _LowStockCard extends StatelessWidget {
                                 const SizedBox(width: 5),
                                 Expanded(
                                   child: Text(
-                                    'Trip: ${r.tripName}',
+                                    'Cluster: ${r.deliveryClusterName}',
                                     style: const TextStyle(
                                       fontSize: 12,
                                       color: _inkLight,
