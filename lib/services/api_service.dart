@@ -67,8 +67,7 @@ class SessionWatchdog {
 }
 
 class ApiService {
-  static const String baseUrl =
-      'https://ni.nativer.in/ac/gamma/crista/WEB_API.php';
+  static const String baseUrl = 'https://ni.nativer.in/hc/crista/WEB_API.php';
 
   // Generic image upload (notifications etc.)
   static const String imageUploadUrl =

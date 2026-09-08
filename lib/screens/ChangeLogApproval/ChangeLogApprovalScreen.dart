@@ -3197,6 +3197,12 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
   late int _index;
   // Which changeLogId is currently mid-approve — only that page's button spins.
   String? _approvingId;
+  // Locally-tracked approvals — widget.items is a snapshot taken when the
+  // sheet opened, so item.isApproved never updates on its own after a
+  // successful call. We track approved ids here so the UI (and the
+  // advance/close logic below) reflects approvals made during this sheet's
+  // lifetime without waiting on the parent list to reload.
+  final Set<String> _approvedIds = {};
 
   @override
   void initState() {
@@ -3211,9 +3217,13 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
     super.dispose();
   }
 
+  bool _isApproved(ChangeLogItem item) =>
+      item.isApproved == '1' || _approvedIds.contains(item.changeLogId);
+
   bool get _eligibleForApprovalNow {
     final item = widget.items[_index];
     return widget.canApprove(item) &&
+        !_isApproved(item) &&
         widget.hasPackingInfo(item) &&
         item.eligibleForApproval;
   }
@@ -3224,9 +3234,41 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
     try {
       // Grocery tab: approve directly, no confirmation dialog.
       await widget.onApprove(item, skipConfirm: true);
+      if (!mounted) return;
+      setState(() => _approvedIds.add(item.changeLogId));
+      _advanceToNextPendingOrClose();
     } finally {
       if (mounted) setState(() => _approvingId = null);
     }
+  }
+
+  /// After a product is approved: jump to the next still-pending product in
+  /// this sheet (checking forward first, then wrapping back). If none is
+  /// left, every product here has been approved, so close the sheet.
+  void _advanceToNextPendingOrClose() {
+    final items = widget.items;
+    for (int i = _index + 1; i < items.length; i++) {
+      if (!_isApproved(items[i])) {
+        _pageController.animateToPage(
+          i,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+    }
+    for (int i = 0; i < _index; i++) {
+      if (!_isApproved(items[i])) {
+        _pageController.animateToPage(
+          i,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+    }
+    // Nothing left to approve in this sheet.
+    Navigator.pop(context);
   }
 
   void _openFullScreenImage(BuildContext context, String imageName) {
@@ -3454,7 +3496,7 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
   Widget build(BuildContext context) {
     final items = widget.items;
     final current = items[_index];
-    final alreadyApproved = current.isApproved == '1';
+    final alreadyApproved = _isApproved(current);
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.88,

@@ -607,6 +607,18 @@ class _ProjectionScreenState extends State<ProjectionScreen>
     final dateStr = _formattedDate;
     final slotId = target.selectedSlotId;
 
+    // The API requires a specific slot — "All Slots" (empty id) isn't valid
+    // for this call, so stop here with a clear message instead of round-
+    // tripping to the server for a generic "missing field" error.
+    if (slotId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a slot to complete the projection.'),
+        ),
+      );
+      return;
+    }
+
     setState(() => _isCompletingProjection = true);
 
     try {
@@ -615,10 +627,8 @@ class _ProjectionScreenState extends State<ProjectionScreen>
         'type': clusterType, // "Routine Cluster" or "Manual Cluster"
         'staff_id': _employeeId,
         'staff_name': _employeeName,
+        'slot_id': slotId,
       };
-      if (slotId.isNotEmpty) {
-        vcon['slot_id'] = slotId;
-      }
 
       final response = await _apiService.callApi(
         requestTag: 'complete_projection',
@@ -1496,6 +1506,8 @@ class _ProjectionGroupCardState extends State<_ProjectionGroupCard> {
 
   Widget _orderRow(Map<String, dynamic> order) {
     final productName = order['product_name']?.toString() ?? '—';
+    final qsQty = double.tryParse(order['qs_qty']?.toString() ?? '0') ?? 0;
+    final qsUnit = order['qs_unit']?.toString().trim() ?? '';
     final packetQ = order['packet_quarter']?.toString() ?? '0';
     final packetH = order['packet_half']?.toString() ?? '0';
     final packetF = order['packet_full']?.toString() ?? '0';
@@ -1536,10 +1548,29 @@ class _ProjectionGroupCardState extends State<_ProjectionGroupCard> {
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: _accentSoft,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              qsUnit.isNotEmpty ? '${_fmtQty(qsQty)} $qsUnit' : _fmtQty(qsQty),
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: _accent,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+
+  String _fmtQty(double qty) =>
+      qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
 
   Widget _buildItemsList() {
     final orders = _group.orders;

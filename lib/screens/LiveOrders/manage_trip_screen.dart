@@ -195,9 +195,9 @@ class RoutineCluster {
 // ─────────────────────────────────────────────────────────────────────────────
 // AUTO NAME GENERATION (Manual cluster names)
 //
-// Format: <prefix>_<employee name>_<last 3 chars of employee id>_dd_mm_yyyy_hh_mm_am/pm
-// Delivery -> D_...   e.g. D_Ravi_Kumar_042_04_09_2026_12_02_am
-// Purchase -> P_...   e.g. P_Ravi_Kumar_042_04_09_2026_12_02_am
+// Format: <prefix>_<employee name>_<last 3 chars of employee id>_dd_mm_yyyy_hh_mm_ss_am/pm
+// Delivery -> D_...   e.g. D_Ravi_Kumar_042_04_09_2026_12_02_45_am
+// Purchase -> P_...   e.g. P_Ravi_Kumar_042_04_09_2026_12_02_45_am
 // ─────────────────────────────────────────────────────────────────────────────
 String _autoClusterName(Map<String, dynamic> employee, String prefix) {
   final now = DateTime.now();
@@ -220,9 +220,10 @@ String _autoClusterName(Map<String, dynamic> employee, String prefix) {
   if (hour12 == 0) hour12 = 12;
   final hh = hour12.toString().padLeft(2, '0');
   final min = now.minute.toString().padLeft(2, '0');
+  final sec = now.second.toString().padLeft(2, '0');
   final ampm = now.hour >= 12 ? 'pm' : 'am';
 
-  return '${prefix}_${safeName}_${last3}_${dd}_${mm}_${yyyy}_${hh}_${min}_$ampm';
+  return '${prefix}_${safeName}_${last3}_${dd}_${mm}_${yyyy}_${hh}_${min}_${sec}_$ampm';
 }
 
 String _autoDeliveryClusterName(Map<String, dynamic> employee) =>

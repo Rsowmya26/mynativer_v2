@@ -10,6 +10,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../shared/stage_orders_tab.dart';
 
@@ -365,6 +366,11 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
     return parts.length >= 3 ? '${parts[1]} ${parts[2]}' : raw;
   }
 
+  // Display-only: hide the first 5 characters of the user ID
+  // (e.g. "TFMU_00002728" → "00002728"). The underlying order.userId is
+  // left untouched — only this row's rendering is trimmed.
+  String _displayUserId(String raw) => raw.length > 5 ? raw.substring(5) : raw;
+
   bool _isToday(DateTime d) {
     final now = DateTime.now();
     return d.year == now.year && d.month == now.month && d.day == now.day;
@@ -402,11 +408,33 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
   // assign flow. Clustered orders are excluded either way — if the
   // reassignment window is waived they can still be individually edited via
   // the cluster row's edit icon, otherwise they're fully locked.
+  //
+  // Selections must also be same-type: once a Routine-eligible order is
+  // selected, only other Routine-eligible orders can join the selection
+  // (and likewise Manual can only join Manual) — mixing the two isn't
+  // allowed since the bulk "Assign" flow assigns them differently.
   void _toggleSelected(AssignmentOrder order) {
     if (order.effectiveIsClustered) return;
+    final isSelected = _selectedGuoruIds.contains(order.guoruId);
+    if (!isSelected && _selectedGuoruIds.isNotEmpty) {
+      final firstSelectedId = _selectedGuoruIds.first;
+      final firstSelected = _orders.firstWhere(
+        (o) => o.guoruId == firstSelectedId,
+        orElse: () => order,
+      );
+      if (firstSelected.isManualOnly != order.isManualOnly) {
+        _showSnack(
+          order.isManualOnly
+              ? 'Deselect routine orders first to select a manual order.'
+              : 'Deselect manual orders first to select a routine order.',
+          success: false,
+        );
+        return;
+      }
+    }
     HapticFeedback.selectionClick();
     setState(() {
-      if (_selectedGuoruIds.contains(order.guoruId)) {
+      if (isSelected) {
         _selectedGuoruIds.remove(order.guoruId);
       } else {
         _selectedGuoruIds.add(order.guoruId);
@@ -1249,236 +1277,372 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
   Widget _orderCard(AssignmentOrder order, int serialNo) {
     final selected = _selectedGuoruIds.contains(order.guoruId);
     final lockedFromSelection = order.effectiveIsClustered;
+    // Tint the footer by assignment type — mirrors how the live-orders card
+    // tints its footer with the order's current stage color.
+    final typeColor = order.isManualOnly ? _warning : _success;
+    final cardBorder = selected ? _success : _border;
+
     return GestureDetector(
-      onTap: lockedFromSelection ? null : () => _toggleSelected(order),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        if (!lockedFromSelection) _toggleSelected(order);
+      },
       child: Container(
         decoration: BoxDecoration(
           color: _white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: selected ? _success : _border,
-            width: selected ? 1.5 : 1,
-          ),
+          border: Border.all(color: cardBorder, width: selected ? 1.5 : 1),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
+              color: typeColor.withOpacity(0.07),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
             ),
           ],
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Header: checkbox/avatar, name, id, order source ──────────
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 150),
-                    child:
-                        lockedFromSelection
-                            ? Container(
-                              key: const ValueKey('locked'),
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: _inkLighter.withOpacity(0.25),
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: const Icon(
-                                Icons.lock_rounded,
-                                size: 17,
+              // ── TOP HALF: user details ───────────────────────────
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Row 1: avatar/checkbox | user name | assignment type
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 150),
+                          child:
+                              lockedFromSelection
+                                  ? Container(
+                                    key: const ValueKey('locked'),
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: _inkLighter.withOpacity(0.25),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: const Icon(
+                                      Icons.lock_rounded,
+                                      size: 16,
+                                      color: _inkLight,
+                                    ),
+                                  )
+                                  : selected
+                                  ? Container(
+                                    key: const ValueKey('checked'),
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: _success,
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: const Icon(
+                                      Icons.check_rounded,
+                                      size: 18,
+                                      color: _white,
+                                    ),
+                                  )
+                                  : Container(
+                                    key: const ValueKey('serial'),
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [_accent, _accentDeep],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                      ),
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '$serialNo',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: _white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Text(
+                            order.userName.isNotEmpty ? order.userName : '—',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: _ink,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _assignmentTypeTag(order),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    // Row 2: user id | placed date/time
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.badge_outlined,
+                                size: 11,
                                 color: _inkLight,
                               ),
-                            )
-                            : selected
-                            ? Container(
-                              key: const ValueKey('checked'),
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: _success,
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: const Icon(
-                                Icons.check_rounded,
-                                size: 19,
-                                color: _white,
-                              ),
-                            )
-                            : Container(
-                              key: const ValueKey('serial'),
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: [_accent, _accentDeep],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                ),
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: Center(
+                              const SizedBox(width: 3),
+                              Expanded(
                                 child: Text(
-                                  '$serialNo',
+                                  order.userId.isNotEmpty
+                                      ? _displayUserId(order.userId)
+                                      : '—',
                                   style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: _white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: _inkLight,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (order.displayPlacedOnRaw.isNotEmpty) ...[
+                          Icon(
+                            order.isReturn
+                                ? Icons.event_outlined
+                                : Icons.access_time_rounded,
+                            size: 11,
+                            color: _inkLight,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            // Live orders don't have a placed time for
+                            // return-pickups — fall back to bill date.
+                            order.isReturn
+                                ? _fmtDisplay(order.displayPlacedOnRaw)
+                                : _fmtTime(order.displayPlacedOnRaw),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: _inkLight,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    // Row 3: location | mobile (tap to call)
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on_rounded,
+                          size: 13,
+                          color: _inkLight,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            [
+                              order.area,
+                              order.city,
+                            ].where((s) => s.isNotEmpty).join(', '),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: _inkLight,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (order.mobileNumber.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: () async {
+                              final uri = Uri(
+                                scheme: 'tel',
+                                path: order.mobileNumber,
+                              );
+                              if (await canLaunchUrl(uri)) {
+                                launchUrl(uri);
+                              }
+                            },
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.call_rounded,
+                                  size: 13,
+                                  color: _accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  order.mobileNumber,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _accent,
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              // divider spans the full card width
+              Container(height: 1, color: _border),
+
+              // ── BOTTOM HALF: order details — tinted with a mild
+              // wash of the assignment type color ──────────────────
+              Container(
+                color: typeColor.withOpacity(0.06),
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Row 1: guoru id | items count, total price
+                    Row(
                       children: [
+                        Icon(
+                          Icons.receipt_long_rounded,
+                          size: 13,
+                          color: typeColor,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            order.guoruId.isNotEmpty ? order.guoruId : '—',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: typeColor,
+                              letterSpacing: -0.1,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            _showItemsPopup(order);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _accentSoft,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.inventory_2_outlined,
+                                  size: 13,
+                                  color: _accent,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${order.displayItemsCount}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: _accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 14,
+                                  color: _accent,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Text(
-                          order.userName.isNotEmpty ? order.userName : '—',
+                          _fmtCurrency(order.displayValue),
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: _ink,
-                            letterSpacing: -0.2,
                           ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          order.guoruId.isNotEmpty ? order.guoruId : '—',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color:
-                                order.orderSource == 'Staff Order'
-                                    ? _ink
-                                    : _inkLight,
-                            fontWeight: FontWeight.w600,
-                          ),
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _assignmentTypeTag(order),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Container(height: 1, color: _border),
-              const SizedBox(height: 10),
-              // ── Mobile · area/city ────────────────────────────────────────
-              Row(
-                children: [
-                  Icon(Icons.call_outlined, size: 13, color: _accent),
-                  const SizedBox(width: 4),
-                  Text(
-                    order.mobileNumber.isNotEmpty ? order.mobileNumber : '—',
-                    style: const TextStyle(fontSize: 11.5, color: _inkLight),
-                  ),
-                  const SizedBox(width: 12),
-                  const Icon(
-                    Icons.location_on_outlined,
-                    size: 13,
-                    color: _inkLight,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      [
-                        order.area,
-                        order.city,
-                      ].where((s) => s.isNotEmpty).join(', '),
-                      style: const TextStyle(fontSize: 11.5, color: _inkLight),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Container(height: 1, color: _border),
-              const SizedBox(height: 10),
-              // ── Items · value · placed time ─────────────────────────────
-              Row(
-                children: [
-                  GestureDetector(
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      _showItemsPopup(order);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _accentSoft,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                    // Row 2: delivery date | delivery slot (noon)
+                    if (order.deliveryDate.isNotEmpty ||
+                        order.deliverySlot.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Row(
                         children: [
-                          const Icon(
-                            Icons.inventory_2_outlined,
-                            size: 13,
-                            color: _accent,
+                          Icon(
+                            Icons.local_shipping_outlined,
+                            size: 12,
+                            color: typeColor,
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '${order.displayItemsCount} items',
+                            _fmtDisplay(order.deliveryDate),
                             style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: _accent,
+                              fontSize: 11,
+                              color: _inkLight,
                             ),
                           ),
-                          const SizedBox(width: 3),
-                          const Icon(
-                            Icons.chevron_right_rounded,
-                            size: 14,
-                            color: _accent,
-                          ),
+                          if (order.deliverySlot.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: typeColor.withOpacity(0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                order.noon.isNotEmpty
+                                    ? '${order.deliverySlot} (${order.noon})'
+                                    : order.deliverySlot,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: typeColor,
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Icon(
-                    order.isReturn
-                        ? Icons.event_outlined
-                        : Icons.access_time_rounded,
-                    size: 13,
-                    color: _inkLight,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    // Live orders show the placed time; return orders don't
-                    // have a placed time, so show the bill date instead.
-                    order.isReturn
-                        ? _fmtDisplay(order.displayPlacedOnRaw)
-                        : _fmtTime(order.displayPlacedOnRaw),
-                    style: const TextStyle(fontSize: 11.5, color: _inkLight),
-                  ),
-                  const Spacer(),
-                  Text(
-                    _fmtCurrency(order.displayValue),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: _ink,
-                    ),
-                  ),
-                ],
+                    ],
+                    // Below that: edit option (only when the
+                    // reassignment window is open), plus the cluster
+                    // / rider info it edits.
+                    if (order.effectiveIsClustered || order.canReassign) ...[
+                      const SizedBox(height: 8),
+                      _clusterInfoRow(order),
+                    ],
+                  ],
+                ),
               ),
-              if (order.effectiveIsClustered) ...[
-                const SizedBox(height: 10),
-                _clusterInfoRow(order),
-              ],
             ],
           ),
         ),
@@ -1634,30 +1798,18 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
     );
   }
 
-  // ── Compact top-right identification: tick + "Routine"/"Manual" ────────
-  // Sits in the header row alongside the user name, replacing the old
-  // eligibility + assignment-type pill pair.
+  // ── Compact top-right identification: "Routine Available" only ─────────
+  // Manual-assignment orders show nothing here; routine-eligible orders
+  // show a plain green "Routine Available" label (no icon/tick).
   Widget _assignmentTypeTag(AssignmentOrder order) {
-    final isManual = order.isManualOnly;
-    final color = isManual ? _warning : _success;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          isManual ? Icons.pan_tool_alt_rounded : Icons.check_circle_rounded,
-          size: 15,
-          color: color,
-        ),
-        const SizedBox(width: 4),
-        Text(
-          isManual ? 'Manual' : 'Routine',
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w800,
-            color: color,
-          ),
-        ),
-      ],
+    if (order.isManualOnly) return const SizedBox.shrink();
+    return const Text(
+      'Routine Available',
+      style: TextStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w800,
+        color: _success,
+      ),
     );
   }
 
