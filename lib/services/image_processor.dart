@@ -123,8 +123,18 @@ class ImageProcessor {
         originalName.toLowerCase().endsWith('.jpg') ||
         originalName.toLowerCase().endsWith('.jpeg');
 
-    // Decode
-    final decoded = await compute(_decodeImage, rawBytes);
+    // Decode — the pure-Dart decoder can throw a RangeError on malformed or
+    // unusual JPEGs (e.g. truncated data, extra camera payloads). Turn that
+    // into a clear message the packer can act on instead of a raw RangeError.
+    img.Image? decoded;
+    try {
+      decoded = await compute(_decodeImage, rawBytes);
+    } catch (e) {
+      debugPrint('[ImageProcessor] Decode failed ($originalSize bytes): $e');
+      throw Exception(
+        'Could not read this photo. Please retake it or pick a different one.',
+      );
+    }
     if (decoded == null) throw Exception('Unsupported image format');
 
     final w = decoded.width;

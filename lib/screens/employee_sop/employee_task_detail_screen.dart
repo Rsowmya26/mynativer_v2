@@ -3290,17 +3290,17 @@ class _EmployeeTaskDetailScreenState extends State<EmployeeTaskDetailScreen>
               border: Border.all(color: _primary.withOpacity(0.2)),
             ),
             child: Row(
-              children: const [
-                Icon(Icons.person_rounded, size: 16, color: _primary),
-                SizedBox(width: 10),
-                Text(
+              children: [
+                const Icon(Icons.person_rounded, size: 16, color: _primary),
+                const SizedBox(width: 10),
+                const Text(
                   'Employee Reported Score',
                   style: TextStyle(fontSize: _fontSizeBase, color: _inkLight),
                 ),
-                Spacer(),
+                const Spacer(),
                 Text(
-                  '',
-                  style: TextStyle(
+                  selfScoreRaw,
+                  style: const TextStyle(
                     fontSize: _fontSizeLarge,
                     fontWeight: FontWeight.w800,
                     color: _primary,

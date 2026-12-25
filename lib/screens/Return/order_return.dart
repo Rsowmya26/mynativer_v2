@@ -100,6 +100,16 @@ class ReturnTrackingStage {
       );
 }
 
+/// Qty display rule: unit "Count" -> whole number; any other unit -> 3 decimals.
+/// No unit -> old behaviour (whole numbers without ".0", else as-is).
+/// Count: 15 -> "15" | Kg: 1.5 -> "1.500" | Ltr: 0.2506 -> "0.251"
+String _fmtQtyByUnit(double qty, String unit) {
+  final u = unit.trim();
+  if (u.toLowerCase() == 'count') return qty.toStringAsFixed(0);
+  if (u.isNotEmpty) return qty.toStringAsFixed(3);
+  return qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
+}
+
 class ReturnItem {
   final String billId;
   final String guoruId;
@@ -695,8 +705,7 @@ class _OrderReturnScreenState extends State<OrderReturnScreen>
   // Mirrors the exact same row style used on the order card itself: a qty
   // badge, product name, rate, and price — followed by a bold grand-total
   // line for the whole order.
-  String _fmtQtyDialog(double qty) =>
-      qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
+  String _fmtQtyDialog(double qty, String unit) => _fmtQtyByUnit(qty, unit);
 
   Widget _dialogItemRow(
     ReturnItem it, {
@@ -755,7 +764,7 @@ class _OrderReturnScreenState extends State<OrderReturnScreen>
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          '${_fmtQtyDialog(it.qty)}x',
+                          '${_fmtQtyDialog(it.qty, it.unitName)}x',
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w800,
@@ -1387,28 +1396,31 @@ class _OrderReturnScreenState extends State<OrderReturnScreen>
       ),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: () {
+          // Back button — plain arrow, no background card.
+          IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+            onPressed: () {
               HapticFeedback.lightImpact();
               Navigator.pop(context);
             },
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    _accent.withOpacity(0.1),
-                    _accentDeep.withOpacity(0.1),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(10),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [_accent, _accentDeep],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              child: const Icon(
-                Icons.arrow_back_rounded,
-                color: _accent,
-                size: 19,
-              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.assignment_return_rounded,
+              size: 18,
+              color: _white,
             ),
           ),
           const SizedBox(width: 10),
@@ -2446,7 +2458,8 @@ class _ReturnItemRow extends StatelessWidget {
             children: [
               _miniStat(
                 'Qty',
-                '${item.qty.toStringAsFixed(item.qty % 1 == 0 ? 0 : 2)} ${item.unitName}',
+                '${_fmtQtyByUnit(item.qty, item.unitName)} ${item.unitName}'
+                    .trim(),
               ),
               const SizedBox(width: 16),
               _miniStat('Rate', formatCurrency(item.rate)),
@@ -2744,8 +2757,7 @@ class _ReturnOrderCard extends StatelessWidget {
     return _fmtDDMMYYYY(datePart);
   }
 
-  String _fmtQty(double qty) =>
-      qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
+  String _fmtQty(double qty, String unit) => _fmtQtyByUnit(qty, unit);
 
   Widget _infoItem({
     required IconData icon,
@@ -2784,14 +2796,25 @@ class _ReturnOrderCard extends StatelessWidget {
     );
   }
 
-  Future<void> _callNumber(String number) async {
-    final uri = Uri(scheme: 'tel', path: number);
+  Future<void> _callNumber(BuildContext context, String number) async {
+    // Keep only digits and a leading '+' (removes spaces, dashes, brackets).
+    final cleaned = number.trim().replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleaned.isEmpty) return;
+
+    final uri = Uri.parse('tel:$cleaned');
+    var launched = false;
     try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri);
-      }
+      // Don't gate on canLaunchUrl(): on Android 11+ / iOS it returns false
+      // unless the manifest declares the tel scheme, even when a dialer exists.
+      launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      // Silently ignore — no dialer app available on this device.
+      launched = false;
+    }
+
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to open dialer for $cleaned')),
+      );
     }
   }
 
@@ -3041,7 +3064,8 @@ class _ReturnOrderCard extends StatelessWidget {
                           color: _accent,
                           onTap:
                               order.mobileNumber.isNotEmpty
-                                  ? () => _callNumber(order.mobileNumber)
+                                  ? () =>
+                                      _callNumber(context, order.mobileNumber)
                                   : null,
                         ),
                       ),
@@ -3202,7 +3226,7 @@ class _ReturnItemsList extends StatefulWidget {
   final String guoruId;
   final List<ReturnItem> items;
   final String Function(double) formatCurrency;
-  final String Function(double) fmtQty;
+  final String Function(double, String) fmtQty;
   final void Function(List<String> urls, int initialIndex)? onImageTap;
 
   const _ReturnItemsList({
@@ -3244,7 +3268,7 @@ class _ReturnItemsListState extends State<_ReturnItemsList> {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                '${widget.fmtQty(item.qty)}x',
+                '${widget.fmtQty(item.qty, item.unitName)}x',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,

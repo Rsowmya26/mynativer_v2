@@ -1,11 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../mixins/page_analytics_mixin.dart';
 import '../../services/api_service.dart';
 import '../../services/image_processor.dart';
-import 'SubProductsScreen.dart';
 
 // ─── Design Tokens ─────────────────────────────────────────────────────────
 const Color _kBg = Color(0xFFF5F6FA);
@@ -27,6 +28,87 @@ const Color _kGrayLight = Color(0xFFE5E7EB);
 const double _kRadius = 12.0;
 const double _kCardRadius = 16.0;
 const int _perPage = 20;
+
+// ─── Business Types ────────────────────────────────────────────────────────
+class _BusinessTypeOption {
+  final String value; // sent to / received from the API
+  final String label;
+  final String asset; // logo shown in avatars
+  final Color color;
+  const _BusinessTypeOption({
+    required this.value,
+    required this.label,
+    required this.asset,
+    required this.color,
+  });
+}
+
+const List<_BusinessTypeOption> _kBusinessTypes = [
+  _BusinessTypeOption(
+    value: 'hyviun',
+    label: 'Hyviun',
+    asset: 'assets/hyviun.png',
+    color: Color(0xFF2563EB),
+  ),
+  _BusinessTypeOption(
+    value: 'velon',
+    label: 'Velon',
+    asset: 'assets/velon.jpeg',
+    color: Color(0xFF7C3AED),
+  ),
+];
+
+_BusinessTypeOption? _businessOption(String? value) {
+  final v = (value ?? '').trim().toLowerCase();
+  for (final o in _kBusinessTypes) {
+    if (o.value == v) return o;
+  }
+  return null;
+}
+
+/// Round logo avatar for a business type (hyviun.png / velon.jpeg).
+/// Falls back to a store icon when the type is empty or unknown.
+class _BusinessAvatar extends StatelessWidget {
+  final String? businessType;
+  final double size;
+  const _BusinessAvatar({required this.businessType, this.size = 38});
+
+  @override
+  Widget build(BuildContext context) {
+    final opt = _businessOption(businessType);
+    final fallback = Container(
+      color: _kBg,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.storefront_outlined,
+        size: size * 0.5,
+        color: _kSubtext,
+      ),
+    );
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: _kWhite,
+        border: Border.all(
+          color: (opt?.color ?? _kBorder).withOpacity(0.35),
+          width: 1.2,
+        ),
+      ),
+      child: ClipOval(
+        child:
+            opt == null
+                ? fallback
+                : Image.asset(
+                  opt.asset,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => fallback,
+                ),
+      ),
+    );
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA MODELS
@@ -113,6 +195,9 @@ class _Product {
   final String? description;
   final int shelfLife;
   final String? availableDays;
+  final String businessType;
+  final bool hasVelonDetails;
+  final List<Map<String, dynamic>> velonDetails;
   final List<_Slot> slots;
   final bool isActive;
   final double currentStock;
@@ -140,6 +225,9 @@ class _Product {
     this.description,
     required this.shelfLife,
     this.availableDays,
+    this.businessType = '',
+    this.hasVelonDetails = false,
+    this.velonDetails = const [],
     this.slots = const [],
     required this.isActive,
     required this.currentStock,
@@ -167,6 +255,24 @@ class _Product {
       return [];
     }
 
+    List<Map<String, dynamic>> parseVelon(dynamic v) {
+      if (v is! List) return [];
+      return v
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+
+    final velonDetails = parseVelon(j['velon_details']);
+    final hasVelon = b(j['has_velon_details']) || velonDetails.isNotEmpty;
+    final rawType = (j['business_type']?.toString() ?? '').trim().toLowerCase();
+    // The list can return business_type = null for products that already have
+    // Velon details; those are Velon products.
+    final businessType =
+        (rawType.isNotEmpty && rawType != 'null')
+            ? rawType
+            : (hasVelon ? 'velon' : '');
+
     return _Product(
       productId: j['product_id']?.toString() ?? '',
       productName: j['product_name'] ?? '',
@@ -181,6 +287,9 @@ class _Product {
       description: j['description']?.toString(),
       shelfLife: i(j['shelf_life']),
       availableDays: j['available_days']?.toString(),
+      businessType: businessType,
+      hasVelonDetails: hasVelon,
+      velonDetails: velonDetails,
       slots: parseSlots(j['slots']),
       isActive: b(j['active']),
       currentStock: d(j['current_stock']),
@@ -268,10 +377,15 @@ class _Product {
   }
 
   String get stockStatusDisplay {
-    final status = stockStatus?.toLowerCase() ?? '';
+    final status = (stockStatus ?? '').toLowerCase().trim().replaceAll(
+      ' ',
+      '_',
+    );
     switch (status) {
       case 'in_stock':
         return 'In Stock';
+      case 'good_stock':
+        return 'Good Stock';
       case 'low_stock':
         return 'Low Stock';
       case 'out_of_stock':
@@ -284,9 +398,13 @@ class _Product {
   }
 
   Color get stockStatusColor {
-    final status = stockStatus?.toLowerCase() ?? '';
+    final status = (stockStatus ?? '').toLowerCase().trim().replaceAll(
+      ' ',
+      '_',
+    );
     switch (status) {
       case 'in_stock':
+      case 'good_stock':
         return _kSuccess;
       case 'low_stock':
         return _kWarning;
@@ -319,6 +437,429 @@ class _PaginationData {
 // ─────────────────────────────────────────────────────────────────────────────
 // SCREEN
 // ─────────────────────────────────────────────────────────────────────────────
+class _VelonIssue {
+  final int step; // sheet tab that holds the offending field
+  final String message;
+  const _VelonIssue(this.step, this.message);
+}
+
+// ─── Velon Product Details (extra fields when business_type == 'velon') ────
+/// Holds every Velon-only field. Lives in the screen state, is handed to the
+/// form sheet, and maps 1:1 to create_velon_product_details /
+/// update_velon_product_details / get_velon_product_details.
+class _VelonFormData {
+  String velonDetailId = '';
+  String productType = '';
+  bool codAvailable = false;
+  bool fatImprovement = false;
+  bool digestionSupport = false;
+  bool immunitySupport = false;
+  bool labTested = false;
+  bool technicalGuidance = false;
+
+  static const List<String> productTypes = [
+    'Feed',
+    'Supplement',
+    'Medicine',
+    'Equipment',
+  ];
+
+  static const List<String> _numericKeys = [
+    'purchase_price',
+    'gst_percentage',
+    'weight',
+  ];
+
+  static const List<String> _textKeys = [
+    'brand_name',
+    'product_sub_category',
+    'product_code',
+    'full_description',
+    'short_description',
+    'discount_percentage', // text: "10%", "On Request" ...
+    'delivery_charges', // text: "50", "Free" ...
+    'dispatch_time',
+    'estimated_delivery_time',
+    'pack_size',
+    'suitable_age_group',
+    'suitable_milk_yield_range',
+    'breed_recommendation',
+    'usage_purpose',
+    'feeding_quantity_per_day',
+    'feeding_time',
+    'transition_method',
+    'usage_duration',
+    'water_requirement',
+    'storage_instructions',
+    'important_notes',
+    'expected_result_time',
+    'milk_increase_expectation',
+    'protein_percentage',
+    'calcium_percentage',
+    'fiber_percentage',
+    'vitamins_included',
+    'minerals_included',
+    'manufacturing_date', // yyyy-MM-dd
+    'expiry_date', // yyyy-MM-dd
+    'shelf_life', // text: "24 months"
+    'batch_number',
+    'fssai_number',
+    'iso_gmp_certified',
+    'support_contact_number',
+    'whatsapp_number',
+    'support_timing',
+  ];
+
+  final Map<String, TextEditingController> t = {
+    for (final k in [..._numericKeys, ..._textKeys]) k: TextEditingController(),
+  };
+
+  final List<TextEditingController> variants = [TextEditingController()];
+  final List<TextEditingController> animals = [TextEditingController()];
+  final List<TextEditingController> benefits = [TextEditingController()];
+  final List<TextEditingController> ingredients = [TextEditingController()];
+
+  TextEditingController c(String key) => t[key]!;
+
+  String _txt(String key) => t[key]!.text.trim();
+  String? _nullable(String key) {
+    final v = _txt(key);
+    return v.isEmpty ? null : v;
+  }
+
+  double? _num(String key) => double.tryParse(_txt(key));
+
+  List<String> _clean(List<TextEditingController> l) =>
+      l.map((e) => e.text.trim()).where((e) => e.isNotEmpty).toList();
+
+  void removeRow(List<TextEditingController> list, int index) {
+    if (list.length <= 1) return;
+    final removed = list.removeAt(index);
+    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
+  }
+
+  /// Body for create_velon_product_details / update_velon_product_details.
+  Map<String, dynamic> toJson({
+    required String qsProductId,
+    required String qsProductName,
+  }) {
+    return {
+      'qs_product_id': qsProductId,
+      'qs_product_name': qsProductName,
+      'brand_name': _nullable('brand_name'),
+      'product_sub_category': _nullable('product_sub_category'),
+      'product_code': _nullable('product_code'),
+      'product_type': productType.isEmpty ? null : productType,
+      'full_description': _nullable('full_description'),
+      'short_description': _nullable('short_description'),
+      'purchase_price': _num('purchase_price'),
+      'gst_percentage': _num('gst_percentage'),
+      'discount_percentage': _nullable('discount_percentage'),
+      'dispatch_time': _nullable('dispatch_time'),
+      'estimated_delivery_time': _nullable('estimated_delivery_time'),
+      'delivery_charges': _nullable('delivery_charges'),
+      'cod_available': codAvailable ? 1 : 0,
+      'weight': _num('weight'),
+      'pack_size': _nullable('pack_size'),
+      'variants_available': _clean(variants), // always a list, never null
+      'suitable_animals': _clean(animals),
+      'suitable_age_group': _nullable('suitable_age_group'),
+      'suitable_milk_yield_range': _nullable('suitable_milk_yield_range'),
+      'breed_recommendation': _nullable('breed_recommendation'),
+      'usage_purpose': _nullable('usage_purpose'),
+      'feeding_quantity_per_day': _nullable('feeding_quantity_per_day'),
+      'feeding_time': _nullable('feeding_time'),
+      'transition_method': _nullable('transition_method'),
+      'usage_duration': _nullable('usage_duration'),
+      'water_requirement': _nullable('water_requirement'),
+      'storage_instructions': _nullable('storage_instructions'),
+      'important_notes': _nullable('important_notes'),
+      'main_benefits': _clean(benefits),
+      'expected_result_time': _nullable('expected_result_time'),
+      'milk_increase_expectation': _nullable('milk_increase_expectation'),
+      'fat_improvement': fatImprovement ? 'Yes' : null,
+      'digestion_support': digestionSupport ? 'Yes' : null,
+      'immunity_support': immunitySupport ? 'Yes' : null,
+      'protein_percentage': _nullable('protein_percentage'),
+      'calcium_percentage': _nullable('calcium_percentage'),
+      'fiber_percentage': _nullable('fiber_percentage'),
+      'vitamins_included': _nullable('vitamins_included'),
+      'minerals_included': _nullable('minerals_included'),
+      'main_ingredients': _clean(ingredients),
+      'manufacturing_date': _toIsoDate(_txt('manufacturing_date')),
+      'expiry_date': _toIsoDate(_txt('expiry_date')),
+      'shelf_life': _nullable('shelf_life'),
+      'batch_number': _nullable('batch_number'),
+      'fssai_number': _nullable('fssai_number'),
+      'iso_gmp_certified': _nullable('iso_gmp_certified'),
+      'lab_tested': labTested ? 1 : 0,
+      'support_contact_number': _nullable('support_contact_number'),
+      'whatsapp_number': _nullable('whatsapp_number'),
+      'support_timing': _nullable('support_timing'),
+      'technical_guidance_available': technicalGuidance ? 1 : 0,
+    };
+  }
+
+  // ── Validation ────────────────────────────────────────────────────────────
+  // Tab index (in the sheet) of each validated field, in tab order.
+  static const Map<String, int> _fieldStep = {
+    'brand_name': 2,
+    'product_code': 2,
+    'short_description': 2,
+    'weight': 2,
+    'purchase_price': 2,
+    'gst_percentage': 2,
+    'discount_percentage': 2,
+    'delivery_charges': 2,
+    'protein_percentage': 4,
+    'calcium_percentage': 4,
+    'fiber_percentage': 4,
+    'manufacturing_date': 4,
+    'expiry_date': 4,
+    'shelf_life': 4,
+    'batch_number': 4,
+    'fssai_number': 4,
+    'support_contact_number': 4,
+    'whatsapp_number': 4,
+  };
+
+  static const Map<String, String> _fieldLabel = {
+    'brand_name': 'Brand name',
+    'product_code': 'Product code',
+    'short_description': 'Short description',
+    'weight': 'Weight',
+    'purchase_price': 'Purchase price',
+    'gst_percentage': 'GST',
+    'discount_percentage': 'Discount',
+    'delivery_charges': 'Delivery charges',
+    'protein_percentage': 'Protein %',
+    'calcium_percentage': 'Calcium %',
+    'fiber_percentage': 'Fiber %',
+    'manufacturing_date': 'Manufacturing date',
+    'expiry_date': 'Expiry date',
+    'shelf_life': 'Shelf life',
+    'batch_number': 'Batch number',
+    'fssai_number': 'FSSAI number',
+    'support_contact_number': 'Support contact',
+    'whatsapp_number': 'WhatsApp number',
+  };
+
+  static final RegExp _mobile = RegExp(r'^[6-9]\d{9}$');
+  static final RegExp _plainNumber = RegExp(r'^\d{1,3}(\.\d{1,2})?\s*%?$');
+
+  /// Error for one field (null = valid / empty optional field).
+  String? fieldError(String key) {
+    final v = _txt(key);
+    if (v.isEmpty) return null;
+    switch (key) {
+      case 'brand_name':
+        return v.length > 100 ? 'Max 100 characters' : null;
+      case 'product_code':
+        return RegExp(r'^[A-Za-z0-9][A-Za-z0-9\-_/. ]{0,49}$').hasMatch(v)
+            ? null
+            : 'Letters, numbers, - _ / . only (max 50)';
+      case 'short_description':
+        return v.length > 255 ? 'Max 255 characters' : null;
+      case 'weight':
+        final w = double.tryParse(v);
+        if (w == null) return 'Enter a valid number';
+        if (w <= 0) return 'Must be greater than 0';
+        if (w > 100000) return 'Value is too large';
+        return null;
+      case 'purchase_price':
+        final p = double.tryParse(v);
+        if (p == null) return 'Enter a valid amount';
+        if (p < 0) return 'Cannot be negative';
+        if (p > 10000000) return 'Value is too large';
+        return null;
+      case 'gst_percentage':
+        final g = double.tryParse(v);
+        if (g == null) return 'Enter a valid number';
+        if (g < 0 || g > 100) return 'Must be between 0 and 100';
+        return null;
+      case 'discount_percentage':
+        // Free text is allowed ("On Request"), but a plain number must be a
+        // valid percentage.
+        if (RegExp(r'^\d+(\.\d+)?\s*%?$').hasMatch(v)) {
+          final d = double.tryParse(v.replaceAll('%', '').trim());
+          if (d == null || d > 100) return 'Cannot exceed 100%';
+        }
+        return v.length > 100 ? 'Max 100 characters' : null;
+      case 'delivery_charges':
+        if (RegExp(r'^\d+(\.\d+)?$').hasMatch(v) && double.parse(v) < 0) {
+          return 'Cannot be negative';
+        }
+        return v.length > 100 ? 'Max 100 characters' : null;
+      case 'protein_percentage':
+      case 'calcium_percentage':
+      case 'fiber_percentage':
+        if (!_plainNumber.hasMatch(v)) return 'Enter a number from 0 to 100';
+        final n = double.tryParse(v.replaceAll('%', '').trim());
+        if (n == null || n > 100) return 'Enter a number from 0 to 100';
+        return null;
+      case 'manufacturing_date':
+        final m = _parseDmy(v);
+        if (m == null) return 'Invalid date (use DD-MM-YYYY)';
+        if (m.isAfter(DateTime.now())) return 'Cannot be in the future';
+        return null;
+      case 'expiry_date':
+        final e = _parseDmy(v);
+        if (e == null) return 'Invalid date (use DD-MM-YYYY)';
+        final mfg = _parseDmy(_txt('manufacturing_date'));
+        if (mfg != null && e.isBefore(mfg)) {
+          return 'Must be after the manufacturing date';
+        }
+        return null;
+      case 'shelf_life':
+      case 'batch_number':
+        return v.length > 100 ? 'Max 100 characters' : null;
+      case 'fssai_number':
+        // Free text such as "Not Applicable" is allowed; a pure number must
+        // be a real 14-digit FSSAI licence number.
+        if (RegExp(r'^\d+$').hasMatch(v) && v.length != 14) {
+          return 'FSSAI number must be 14 digits';
+        }
+        return v.length > 100 ? 'Max 100 characters' : null;
+      case 'support_contact_number':
+      case 'whatsapp_number':
+        return _mobile.hasMatch(v)
+            ? null
+            : 'Enter a valid 10-digit mobile number';
+    }
+    return null;
+  }
+
+  /// First problem across ALL Velon tabs (tab order), or null when valid.
+  _VelonIssue? firstIssue() {
+    final keys =
+        _fieldStep.keys.toList()
+          ..sort((a, b) => _fieldStep[a]!.compareTo(_fieldStep[b]!));
+    for (final k in keys) {
+      final e = fieldError(k);
+      if (e != null)
+        return _VelonIssue(_fieldStep[k]!, '${_fieldLabel[k]}: $e');
+    }
+    return null;
+  }
+
+  static String _normalizePhone(String raw) {
+    var d = raw.replaceAll(RegExp(r'\D'), '');
+    if (d.length == 12 && d.startsWith('91')) d = d.substring(2);
+    if (d.length == 11 && d.startsWith('0')) d = d.substring(1);
+    return d;
+  }
+
+  void _resetList(List<TextEditingController> target, [List<String>? values]) {
+    target.clear();
+    if (values == null || values.isEmpty) {
+      target.add(TextEditingController());
+    } else {
+      target.addAll(values.map((v) => TextEditingController(text: v)));
+    }
+  }
+
+  void reset() {
+    velonDetailId = '';
+    productType = '';
+    codAvailable = false;
+    fatImprovement = false;
+    digestionSupport = false;
+    immunitySupport = false;
+    labTested = false;
+    technicalGuidance = false;
+    for (final c in t.values) {
+      c.clear();
+    }
+    _resetList(variants);
+    _resetList(animals);
+    _resetList(benefits);
+    _resetList(ingredients);
+  }
+
+  /// Fills the form from a product in get_velon_product_details.
+  void loadFrom(Map<String, dynamic> p) {
+    reset();
+
+    String str(dynamic v) {
+      if (v == null) return '';
+      final x = v.toString();
+      return x == 'null' ? '' : x;
+    }
+
+    bool flag(dynamic v) =>
+        v == true || v == 1 || v == '1' || v.toString().toLowerCase() == 'true';
+    bool yes(dynamic v) => v?.toString().trim().toLowerCase() == 'yes';
+
+    List<String> list(dynamic v) {
+      dynamic x = v;
+      if (x is String && x.trim().isNotEmpty) {
+        try {
+          x = jsonDecode(x);
+        } catch (_) {
+          x = [x];
+        }
+      }
+      if (x is! List) return [];
+      return x
+          .map((e) {
+            if (e is Map) {
+              final n = str(e['ingredient'] ?? e['name']);
+              final val = str(e['value']);
+              return val.isEmpty ? n : '$n ($val)';
+            }
+            return str(e);
+          })
+          .where((e) => e.trim().isNotEmpty)
+          .toList();
+    }
+
+    // Update vs create is decided by this id: present -> update_velon_product_details,
+    // empty -> create_velon_product_details. Accept the likely key spellings.
+    velonDetailId = str(
+      p['velon_detail_id'] ?? p['velon_details_id'] ?? p['detail_id'],
+    );
+    if (velonDetailId.isEmpty) {
+      // If an EXISTING product lands here, the API sent the id under another key.
+      debugPrint('Velon detail id missing. Keys in velon_details: ${p.keys}');
+    }
+
+    for (final k in [..._numericKeys, ..._textKeys]) {
+      var v = str(p[k]);
+      if ((k == 'manufacturing_date' || k == 'expiry_date') && v.length >= 10) {
+        v = _toDmy(v.substring(0, 10));
+      }
+      if (k == 'support_contact_number' || k == 'whatsapp_number') {
+        v = _normalizePhone(v);
+      }
+      t[k]!.text = v;
+    }
+
+    productType = str(p['product_type']);
+    codAvailable = flag(p['cod_available']);
+    fatImprovement = yes(p['fat_improvement']);
+    digestionSupport = yes(p['digestion_support']);
+    immunitySupport = yes(p['immunity_support']);
+    labTested = flag(p['lab_tested']);
+    technicalGuidance = flag(p['technical_guidance_available']);
+
+    _resetList(variants, list(p['variants_available']));
+    _resetList(animals, list(p['suitable_animals']));
+    _resetList(benefits, list(p['main_benefits']));
+    _resetList(ingredients, list(p['main_ingredients']));
+  }
+
+  void dispose() {
+    for (final c in t.values) {
+      c.dispose();
+    }
+    for (final l in [variants, animals, benefits, ingredients]) {
+      for (final c in l) {
+        c.dispose();
+      }
+    }
+  }
+}
+
 class UniversalProductCreationScreen extends StatefulWidget {
   const UniversalProductCreationScreen({super.key});
 
@@ -345,6 +886,8 @@ class _UniversalProductCreationScreenState
   String _statusFilter = 'active';
   final List<String> _shelfLifeFilters = [];
   final List<String> _stockFilters = [];
+  // Hyviun / Velon toggle in the search row (one at a time, default Hyviun)
+  final List<String> _businessTypeFilters = ['hyviun'];
   String _categoryFilter = '';
   String _categoryFilterName = '';
   String _stockSortOrder = 'default'; // 'default' | 'asc' | 'desc'
@@ -363,7 +906,7 @@ class _UniversalProductCreationScreenState
 
   // ── Product List ──────────────────────────────────────────────────────────
   List<_Product> _products = [];
-  bool _loading = false;
+  bool _loading = true;
   bool _refreshing = false;
   String? _loadError;
 
@@ -398,9 +941,18 @@ class _UniversalProductCreationScreenState
   String _selectedCategoryName = '';
   String _selectedUnitId = '';
   String _selectedUnitName = '';
+  String _selectedBusinessType = '';
   String _editingProductId = '';
-  bool _isSubmitting = false;
-  String? _formError;
+  // Velon-only extras (shown as extra tabs when business type == velon)
+  final _VelonFormData _velon = _VelonFormData();
+  // True once the Quick Store product was created/updated from the sheet, so
+  // the list refreshes even if the sheet is closed before the final save.
+  bool _qsDirty = false;
+  // The product form lives in a bottom sheet (a separate route), so a plain
+  // setState() on this screen never rebuilds it. These notifiers push error /
+  // loading state straight into the sheet.
+  final ValueNotifier<bool> _isSubmitting = ValueNotifier<bool>(false);
+  final ValueNotifier<String?> _formError = ValueNotifier<String?>(null);
 
   @override
   void initState() {
@@ -420,7 +972,80 @@ class _UniversalProductCreationScreenState
     _descriptionController.dispose();
     _toleranceController.dispose();
     _shelfLifeController.dispose();
+    _velon.dispose();
+    _isSubmitting.dispose();
+    _formError.dispose();
     super.dispose();
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // ERROR HELPERS
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /// Pulls the server's message out of an API response.
+  /// Handles: {content:{error:true,message:'...'}}, {message:'...'}, etc.
+  String _apiErrorMessage(
+    dynamic data, {
+    String fallback = 'Something went wrong',
+  }) {
+    try {
+      if (data is Map) {
+        final content = data['content'];
+        if (content is Map) {
+          final m = content['message'] ?? content['error_message'];
+          if (m is String && m.trim().isNotEmpty) return m.trim();
+        } else if (content is String && content.trim().isNotEmpty) {
+          return content.trim();
+        }
+        final m = data['message'];
+        if (m is String && m.trim().isNotEmpty) return m.trim();
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  /// True when the response is a failure (error flag set, or no content).
+  bool _isApiError(dynamic data) {
+    if (data is! Map) return true;
+    final content = data['content'];
+    if (content == null) return true;
+    if (content is Map && content['error'] == true) return true;
+    return false;
+  }
+
+  /// Converts any thrown exception into a short, user-friendly message.
+  String _friendlyError(Object e) {
+    final text = e.toString().toLowerCase();
+    if (text.contains('socketexception') ||
+        text.contains('failed host lookup') ||
+        text.contains('xmlhttprequest error') ||
+        text.contains('connection refused') ||
+        text.contains('network is unreachable')) {
+      return 'No internet connection. Please check your network and try again.';
+    }
+    if (e is TimeoutException) {
+      return 'The request timed out. Please try again.';
+    }
+    if (e is FormatException) {
+      return 'Received an unexpected response from the server.';
+    }
+    return 'Something went wrong. Please try again.';
+  }
+
+  void _showSnack(String message, {bool isError = true}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: isError ? _kDanger : _kSuccess,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -541,11 +1166,13 @@ class _UniversalProductCreationScreenState
         'page': _currentPage,
         'per_page': _perPage,
         'search_term': _searchController.text.trim(),
-        'status_filter': _statusFilter == 'all' ? null : _statusFilter,
+        'status_filter': _statusFilter, // all | active | inactive
         'shelf_life_filter':
             _shelfLifeFilters.isNotEmpty ? _shelfLifeFilters : null,
         'stock_filter': _stockFilters.isNotEmpty ? _stockFilters : null,
         'category_id': _categoryFilter.isNotEmpty ? _categoryFilter : null,
+        'business_type':
+            _businessTypeFilters.isNotEmpty ? _businessTypeFilters : null,
         'sort_filter':
             _stockSortOrder == 'default'
                 ? 'default'
@@ -628,27 +1255,33 @@ class _UniversalProductCreationScreenState
   // API: ADD/UPDATE PRODUCT
   // ─────────────────────────────────────────────────────────────────────────
 
-  Future<void> _saveProduct() async {
-    if (!_formKey.currentState!.validate()) return;
-
+  /// Validates + creates/updates the Quick Store product (the ORIGINAL
+  /// add_quick_store_product / update_quick_store_product APIs, unchanged).
+  /// On a fresh create the returned product_id is stored in
+  /// [_editingProductId], so any later call becomes an update (never a
+  /// duplicate) and Velon details can be attached to it.
+  /// Returns true on success; on failure the message is in [_formError].
+  Future<bool> _persistQsProduct() async {
     // Validate days
     final selectedDays = _getSelectedDays();
     if (selectedDays.isEmpty) {
-      setState(() => _formError = 'Please select at least one available day');
-      return;
+      _formError.value = 'Please select at least one available day';
+      return false;
+    }
+
+    if (_selectedBusinessType.isEmpty) {
+      _formError.value = 'Please select a business type';
+      return false;
     }
 
     // Validate slots
     final selectedSlots = _getSelectedSlots();
     if (selectedSlots.isEmpty) {
-      setState(() => _formError = 'Please select at least one slot');
-      return;
+      _formError.value = 'Please select at least one slot';
+      return false;
     }
 
-    setState(() {
-      _isSubmitting = true;
-      _formError = null;
-    });
+    _formError.value = null;
 
     try {
       final isEdit = _editingProductId.isNotEmpty;
@@ -673,47 +1306,171 @@ class _UniversalProductCreationScreenState
             selectedSlots
                 .map((s) => {'slot_id': s.id, 'slot_name': s.name})
                 .toList(),
+        'business_type': _selectedBusinessType,
       };
 
       if (isEdit) {
         params['product_id'] = _editingProductId;
       }
 
-      final data = await _api.callApi(requestTag: requestTag, vcon: params);
+      final data = await _api
+          .callApi(requestTag: requestTag, vcon: params)
+          .timeout(const Duration(seconds: 30));
 
-      if (data['content'] != null && data['content']['error'] != true) {
-        // Success
-        if (mounted) {
-          Navigator.pop(context); // Close modal
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                isEdit
-                    ? 'Product updated successfully!'
-                    : 'Product created successfully!',
-              ),
-              backgroundColor: _kSuccess,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
+      if (_isApiError(data)) {
+        // e.g. "Quick Store Product Already Exist!" -> shown inside the sheet
+        _formError.value = _apiErrorMessage(
+          data,
+          fallback: 'Failed to save product',
+        );
+        return false;
+      }
+
+      if (!isEdit) {
+        // Response: content.product.product_id  (e.g. "QPID_01574")
+        String newId = '';
+        final content = data['content'];
+        if (content is Map && content['product'] is Map) {
+          newId = (content['product']['product_id'] ?? '').toString();
+        }
+        _qsDirty = true;
+        if (newId.isEmpty) {
+          _formError.value =
+              'Product was created but its ID was not returned. '
+              'Please close this form and check the product list.';
+          return false;
+        }
+        _editingProductId = newId;
+      }
+      _qsDirty = true;
+      return true;
+    } catch (e) {
+      debugPrint('Save product error: $e');
+      _formError.value = _friendlyError(e);
+      return false;
+    }
+  }
+
+  /// Hyviun (and final step of the basic flow): save the QS product and close.
+  Future<void> _saveProduct() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_isSubmitting.value) return; // prevent double taps
+    _isSubmitting.value = true;
+    _formError.value = null;
+
+    try {
+      final wasEdit = _editingProductId.isNotEmpty;
+      final ok = await _persistQsProduct();
+      if (ok && mounted) {
+        _qsDirty = false;
+        Navigator.pop(context); // Close modal
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              wasEdit
+                  ? 'Product updated successfully!'
+                  : 'Product created successfully!',
             ),
+            backgroundColor: _kSuccess,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+        _loadProducts();
+      }
+    } finally {
+      _isSubmitting.value = false;
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // VELON: continue (save QS product) → load details → save details
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /// Called by "Save & Continue" on the Details tab when business type is
+  /// Velon. Creates/updates the Quick Store product first (the Velon fields
+  /// for an existing product were already filled from the list response when
+  /// the sheet opened). Returns true when the sheet may move on to the Velon tabs.
+  Future<bool> _continueVelon() async {
+    if (_isSubmitting.value) return false;
+    _isSubmitting.value = true;
+    _formError.value = null;
+    try {
+      return await _persistQsProduct();
+    } finally {
+      _isSubmitting.value = false;
+    }
+  }
+
+  /// Final Save on the last Velon tab:
+  /// create_velon_product_details (new) or update_velon_product_details
+  /// (when a velon_detail_id exists). Uses the QS product id from the
+  /// add/update_quick_store_product step.
+  Future<void> _saveVelonDetails() async {
+    if (_isSubmitting.value) return;
+    final issue = _velon.firstIssue();
+    if (issue != null) {
+      _formError.value = issue.message;
+      return;
+    }
+
+    _isSubmitting.value = true;
+    _formError.value = null;
+    try {
+      // Save the Quick Store product too, so any Basics/Details change is kept
+      // even when the user jumped straight to a Velon tab (edit mode).
+      if (!await _persistQsProduct()) return;
+
+      final isUpdate = _velon.velonDetailId.isNotEmpty;
+      debugPrint(
+        'Velon save -> ${isUpdate ? 'UPDATE' : 'CREATE'} '
+        '(product=$_editingProductId, velon_detail_id="${_velon.velonDetailId}")',
+      );
+      final params = _velon.toJson(
+        qsProductId: _editingProductId,
+        qsProductName: _productNameController.text.trim(),
+      );
+      if (isUpdate) params['velon_detail_id'] = _velon.velonDetailId;
+
+      final data = await _api
+          .callApi(
+            requestTag:
+                isUpdate
+                    ? 'update_velon_product_details'
+                    : 'create_velon_product_details',
+            vcon: params,
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (!_isApiError(data)) {
+        if (mounted) {
+          _qsDirty = false;
+          Navigator.pop(context); // Close modal
+          _showSnack(
+            _apiErrorMessage(
+              data,
+              fallback:
+                  isUpdate
+                      ? 'Velon product updated successfully!'
+                      : 'Velon product created successfully!',
+            ),
+            isError: false,
           );
           _loadProducts();
         }
       } else {
-        setState(() {
-          _formError = data['content']?['message'] ?? 'Failed to save product';
-        });
+        _formError.value = _apiErrorMessage(
+          data,
+          fallback: 'Failed to save Velon details',
+        );
       }
     } catch (e) {
-      setState(() {
-        _formError = 'An error occurred: $e';
-      });
+      debugPrint('Save velon details error: $e');
+      _formError.value = _friendlyError(e);
     } finally {
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-      }
+      _isSubmitting.value = false;
     }
   }
 
@@ -754,50 +1511,27 @@ class _UniversalProductCreationScreenState
     if (confirm != true) return;
 
     try {
-      final data = await _api.callApi(
-        requestTag: 'approve_quick_store_product',
-        vcon: {'product_id': productId},
-      );
+      final data = await _api
+          .callApi(
+            requestTag: 'approve_quick_store_product',
+            vcon: {'product_id': productId},
+          )
+          .timeout(const Duration(seconds: 30));
 
-      if (data['content'] != null && data['content']['error'] != true) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              data['content']?['message'] ?? 'Product approved successfully!',
-            ),
-            backgroundColor: _kSuccess,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
+      if (!_isApiError(data)) {
+        _showSnack(
+          _apiErrorMessage(data, fallback: 'Product approved successfully!'),
+          isError: false,
         );
         _loadProducts();
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              data['content']?['message'] ?? 'Failed to approve product',
-            ),
-            backgroundColor: _kDanger,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
+        _showSnack(
+          _apiErrorMessage(data, fallback: 'Failed to approve product'),
         );
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error: $e'),
-          backgroundColor: _kDanger,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      );
+      debugPrint('Approve product error: $e');
+      _showSnack(_friendlyError(e));
     }
   }
 
@@ -828,7 +1562,78 @@ class _UniversalProductCreationScreenState
   // MODAL OPERATIONS
   // ─────────────────────────────────────────────────────────────────────────
 
-  void _openAddModal() {
+  final GlobalKey _addFabKey = GlobalKey();
+
+  /// Small popup attached to the floating add button: pick Hyviun or Velon,
+  /// then the add form opens for that business type.
+  Future<void> _showAddTypeMenu() async {
+    final fabBox = _addFabKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlayBox =
+        Overlay.of(context).context.findRenderObject() as RenderBox;
+
+    const menuHeight = 2 * 56.0 + 1 + 16;
+    RelativeRect position;
+    if (fabBox != null) {
+      final topLeft = fabBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+      // Anchor the menu just above the button, right-aligned with it.
+      final top = topLeft.dy - menuHeight - 8;
+      position = RelativeRect.fromLTRB(
+        overlayBox.size.width,
+        top,
+        overlayBox.size.width - (topLeft.dx + fabBox.size.width),
+        overlayBox.size.height - top,
+      );
+    } else {
+      position = RelativeRect.fromLTRB(
+        overlayBox.size.width,
+        overlayBox.size.height - 200,
+        16,
+        0,
+      );
+    }
+
+    final chosen = await showMenu<String>(
+      context: context,
+      position: position,
+      color: _kWhite,
+      elevation: 8,
+      shadowColor: Colors.black26,
+      constraints: const BoxConstraints(minWidth: 180),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: _kBorder),
+      ),
+      items: [
+        for (int i = 0; i < _kBusinessTypes.length; i++) ...[
+          if (i > 0) const PopupMenuDivider(height: 1),
+          PopupMenuItem<String>(
+            value: _kBusinessTypes[i].value,
+            height: 56,
+            child: Row(
+              children: [
+                _BusinessAvatar(
+                  businessType: _kBusinessTypes[i].value,
+                  size: 32,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  '${_kBusinessTypes[i].label} Product',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: _kBusinessTypes[i].color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+    if (chosen != null && mounted) _openAddModal(chosen);
+  }
+
+  void _openAddModal(String businessType) {
     _editingProductId = '';
     _productNameController.clear();
     _displayNameController.clear();
@@ -841,7 +1646,10 @@ class _UniversalProductCreationScreenState
     _selectedCategoryName = '';
     _selectedUnitId = '';
     _selectedUnitName = '';
-    _formError = null;
+    _selectedBusinessType = businessType;
+    _velon.reset();
+    _qsDirty = false;
+    _formError.value = null;
     _selectedDays.clear();
     _selectedSlots.clear();
 
@@ -875,7 +1683,15 @@ class _UniversalProductCreationScreenState
     _selectedCategoryName = product.categoryName;
     _selectedUnitId = product.unitId;
     _selectedUnitName = product.unit;
-    _formError = null;
+    _selectedBusinessType = product.businessType;
+    // Velon details come embedded in the list response (velon_details[]),
+    // so the Velon tabs are filled straight away — no extra API call.
+    _velon.reset();
+    if (product.velonDetails.isNotEmpty) {
+      _velon.loadFrom(product.velonDetails.first);
+    }
+    _qsDirty = false;
+    _formError.value = null;
 
     // Initialize days
     const days = [
@@ -906,25 +1722,12 @@ class _UniversalProductCreationScreenState
     _showProductModal(title: 'Edit Primary Product');
   }
 
-  void _openSecProducts(_Product product) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder:
-            (_) => SubProductsScreen(
-              qsProductId: product.productId,
-              qsProductName: product.productName,
-              qsUnit: product.unit,
-              qsUnitId: product.unitId,
-              qsCategoryId: product.categoryId,
-              qsCategoryName: product.categoryName,
-              isAdmin: _isAdmin,
-            ),
-      ),
-    );
-  }
-
-  void _showProductModal({required String title}) {
+  Future<void> _showProductModal({required String title}) async {
+    // Dropdown data may still be loading (or a first call failed) - retry
+    // before opening so Category / Unit are never empty in the modal.
+    if (_modalCategories.isEmpty) await _fetchCategories();
+    if (_modalUnits.isEmpty) await _fetchUnits();
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -945,6 +1748,7 @@ class _UniversalProductCreationScreenState
             slots: _modalSlots,
             selectedCategoryId: _selectedCategoryId,
             selectedUnitId: _selectedUnitId,
+            selectedBusinessType: _selectedBusinessType,
             selectedDays: _selectedDays,
             selectedSlots: _selectedSlots,
             formError: _formError,
@@ -961,10 +1765,24 @@ class _UniversalProductCreationScreenState
                 _selectedUnitName = name;
               });
             },
+            onBusinessTypeSelected: (value) {
+              setState(() => _selectedBusinessType = value);
+            },
+            isEditing: _editingProductId.isNotEmpty,
+            velon: _velon,
+            onContinueVelon: _continueVelon,
+            onSaveVelon: _saveVelonDetails,
             onSave: _saveProduct,
             onCancel: () => Navigator.pop(context),
           ),
-    );
+    ).whenComplete(() {
+      // Sheet closed (dismissed / cancelled). If the Quick Store product was
+      // already created or updated along the way, refresh the list.
+      if (_qsDirty) {
+        _qsDirty = false;
+        if (mounted) _loadProducts(silent: true);
+      }
+    });
   }
 
   List<String> _getSelectedDays() {
@@ -1015,6 +1833,7 @@ class _UniversalProductCreationScreenState
             categoryFilterName: _categoryFilterName,
             shelfLifeFilters: List<String>.from(_shelfLifeFilters),
             stockFilters: List<String>.from(_stockFilters),
+            businessTypeFilters: List<String>.from(_businessTypeFilters),
             stockSortOrder: _stockSortOrder,
             categories: _allCategories,
           ),
@@ -1031,6 +1850,9 @@ class _UniversalProductCreationScreenState
         _stockFilters
           ..clear()
           ..addAll(result.stockFilters);
+        _businessTypeFilters
+          ..clear()
+          ..addAll(result.businessTypeFilters);
         _stockSortOrder = result.stockSortOrder;
       });
       _currentPage = 1;
@@ -1045,18 +1867,118 @@ class _UniversalProductCreationScreenState
     _statusFilter = 'active';
     _shelfLifeFilters.clear();
     _stockFilters.clear();
+    _businessTypeFilters
+      ..clear()
+      ..add('hyviun');
     _stockSortOrder = 'default';
     _currentPage = 1;
     _loadProducts();
     setState(() {});
   }
 
+  // Business type is controlled by the toggle in the search row, so the
+  // default (Hyviun only) does not count as an "active" filter.
   bool get _hasActiveFilters =>
       _categoryFilter.isNotEmpty ||
       _statusFilter != 'active' ||
       _shelfLifeFilters.isNotEmpty ||
       _stockFilters.isNotEmpty ||
+      !(_businessTypeFilters.length == 1 &&
+          _businessTypeFilters.contains('hyviun')) ||
       _stockSortOrder != 'default';
+
+  // ── Hyviun / Velon logo toggle (same as AllProductScreen) ───────────────
+  bool _isBusinessOn(String v) => _businessTypeFilters.contains(v);
+
+  void _toggleBusiness(String v) {
+    // Switch between Hyviun / Velon (one at a time).
+    if (_businessTypeFilters.length == 1 && _businessTypeFilters.first == v) {
+      return;
+    }
+    setState(() {
+      _businessTypeFilters
+        ..clear()
+        ..add(v);
+      _currentPage = 1;
+    });
+    _loadProducts();
+  }
+
+  Widget _buildBusinessToggle() {
+    return Container(
+      height: 42,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F3F9),
+        borderRadius: BorderRadius.circular(_kRadius),
+        border: Border.all(color: _kBorder),
+      ),
+      child: Row(
+        children: [
+          for (final o in _kBusinessTypes)
+            Expanded(
+              child: GestureDetector(
+                onTap: () => _toggleBusiness(o.value),
+                behavior: HitTestBehavior.opaque,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color:
+                        _isBusinessOn(o.value)
+                            ? Colors.white
+                            : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color:
+                          _isBusinessOn(o.value)
+                              ? o.color.withOpacity(0.55)
+                              : Colors.transparent,
+                      width: 1.2,
+                    ),
+                    boxShadow:
+                        _isBusinessOn(o.value)
+                            ? [
+                              BoxShadow(
+                                color: o.color.withOpacity(0.15),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ]
+                            : null,
+                  ),
+                  child: Opacity(
+                    opacity: _isBusinessOn(o.value) ? 1.0 : 0.55,
+                    child: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white,
+                        border: Border.all(color: o.color.withOpacity(0.35)),
+                      ),
+                      child: ClipOval(
+                        child: Image.asset(
+                          o.asset,
+                          fit: BoxFit.cover,
+                          errorBuilder:
+                              (_, __, ___) => Icon(
+                                Icons.storefront_outlined,
+                                size: 14,
+                                color: o.color,
+                              ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   // ─────────────────────────────────────────────────────────────────────────
   // BUILD
@@ -1067,6 +1989,15 @@ class _UniversalProductCreationScreenState
     return Scaffold(
       backgroundColor: _kBg,
       appBar: _buildAppBar(),
+      floatingActionButton: FloatingActionButton(
+        key: _addFabKey,
+        onPressed: _showAddTypeMenu,
+        backgroundColor: _kPrimary,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        tooltip: 'Add product',
+        child: const Icon(Icons.add_rounded, size: 28),
+      ),
       body: Column(
         children: [
           _buildSearchBar(),
@@ -1142,13 +2073,6 @@ class _UniversalProductCreationScreenState
         ),
         const SizedBox(width: 4),
       ],
-      IconButton(
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 36),
-        icon: const Icon(Icons.add_circle_rounded, color: _kPrimary, size: 26),
-        tooltip: 'Add product',
-        onPressed: _openAddModal,
-      ),
       const SizedBox(width: 6),
     ],
     bottom: PreferredSize(
@@ -1257,6 +2181,8 @@ class _UniversalProductCreationScreenState
             ),
           ),
         ),
+        const SizedBox(width: 8),
+        SizedBox(width: 84, child: _buildBusinessToggle()),
       ],
     ),
   );
@@ -1402,7 +2328,6 @@ class _UniversalProductCreationScreenState
                 child: _ProductCard(
                   product: _products[i],
                   isAdmin: _isAdmin,
-                  onTap: () => _openSecProducts(_products[i]),
                   onEdit: () => _openEditModal(_products[i]),
                   onShowDetails: () => _showProductDetails(_products[i]),
                   onApprove:
@@ -1464,7 +2389,6 @@ Color _categoryAccent(String categoryName) {
 class _ProductCard extends StatelessWidget {
   final _Product product;
   final bool isAdmin;
-  final VoidCallback onTap;
   final VoidCallback onEdit;
   final VoidCallback onShowDetails;
   final VoidCallback? onApprove;
@@ -1473,7 +2397,6 @@ class _ProductCard extends StatelessWidget {
   const _ProductCard({
     required this.product,
     required this.isAdmin,
-    required this.onTap,
     required this.onEdit,
     required this.onShowDetails,
     this.onApprove,
@@ -1490,10 +2413,7 @@ class _ProductCard extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
         borderRadius: BorderRadius.circular(_kCardRadius),
-        splashColor: _kPrimary.withOpacity(0.05),
-        highlightColor: _kPrimary.withOpacity(0.025),
         child: Container(
           decoration: BoxDecoration(
             color: _kCard,
@@ -1530,36 +2450,48 @@ class _ProductCard extends StatelessWidget {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          _BusinessAvatar(
+                            businessType: product.businessType,
+                            size: 38,
+                          ),
+                          const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              product.productName,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: _kInk,
-                                height: 1.2,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  product.productName,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: _kInk,
+                                    height: 1.2,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if ((product.tamilName ?? '')
+                                    .trim()
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    product.tamilName!.trim(),
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: _kSubtext,
+                                      fontStyle: FontStyle.italic,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                           const SizedBox(width: 8),
                           _StatusPill(isActive: product.isActive),
                         ],
                       ),
-                      if ((product.tamilName ?? '').trim().isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          product.tamilName!.trim(),
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: _kSubtext,
-                            fontStyle: FontStyle.italic,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
                       const SizedBox(height: 5),
                       Row(
                         children: [
@@ -1606,15 +2538,36 @@ class _ProductCard extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          const Spacer(),
-                          Text(
-                            '#${product.productId.replaceAll('QPID_', '')}',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: _kSubtext,
-                              fontWeight: FontWeight.w500,
+                          if (product.hasVelonDetails ||
+                              product.businessType == 'velon') ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message:
+                                  product.hasVelonDetails
+                                      ? 'Velon details filled'
+                                      : 'Velon details pending',
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: (product.hasVelonDetails
+                                          ? const Color(0xFF7C3AED)
+                                          : _kWarning)
+                                      .withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  product.hasVelonDetails
+                                      ? Icons.fact_check_rounded
+                                      : Icons.pending_actions_rounded,
+                                  size: 14,
+                                  color:
+                                      product.hasVelonDetails
+                                          ? const Color(0xFF7C3AED)
+                                          : _kWarning,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ],
@@ -1715,9 +2668,14 @@ class _ProductCard extends StatelessWidget {
                 // ── Footer: purchase history + actions ──
                 Container(
                   padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-                  decoration: const BoxDecoration(
-                    color: _kBg,
-                    border: Border(top: BorderSide(color: _kBorder)),
+                  decoration: BoxDecoration(
+                    // business-type shade instead of plain grey
+                    color: _typeFooterFill(product.businessType),
+                    border: Border(
+                      top: BorderSide(
+                        color: _typeFooterBorder(product.businessType),
+                      ),
+                    ),
                   ),
                   child: Row(
                     children: [
@@ -1764,14 +2722,14 @@ class _ProductCard extends StatelessWidget {
                         ),
                       _IconAction(
                         icon: Icons.edit_rounded,
-                        color: _kPrimary,
+                        color: _typeActionColors(product.businessType)[0],
                         tooltip: 'Edit product',
                         onTap: onEdit,
                       ),
                       const SizedBox(width: 8),
                       _IconAction(
                         icon: Icons.visibility_rounded,
-                        color: _kInfo,
+                        color: _typeActionColors(product.businessType)[1],
                         tooltip: 'View details',
                         onTap: onShowDetails,
                       ),
@@ -1920,6 +2878,51 @@ class _StatPod extends StatelessWidget {
   }
 }
 
+/// Footer-row shade by business type — same brand colours and tint idea as
+/// the Stock Approval card (Hyviun = blue, Velon = amber).
+/// Unknown / empty type falls back to the old grey [_kBg].
+const Color _kHyviunShade = Color(0xFF2563EB);
+const Color _kVelonShade = Color(0xFFD97706);
+
+Color? _typeBaseColor(String? businessType) {
+  switch ((businessType ?? '').trim().toLowerCase()) {
+    case 'hyviun':
+      return _kHyviunShade;
+    case 'velon':
+      return _kVelonShade;
+    default:
+      return null;
+  }
+}
+
+/// Background fill of the card's last (footer) row.
+/// ~10% brand colour over white (raise/lower 0.10 to tune the shade).
+Color _typeFooterFill(String? businessType) {
+  final base = _typeBaseColor(businessType);
+  return base == null
+      ? _kBg
+      : Color.alphaBlend(base.withOpacity(0.10), Colors.white);
+}
+
+/// Divider line above the footer row, in the same brand colour (~25%).
+Color _typeFooterBorder(String? businessType) {
+  final base = _typeBaseColor(businessType);
+  return base == null ? _kBorder : base.withOpacity(0.25);
+}
+
+/// Edit / view icon colours by business type (matches the home bottom nav):
+/// Hyviun → slate blue, Velon → amber. Unknown types keep the old blues.
+List<Color> _typeActionColors(String? businessType) {
+  switch ((businessType ?? '').trim().toLowerCase()) {
+    case 'velon':
+      return const [Color(0xFFE08A1E), Color(0xFFF2A93B)];
+    case 'hyviun':
+      return const [Color(0xFF3F63D8), Color(0xFF5C80F0)];
+    default:
+      return const [_kPrimary, _kInfo];
+  }
+}
+
 class _IconAction extends StatelessWidget {
   final IconData icon;
   final Color color;
@@ -1963,6 +2966,7 @@ class _FilterResult {
   final String categoryFilterName;
   final List<String> shelfLifeFilters;
   final List<String> stockFilters;
+  final List<String> businessTypeFilters;
   final String stockSortOrder;
 
   _FilterResult({
@@ -1971,6 +2975,7 @@ class _FilterResult {
     required this.categoryFilterName,
     required this.shelfLifeFilters,
     required this.stockFilters,
+    required this.businessTypeFilters,
     required this.stockSortOrder,
   });
 }
@@ -1981,6 +2986,7 @@ class _FilterSheet extends StatefulWidget {
   final String categoryFilterName;
   final List<String> shelfLifeFilters;
   final List<String> stockFilters;
+  final List<String> businessTypeFilters;
   final String stockSortOrder;
   final List<_Category> categories;
 
@@ -1990,6 +2996,7 @@ class _FilterSheet extends StatefulWidget {
     required this.categoryFilterName,
     required this.shelfLifeFilters,
     required this.stockFilters,
+    required this.businessTypeFilters,
     required this.stockSortOrder,
     required this.categories,
   });
@@ -2005,6 +3012,7 @@ class _FilterSheetState extends State<_FilterSheet> {
   late String _categoryFilterName;
   late List<String> _shelfLifeFilters;
   late List<String> _stockFilters;
+  late List<String> _businessTypeFilters;
   late String _stockSortOrder;
 
   final TextEditingController _categoryController = TextEditingController();
@@ -2020,6 +3028,7 @@ class _FilterSheetState extends State<_FilterSheet> {
     _categoryFilterName = widget.categoryFilterName;
     _shelfLifeFilters = List<String>.from(widget.shelfLifeFilters);
     _stockFilters = List<String>.from(widget.stockFilters);
+    _businessTypeFilters = List<String>.from(widget.businessTypeFilters);
     _stockSortOrder = widget.stockSortOrder;
     _categoryController.text = widget.categoryFilterName;
   }
@@ -2154,6 +3163,7 @@ class _FilterSheetState extends State<_FilterSheet> {
         categoryFilterName: _categoryFilterName,
         shelfLifeFilters: _shelfLifeFilters,
         stockFilters: _stockFilters,
+        businessTypeFilters: _businessTypeFilters,
         stockSortOrder: _stockSortOrder,
       ),
     );
@@ -2615,18 +3625,125 @@ class _FilterSheetState extends State<_FilterSheet> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _ProductDetailSheet extends StatelessWidget {
+// ─────────────────────────────────────────────────────────────────────────────
+// PRODUCT INFO CARD  (tabbed + card based)
+// Tabs: Overview · Stock · (Velon only) Pricing · Usage · Nutrition · Quality
+// ─────────────────────────────────────────────────────────────────────────────
+class _DetailTabDef {
+  final String label;
+  final IconData icon;
+  final List<Widget> Function() build;
+  const _DetailTabDef(this.label, this.icon, this.build);
+}
+
+class _ProductDetailSheet extends StatefulWidget {
   final _Product product;
 
   const _ProductDetailSheet({required this.product});
 
   @override
+  State<_ProductDetailSheet> createState() => _ProductDetailSheetState();
+}
+
+class _ProductDetailSheetState extends State<_ProductDetailSheet> {
+  int _tab = 0;
+
+  _Product get product => widget.product;
+
+  // ── Velon data helpers ────────────────────────────────────────────────────
+  bool get _isVelon =>
+      product.businessType == 'velon' || product.hasVelonDetails;
+
+  Map<String, dynamic>? get _vd =>
+      product.velonDetails.isNotEmpty ? product.velonDetails.first : null;
+
+  String _vs(String key) {
+    final v = _vd?[key];
+    return v == null ? '' : v.toString().trim();
+  }
+
+  List<String> _vl(String key) {
+    final v = _vd?[key];
+    if (v is List) {
+      return v
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    if (v is String && v.trim().isNotEmpty) {
+      return v
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    return const [];
+  }
+
+  bool? _vb(String key) {
+    final r = _vs(key).toLowerCase();
+    if (r.isEmpty) return null;
+    return r == '1' || r == 'true' || r == 'yes';
+  }
+
+  String _fmtV(
+    String key, {
+    String prefix = '',
+    String suffix = '',
+    bool date = false,
+  }) {
+    final v = _vs(key);
+    if (v.isEmpty) return '';
+    return '$prefix${date ? _toDmy(v) : v}$suffix';
+  }
+
+  /// Tile that is skipped (empty list) when the value is empty.
+  List<Widget> _vt(
+    IconData icon,
+    String label,
+    String key,
+    Color color, {
+    String prefix = '',
+    String suffix = '',
+    bool date = false,
+  }) {
+    final v = _fmtV(key, prefix: prefix, suffix: suffix, date: date);
+    if (v.isEmpty) return const [];
+    return [_tile(icon, label, v, color)];
+  }
+
+  List<Widget> _vk(
+    String label,
+    String key, {
+    String prefix = '',
+    String suffix = '',
+    bool date = false,
+  }) {
+    final v = _fmtV(key, prefix: prefix, suffix: suffix, date: date);
+    if (v.isEmpty) return const [];
+    return [_kv(label, v)];
+  }
+
+  // ── Build ─────────────────────────────────────────────────────────────────
+  List<_DetailTabDef> _tabs() => [
+    _DetailTabDef('Overview', Icons.info_outline_rounded, _overviewTab),
+    _DetailTabDef('Stock', Icons.inventory_2_rounded, _stockTab),
+    if (_isVelon && _vd == null)
+      _DetailTabDef('Velon', Icons.storefront_rounded, _velonPendingTab),
+    if (_vd != null) ...[
+      _DetailTabDef('Pricing', Icons.sell_rounded, _pricingTab),
+      _DetailTabDef('Usage', Icons.pets_rounded, _usageTab),
+      _DetailTabDef('Nutrition', Icons.science_rounded, _nutritionTab),
+      _DetailTabDef('Quality', Icons.verified_rounded, _qualityTab),
+    ],
+  ];
+
+  @override
   Widget build(BuildContext context) {
     final accent = _categoryAccent(product.categoryName);
-    final bandLower = (product.shelfLifeBand ?? '').toLowerCase();
-    final showRiskBanner =
-        product.isWastageRisk || bandLower.contains('lapsed');
     final bottomInset = MediaQuery.of(context).padding.bottom;
+    final tabs = _tabs();
+    if (_tab >= tabs.length) _tab = 0;
 
     return DraggableScrollableSheet(
       initialChildSize: 0.82,
@@ -2654,7 +3771,7 @@ class _ProductDetailSheet extends StatelessWidget {
               ),
               const SizedBox(height: 6),
 
-              // ── Sticky header: title + close button ──
+              // ── Header ──
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 6, 12, 12),
                 child: Row(
@@ -2680,24 +3797,8 @@ class _ProductDetailSheet extends StatelessWidget {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               _StatusPill(isActive: product.isActive),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: accent.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  product.categoryName,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: accent,
-                                  ),
-                                ),
-                              ),
+                              _pill(product.categoryName, accent),
+                              if (_isVelon) _pill('Velon', _kPrimary),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 8,
@@ -2727,171 +3828,88 @@ class _ProductDetailSheet extends StatelessWidget {
                   ],
                 ),
               ),
-              const Divider(height: 1, color: _kBorder),
 
-              // ── Scrollable body ──
-              Expanded(
-                child: ListView(
-                  controller: scrollController,
-                  padding: EdgeInsets.fromLTRB(20, 16, 20, 24 + bottomInset),
-                  children: [
-                    if (showRiskBanner) ...[
-                      _riskBanner(),
-                      const SizedBox(height: 16),
-                    ],
-
-                    // Quick stats
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _kBg,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: _kBorder),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: _StatPod(
-                              icon: Icons.inventory_2_rounded,
-                              label: 'Stock',
-                              value: _formatQty(product.currentStock),
-                              valueColor:
-                                  product.currentStock == 0 ? _kDanger : _kInk,
-                              chipLabel: product.stockStatusDisplay,
-                              chipColor: product.stockStatusColor,
+              // ── Tab pills ──
+              SizedBox(
+                height: 38,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  itemCount: tabs.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final sel = i == _tab;
+                    return GestureDetector(
+                      onTap: () {
+                        if (i == _tab) return;
+                        setState(() => _tab = i);
+                        if (scrollController.hasClients) {
+                          scrollController.jumpTo(0);
+                        }
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: sel ? _kPrimary : _kBg,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: sel ? _kPrimary : _kBorder),
+                          boxShadow:
+                              sel
+                                  ? [
+                                    BoxShadow(
+                                      color: _kPrimary.withOpacity(0.25),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ]
+                                  : null,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              tabs[i].icon,
+                              size: 14,
+                              color: sel ? Colors.white : _kSubtext,
                             ),
-                          ),
-                          Container(
-                            width: 1,
-                            height: 46,
-                            color: _kBorder,
-                            margin: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          Expanded(
-                            child: _StatPod(
-                              icon: Icons.schedule_rounded,
-                              label: 'Shelf life',
-                              value: product.shelfLifeDisplay,
-                              valueColor: product.shelfLifeColor,
-                              valueFontSize: 12,
-                              chipLabel: product.shelfLifeBandDisplay,
-                              chipColor: product.shelfLifeBandColor,
-                            ),
-                          ),
-                          if (product.lastMonthSales != null) ...[
-                            Container(
-                              width: 1,
-                              height: 46,
-                              color: _kBorder,
-                              margin: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                            ),
-                            Expanded(
-                              child: _StatPod(
-                                icon: Icons.trending_up_rounded,
-                                label: 'Last month',
-                                value:
-                                    '${_formatQty(product.lastMonthSales!)} ${product.unit}',
-                                valueColor: _kInk,
+                            const SizedBox(width: 6),
+                            Text(
+                              tabs[i].label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: sel ? Colors.white : _kSubtext,
                               ),
                             ),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 18),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: _kBorder),
 
-                    _detailSection(
-                      Icons.info_outline_rounded,
-                      'Basic Information',
-                      [
-                        _detailRow('Product Name', product.productName),
-                        _detailRow('Display Name', product.displayName),
-                        if ((product.tamilName ?? '').trim().isNotEmpty)
-                          _detailRow('Tamil Name', product.tamilName!.trim()),
-                        if ((product.aliasName ?? '').trim().isNotEmpty)
-                          _detailRow('Alias Name', product.aliasName!.trim()),
-                        if ((product.description ?? '').trim().isNotEmpty)
-                          _detailRow(
-                            'Description',
-                            product.description!.trim(),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    _detailSection(Icons.category_rounded, 'Category & Unit', [
-                      _detailRow('Category', product.categoryName),
-                      _detailRow('Unit', product.unit),
-                      _detailRow(
-                        'Tolerance',
-                        '${product.tolerancePercentage.toStringAsFixed(2)}%',
+              // ── Tab content ──
+              Expanded(
+                child: Container(
+                  color: _kBg,
+                  child: ListView(
+                    controller: scrollController,
+                    padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + bottomInset),
+                    children: [
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: Column(
+                          key: ValueKey(_tab),
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: tabs[_tab].build(),
+                        ),
                       ),
-                      _detailRow('Shelf Life', '${product.shelfLife} days'),
-                    ]),
-                    const SizedBox(height: 14),
-
-                    _detailSection(
-                      Icons.inventory_2_rounded,
-                      'Stock & Shelf Life',
-                      [
-                        _detailRow(
-                          'Current Stock',
-                          _formatQty(product.currentStock),
-                        ),
-                        _detailRow(
-                          'Stock Status',
-                          product.stockStatusDisplay,
-                          color: product.stockStatusColor,
-                        ),
-                        _detailRow(
-                          'Remaining Days',
-                          product.shelfLifeDisplay,
-                          color: product.shelfLifeColor,
-                        ),
-                        if (product.shelfLifeEndDate != null)
-                          _detailRow('End Date', product.shelfLifeEndDate!),
-                        _detailRow(
-                          'Shelf Life Band',
-                          product.shelfLifeBandDisplay,
-                          color: product.shelfLifeBandColor,
-                        ),
-                        _detailRow(
-                          'Wastage Risk',
-                          product.isWastageRisk ? 'Yes' : 'No',
-                          color: product.isWastageRisk ? _kDanger : _kSuccess,
-                        ),
-                        if (product.lastMonthSales != null)
-                          _detailRow(
-                            'Last Month Sales',
-                            product.lastMonthSales!.toStringAsFixed(3),
-                          ),
-                        if (product.latestPurchaseDate != null)
-                          _detailRow(
-                            'Latest Purchase',
-                            _formatDate(product.latestPurchaseDate!),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-
-                    if ((product.availableDays ?? '').trim().isNotEmpty ||
-                        product.slots.isNotEmpty)
-                      ..._availabilitySection(),
-
-                    _detailSection(Icons.history_rounded, 'Timestamps', [
-                      if (product.createdAt != null)
-                        _detailRow('Created At', product.createdAt!),
-                      if (product.updatedAt != null)
-                        _detailRow('Last Updated', product.updatedAt!),
-                    ]),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -2901,12 +3919,974 @@ class _ProductDetailSheet extends StatelessWidget {
     );
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TABS
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  // ── Overview ──────────────────────────────────────────────────────────────
+  List<Widget> _overviewTab() {
+    final showRisk =
+        product.isWastageRisk ||
+        (product.shelfLifeBand ?? '').toLowerCase().contains('lapsed');
+    final tamil = (product.tamilName ?? '').trim();
+    final alias = (product.aliasName ?? '').trim();
+    final desc = (product.description ?? '').trim();
+    final accent = _categoryAccent(product.categoryName);
+
+    return [
+      if (showRisk) ...[_riskBanner(), const SizedBox(height: 12)],
+
+      _card(Icons.badge_rounded, 'Basic Info', [
+        _kvList([
+          _kv('Product Name', product.productName),
+          _kv('Display Name', product.displayName),
+          if (tamil.isNotEmpty) _kv('Tamil Name', tamil),
+          if (alias.isNotEmpty) _kv('Alias Name', alias),
+          if (desc.isNotEmpty) _kv('Description', desc),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+
+      _grid([
+        _tile(Icons.category_rounded, 'Category', product.categoryName, accent),
+        _tile(Icons.straighten_rounded, 'Unit', product.unit, _kInfo),
+        _tile(
+          Icons.tune_rounded,
+          'Tolerance',
+          '${product.tolerancePercentage.toStringAsFixed(2)}%',
+          _kWarning,
+        ),
+        _tile(
+          Icons.hourglass_bottom_rounded,
+          'Shelf Life',
+          '${product.shelfLife} days',
+          _kSuccess,
+        ),
+      ]),
+      const SizedBox(height: 12),
+
+      if ((product.availableDays ?? '').trim().isNotEmpty ||
+          product.slots.isNotEmpty) ...[
+        _availabilityCard(),
+        const SizedBox(height: 12),
+      ],
+
+      _grid([
+        if (product.createdAt != null)
+          _tile(
+            Icons.add_circle_outline_rounded,
+            'Created',
+            product.createdAt!,
+            _kGray,
+          ),
+        if (product.updatedAt != null)
+          _tile(
+            Icons.update_rounded,
+            'Last Updated',
+            product.updatedAt!,
+            _kGray,
+          ),
+      ]),
+    ];
+  }
+
+  // ── Stock ─────────────────────────────────────────────────────────────────
+  List<Widget> _stockTab() {
+    final rem = product.remainingShelfLife;
+    final double? progress =
+        (rem != null && product.shelfLife > 0)
+            ? (1 - rem / product.shelfLife).clamp(0.0, 1.0).toDouble()
+            : null;
+    final showRisk =
+        product.isWastageRisk ||
+        (product.shelfLifeBand ?? '').toLowerCase().contains('lapsed');
+    final stockColor =
+        product.currentStock == 0 ? _kDanger : product.stockStatusColor;
+
+    return [
+      if (showRisk) ...[_riskBanner(), const SizedBox(height: 12)],
+
+      // stock hero
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              stockColor.withOpacity(0.14),
+              stockColor.withOpacity(0.04),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(_kCardRadius),
+          border: Border.all(color: stockColor.withOpacity(0.2)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: stockColor.withOpacity(0.15),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.inventory_2_rounded, color: stockColor),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Current Stock',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: _kSubtext,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${_formatQty(product.currentStock)} ${product.unit}',
+                      style: TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: stockColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _pill(product.stockStatusDisplay, stockColor),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+
+      // shelf-life progress
+      _card(Icons.hourglass_bottom_rounded, 'Shelf Life', [
+        if (progress == null)
+          const Text(
+            'No shelf-life tracking yet — stock has not been purchased.',
+            style: TextStyle(fontSize: 12, color: _kSubtext, height: 1.4),
+          )
+        else ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                product.shelfLifeDisplay,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: product.shelfLifeColor,
+                ),
+              ),
+              _pill(product.shelfLifeBandDisplay, product.shelfLifeBandColor),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: progress),
+              duration: const Duration(milliseconds: 700),
+              builder:
+                  (_, v, __) => LinearProgressIndicator(
+                    value: v,
+                    minHeight: 10,
+                    backgroundColor: _kGrayLight,
+                    valueColor: AlwaysStoppedAnimation(product.shelfLifeColor),
+                  ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${(progress * 100).round()}% consumed',
+                style: const TextStyle(fontSize: 10.5, color: _kSubtext),
+              ),
+              Text(
+                '${product.shelfLife} days total',
+                style: const TextStyle(fontSize: 10.5, color: _kSubtext),
+              ),
+            ],
+          ),
+        ],
+      ]),
+      const SizedBox(height: 12),
+
+      _grid([
+        _tile(
+          Icons.warning_amber_rounded,
+          'Wastage Risk',
+          product.isWastageRisk ? 'Yes' : 'No',
+          product.isWastageRisk ? _kDanger : _kSuccess,
+        ),
+        if (product.lastMonthSales != null)
+          _tile(
+            Icons.trending_up_rounded,
+            'Last Month Sales',
+            '${_formatQty(product.lastMonthSales!)} ${product.unit}',
+            _kInfo,
+          ),
+        if (product.latestPurchaseDate != null)
+          _tile(
+            Icons.shopping_cart_rounded,
+            'Latest Purchase',
+            _formatDate(product.latestPurchaseDate!),
+            _kPrimary,
+          ),
+        if (product.shelfLifeEndDate != null)
+          _tile(
+            Icons.event_busy_rounded,
+            'Shelf Life Ends',
+            _formatDate(product.shelfLifeEndDate!),
+            _kWarning,
+          ),
+      ]),
+    ];
+  }
+
+  // ── Velon pending ─────────────────────────────────────────────────────────
+  List<Widget> _velonPendingTab() => [
+    Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+      decoration: _cardDeco(),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: _kWarning.withOpacity(0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.hourglass_empty_rounded,
+              color: _kWarning,
+              size: 28,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Velon details pending',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: _kInk,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Edit this product and fill the Velon tabs to see pricing, usage, nutrition and quality info here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: _kSubtext, height: 1.4),
+          ),
+        ],
+      ),
+    ),
+  ];
+
+  // ── Velon · Pricing ───────────────────────────────────────────────────────
+  List<Widget> _pricingTab() {
+    final brand = _vs('brand_name');
+    final type = _vs('product_type');
+    final sub = _vs('product_sub_category');
+    final price = _fmtV('purchase_price', prefix: '₹');
+    final gst = _fmtV('gst_percentage', suffix: '%');
+    final disc = _fmtV('discount_percentage', suffix: '%');
+    final cod = _vb('cod_available');
+
+    Widget glass(String t) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.2),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        t,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+    );
+
+    return [
+      // price hero
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [_kPrimary, _kPrimaryDark],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: _kPrimary.withOpacity(0.3),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.storefront_rounded,
+                  size: 14,
+                  color: Colors.white70,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    [brand, sub].where((e) => e.isNotEmpty).join(' · '),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Purchase Price',
+              style: TextStyle(fontSize: 11, color: Colors.white70),
+            ),
+            Text(
+              price.isEmpty ? '—' : price,
+              style: const TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (gst.isNotEmpty) glass('GST $gst'),
+                if (disc.isNotEmpty) glass('Discount $disc'),
+                if (type.isNotEmpty) glass(type),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+
+      _card(Icons.local_shipping_rounded, 'Delivery', [
+        _kvList([
+          ..._vk('Dispatch Time', 'dispatch_time'),
+          ..._vk('Estimated Delivery', 'estimated_delivery_time'),
+          ..._vk('Delivery Charges', 'delivery_charges', prefix: '₹'),
+          if (cod != null)
+            _kv(
+              'Cash on Delivery',
+              cod ? 'Available' : 'Not available',
+              color: cod ? _kSuccess : _kSubtext,
+            ),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.inventory_rounded, 'Pack & Variants', [
+        _grid([
+          ..._vt(
+            Icons.scale_rounded,
+            'Weight',
+            'weight',
+            _kPrimary,
+            suffix: ' kg',
+          ),
+          ..._vt(Icons.all_inbox_rounded, 'Pack Size', 'pack_size', _kInfo),
+        ]),
+        if (_vl('variants_available').isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _label('Variants Available'),
+          const SizedBox(height: 8),
+          _chips(_vl('variants_available'), _kPrimary),
+        ],
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.description_rounded, 'Description', [
+        _kvList([
+          ..._vk('Product Code', 'product_code'),
+          ..._vk('Short Description', 'short_description'),
+          ..._vk('Full Description', 'full_description'),
+        ]),
+      ]),
+    ];
+  }
+
+  // ── Velon · Usage ─────────────────────────────────────────────────────────
+  List<Widget> _usageTab() {
+    final animals = _vl('suitable_animals');
+    return [
+      _card(Icons.pets_rounded, 'Suitable For', [
+        if (animals.isNotEmpty) ...[
+          _chips(animals, _kSuccess),
+          const SizedBox(height: 8),
+        ],
+        _kvList([
+          ..._vk('Age Group', 'suitable_age_group'),
+          ..._vk('Milk Yield Range', 'suitable_milk_yield_range'),
+          ..._vk('Breed Recommendation', 'breed_recommendation'),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.restaurant_rounded, 'Feeding Plan', [
+        _kvList([
+          ..._vk('Quantity / Day', 'feeding_quantity_per_day'),
+          ..._vk('Feeding Time', 'feeding_time'),
+          ..._vk('Usage Duration', 'usage_duration'),
+          ..._vk('Water Requirement', 'water_requirement'),
+          ..._vk('Transition Method', 'transition_method'),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.menu_book_rounded, 'Instructions', [
+        _kvList([
+          ..._vk('Usage Purpose', 'usage_purpose'),
+          ..._vk('Storage Instructions', 'storage_instructions'),
+          ..._vk('Important Notes', 'important_notes'),
+        ]),
+      ]),
+    ];
+  }
+
+  // ── Velon · Nutrition ─────────────────────────────────────────────────────
+  List<Widget> _nutritionTab() {
+    final rings = <Widget>[
+      if (_vs('protein_percentage').isNotEmpty)
+        _ring('Protein', _vs('protein_percentage'), _kPrimary),
+      if (_vs('calcium_percentage').isNotEmpty)
+        _ring('Calcium', _vs('calcium_percentage'), _kSuccess),
+      if (_vs('fiber_percentage').isNotEmpty)
+        _ring('Fiber', _vs('fiber_percentage'), _kWarning),
+    ];
+    final fat = _vb('fat_improvement');
+    final dig = _vb('digestion_support');
+    final imm = _vb('immunity_support');
+
+    return [
+      if (rings.isNotEmpty) ...[
+        _card(Icons.pie_chart_rounded, 'Nutrition', [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: rings,
+          ),
+        ]),
+        const SizedBox(height: 12),
+      ],
+
+      _card(Icons.favorite_rounded, 'Benefits', [
+        if (_vl('main_benefits').isNotEmpty) ...[
+          _chips(_vl('main_benefits'), _kSuccess),
+          const SizedBox(height: 12),
+        ],
+        if (fat != null || dig != null || imm != null)
+          Row(
+            children: [
+              if (fat != null)
+                Expanded(child: _feature('Fat', fat, Icons.opacity_rounded)),
+              if (fat != null && (dig != null || imm != null))
+                const SizedBox(width: 8),
+              if (dig != null)
+                Expanded(child: _feature('Digestion', dig, Icons.spa_rounded)),
+              if (dig != null && imm != null) const SizedBox(width: 8),
+              if (imm != null)
+                Expanded(
+                  child: _feature('Immunity', imm, Icons.shield_rounded),
+                ),
+            ],
+          ),
+        if (_vs('expected_result_time').isNotEmpty ||
+            _vs('milk_increase_expectation').isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _grid([
+            ..._vt(
+              Icons.timelapse_rounded,
+              'Result Time',
+              'expected_result_time',
+              _kInfo,
+            ),
+            ..._vt(
+              Icons.trending_up_rounded,
+              'Milk Increase',
+              'milk_increase_expectation',
+              _kSuccess,
+            ),
+          ]),
+        ],
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.biotech_rounded, 'Composition', [
+        _grid([
+          ..._vt(
+            Icons.medication_liquid_rounded,
+            'Vitamins',
+            'vitamins_included',
+            _kWarning,
+          ),
+          ..._vt(
+            Icons.diamond_rounded,
+            'Minerals',
+            'minerals_included',
+            _kInfo,
+          ),
+        ]),
+        if (_vl('main_ingredients').isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _label('Main Ingredients'),
+          const SizedBox(height: 8),
+          _chips(_vl('main_ingredients'), _kWarning),
+        ],
+      ]),
+    ];
+  }
+
+  // ── Velon · Quality & Support ─────────────────────────────────────────────
+  List<Widget> _qualityTab() {
+    final lab = _vb('lab_tested');
+    final tech = _vb('technical_guidance_available');
+
+    return [
+      _card(Icons.factory_rounded, 'Batch & Dates', [
+        _kvList([
+          ..._vk('Batch Number', 'batch_number'),
+          ..._vk('Manufacturing Date', 'manufacturing_date', date: true),
+          ..._vk('Expiry Date', 'expiry_date', date: true),
+          ..._vk('Shelf Life', 'shelf_life', suffix: ' days'),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.workspace_premium_rounded, 'Certifications', [
+        _kvList([
+          ..._vk('FSSAI Number', 'fssai_number'),
+          ..._vk('ISO / GMP Certified', 'iso_gmp_certified'),
+          if (lab != null)
+            _kv(
+              'Lab Tested',
+              lab ? 'Yes' : 'No',
+              color: lab ? _kSuccess : _kSubtext,
+            ),
+          if (tech != null)
+            _kv(
+              'Technical Guidance',
+              tech ? 'Available' : 'Not available',
+              color: tech ? _kSuccess : _kSubtext,
+            ),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+
+      _card(Icons.support_agent_rounded, 'Support', [
+        _kvList([
+          ..._vk('Contact Number', 'support_contact_number'),
+          ..._vk('WhatsApp Number', 'whatsapp_number'),
+          ..._vk('Support Timing', 'support_timing'),
+        ]),
+      ]),
+    ];
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // SMALL UI PIECES
+  // ═══════════════════════════════════════════════════════════════════════════
+  BoxDecoration _cardDeco() => BoxDecoration(
+    color: _kWhite,
+    borderRadius: BorderRadius.circular(_kCardRadius),
+    border: Border.all(color: _kBorder),
+    boxShadow: [
+      BoxShadow(
+        color: Colors.black.withOpacity(0.04),
+        blurRadius: 10,
+        offset: const Offset(0, 3),
+      ),
+    ],
+  );
+
+  /// White rounded card with an icon + title header.
+  Widget _card(IconData icon, String title, List<Widget> children) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: _cardDeco(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: _kPrimary.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 15, color: _kPrimary),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: _kInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _label(String t) => Text(
+    t,
+    style: const TextStyle(
+      fontSize: 11,
+      color: _kSubtext,
+      fontWeight: FontWeight.w600,
+    ),
+  );
+
+  Widget _pill(String text, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.12),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 10.5,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
+    ),
+  );
+
+  /// Label : value row (used inside cards).
+  Widget _kv(String label, String value, {Color? color}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 9),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 4,
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12,
+              color: _kSubtext,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 6,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: color ?? _kInk,
+              height: 1.35,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _kvList(List<Widget> rows) {
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Column(
+      children: [
+        for (int i = 0; i < rows.length; i++) ...[
+          rows[i],
+          if (i != rows.length - 1) const Divider(height: 1, color: _kBorder),
+        ],
+      ],
+    );
+  }
+
+  /// Small tinted tile: icon + label on top, value below.
+  Widget _tile(IconData icon, String label, String value, Color color) =>
+      Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withOpacity(0.16)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, size: 12, color: color),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: _kSubtext,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: _kInk,
+                height: 1.25,
+              ),
+            ),
+          ],
+        ),
+      );
+
+  /// Two tiles per row, equal height.
+  Widget _grid(List<Widget> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    final rows = <Widget>[];
+    for (int i = 0; i < tiles.length; i += 2) {
+      rows.add(
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: tiles[i]),
+              const SizedBox(width: 8),
+              Expanded(
+                child:
+                    i + 1 < tiles.length
+                        ? tiles[i + 1]
+                        : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (i + 2 < tiles.length) rows.add(const SizedBox(height: 8));
+    }
+    return Column(children: rows);
+  }
+
+  Widget _chips(List<String> items, Color color) => Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    children:
+        items
+            .map(
+              (t) => Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.09),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: color.withOpacity(0.22)),
+                ),
+                child: Text(
+                  t,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                ),
+              ),
+            )
+            .toList(),
+  );
+
+  /// Text block with a coloured left accent bar.
+  Widget _note(IconData icon, String title, String text, Color color) =>
+      ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          width: double.infinity,
+          color: color.withOpacity(0.07),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(width: 4, color: color),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(icon, size: 14, color: color),
+                            const SizedBox(width: 6),
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: color,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          text,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: _kInk,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  /// Animated circular meter for a percentage.
+  Widget _ring(String label, String raw, Color color) {
+    final pct = double.tryParse(raw) ?? 0;
+    final frac = (pct / 100).clamp(0.0, 1.0).toDouble();
+    return Column(
+      children: [
+        SizedBox(
+          width: 64,
+          height: 64,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: frac),
+            duration: const Duration(milliseconds: 800),
+            builder:
+                (_, v, __) => Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox(
+                      width: 64,
+                      height: 64,
+                      child: CircularProgressIndicator(
+                        value: v,
+                        strokeWidth: 7,
+                        backgroundColor: color.withOpacity(0.12),
+                        valueColor: AlwaysStoppedAnimation(color),
+                      ),
+                    ),
+                    Text(
+                      '${_formatQty(pct)}%',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            color: _kSubtext,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Yes / No badge (check or cross).
+  Widget _feature(String label, bool yes, IconData icon) {
+    final c = yes ? _kSuccess : _kGray;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(
+        color: c.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.withOpacity(0.2)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 18, color: c),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: _kInk,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Icon(
+            yes ? Icons.check_circle_rounded : Icons.cancel_rounded,
+            size: 14,
+            color: c,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _riskBanner() => Container(
     width: double.infinity,
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     decoration: BoxDecoration(
       color: _kDanger.withOpacity(0.08),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       border: Border.all(color: _kDanger.withOpacity(0.2)),
     ),
     child: Row(
@@ -2929,93 +4909,8 @@ class _ProductDetailSheet extends StatelessWidget {
     ),
   );
 
-  Widget _detailSection(IconData icon, String title, List<Widget> rows) {
-    if (rows.isEmpty) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: _kPrimary.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, size: 14, color: _kPrimary),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: _kPrimary,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            color: _kBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _kBorder),
-          ),
-          child: Column(
-            children: [
-              for (int i = 0; i < rows.length; i++) ...[
-                rows[i],
-                if (i != rows.length - 1)
-                  const Divider(
-                    height: 1,
-                    indent: 14,
-                    endIndent: 14,
-                    color: _kBorder,
-                  ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _detailRow(String label, String value, {Color? color}) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          flex: 4,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 12,
-              color: _kSubtext,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          flex: 6,
-          child: Text(
-            value,
-            textAlign: TextAlign.left,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: color ?? _kInk,
-              height: 1.35,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  List<Widget> _availabilitySection() {
+  // ── Availability (days + slots) ───────────────────────────────────────────
+  Widget _availabilityCard() {
     const weekOrder = [
       'Monday',
       'Tuesday',
@@ -3035,83 +4930,24 @@ class _ProductDetailSheet extends StatelessWidget {
             (a, b) => weekOrder.indexOf(a).compareTo(weekOrder.indexOf(b)),
           );
 
-    return [
-      Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: _kPrimary.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(
-              Icons.event_available_rounded,
-              size: 14,
-              color: _kPrimary,
-            ),
-          ),
-          const SizedBox(width: 8),
-          const Text(
-            'Availability',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: _kPrimary,
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 8),
-      Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: _kBg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _kBorder),
+    return _card(Icons.event_available_rounded, 'Availability', [
+      if (days.isNotEmpty) ...[
+        _label('Available Days'),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: days.map(_dayChip).toList()),
+      ],
+      if (days.isNotEmpty && product.slots.isNotEmpty)
+        const SizedBox(height: 14),
+      if (product.slots.isNotEmpty) ...[
+        _label('Delivery Slots'),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: product.slots.map(_slotChip).toList(),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (days.isNotEmpty) ...[
-              const Text(
-                'Available Days',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: _kSubtext,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: days.map((d) => _dayChip(d)).toList(),
-              ),
-            ],
-            if (days.isNotEmpty && product.slots.isNotEmpty)
-              const SizedBox(height: 14),
-            if (product.slots.isNotEmpty) ...[
-              const Text(
-                'Delivery Slots',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: _kSubtext,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: product.slots.map((s) => _slotChip(s)).toList(),
-              ),
-            ],
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
-    ];
+      ],
+    ]);
   }
 
   Widget _dayChip(String day) => Container(
@@ -3590,12 +5426,19 @@ class _ProductFormSheet extends StatefulWidget {
   final List<_Slot> slots;
   final String selectedCategoryId;
   final String selectedUnitId;
+  final String selectedBusinessType;
   final Map<String, bool> selectedDays;
   final Map<String, bool> selectedSlots;
-  final String? formError;
-  final bool isSubmitting;
+  final ValueListenable<String?> formError;
+  final ValueListenable<bool> isSubmitting;
   final Function(String, String) onCategorySelected;
   final Function(String, String) onUnitSelected;
+  final ValueChanged<String> onBusinessTypeSelected;
+  // True when an existing product is opened (its id is already known).
+  final bool isEditing;
+  final _VelonFormData velon;
+  final Future<bool> Function() onContinueVelon;
+  final Future<void> Function() onSaveVelon;
   final VoidCallback onSave;
   final VoidCallback onCancel;
 
@@ -3614,12 +5457,18 @@ class _ProductFormSheet extends StatefulWidget {
     required this.slots,
     required this.selectedCategoryId,
     required this.selectedUnitId,
+    required this.selectedBusinessType,
     required this.selectedDays,
     required this.selectedSlots,
-    this.formError,
+    required this.formError,
     required this.isSubmitting,
     required this.onCategorySelected,
     required this.onUnitSelected,
+    required this.onBusinessTypeSelected,
+    required this.isEditing,
+    required this.velon,
+    required this.onContinueVelon,
+    required this.onSaveVelon,
     required this.onSave,
     required this.onCancel,
   });
@@ -3634,17 +5483,31 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
   final TextEditingController _unitController = TextEditingController();
   final GlobalKey _categoryKey = GlobalKey();
   final GlobalKey _unitKey = GlobalKey();
-  OverlayEntry? _categoryOverlay;
-  OverlayEntry? _unitOverlay;
-  List<_Category> _filteredCategories = [];
-  List<_Unit> _filteredUnits = [];
+  late String _businessType;
+  late final bool _showTypePicker;
 
   // Step / section animation
   late final AnimationController _stepAnim;
   late final Animation<double> _fadeAnim;
   late final Animation<Offset> _slideAnim;
-  int _currentStep = 0; // 0 = Basics, 1 = Details
-  static const _steps = ['Basics', 'Details'];
+  int _currentStep = 0; // 0 = Basics, 1 = Details, 2.. = Velon tabs
+  // Hyviun = 2 tabs. Velon = same 2 + grouped Velon detail tabs.
+  static const _hyviunSteps = ['Basics', 'Details'];
+  static const _velonSteps = [
+    'Basics',
+    'Details',
+    'Product & Price',
+    'Animals & Use',
+    'Nutrition & Mfg',
+  ];
+  bool get _isVelon => _businessType == 'velon';
+  List<String> get _steps => _isVelon ? _velonSteps : _hyviunSteps;
+  // Velon tabs need a Quick Store product id: already known when editing,
+  // otherwise they unlock after "Save & Continue" creates the product.
+  late bool _velonUnlocked;
+  late String _selCategoryId;
+  late String _selUnitId;
+  final List<GlobalKey> _tabKeys = List.generate(8, (_) => GlobalKey());
   final _scrollController = ScrollController();
 
   @override
@@ -3664,6 +5527,14 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     _stepAnim.forward();
 
     // Set initial values
+    _businessType = widget.selectedBusinessType;
+    // The type is chosen up-front (add popup) or already known (edit), so the
+    // picker is hidden. It only shows for an old product with no type saved,
+    // otherwise that product could never pass the "business type" check.
+    _showTypePicker = widget.selectedBusinessType.isEmpty;
+    _velonUnlocked = widget.isEditing;
+    _selCategoryId = widget.selectedCategoryId;
+    _selUnitId = widget.selectedUnitId;
     final cat = widget.categories.firstWhere(
       (c) => c.id == widget.selectedCategoryId,
       orElse: () => _Category(id: '', name: ''),
@@ -3683,8 +5554,8 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     _unitController.dispose();
     _stepAnim.dispose();
     _scrollController.dispose();
-    _removeCategoryOverlay();
-    _removeUnitOverlay();
+    _closeDropdown(notify: false, revert: false);
+    _dropQuery.dispose();
     super.dispose();
   }
 
@@ -3693,160 +5564,325 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     _stepAnim.reset();
     setState(() => _currentStep = step);
     _stepAnim.forward();
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOut,
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    }
+    // Keep the active tab visible in the scrollable (Velon) tab bar.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (step >= _tabKeys.length) return;
+      final ctx = _tabKeys[step].currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.5,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  void _setFormError(String? msg) {
+    final n = widget.formError;
+    if (n is ValueNotifier<String?>) n.value = msg;
+  }
+
+  void _onTapTab(int i) {
+    if (i >= 2 && !_velonUnlocked) {
+      _setFormError(
+        'Fill the Basics & Details tabs, then tap "Save & Continue" '
+        'to create the product and unlock the Velon tabs.',
+      );
+      return;
+    }
+    _goToStep(i);
+  }
+
+  /// Checks the Basics tab values directly (those fields are not mounted while
+  /// another tab is open). On failure jumps to Basics and shows the errors.
+  bool _validateBasics() {
+    final tol = double.tryParse(widget.toleranceController.text.trim());
+    final shelf = int.tryParse(widget.shelfLifeController.text.trim());
+    final ok =
+        _businessType.isNotEmpty &&
+        widget.productNameController.text.trim().isNotEmpty &&
+        widget.displayNameController.text.trim().isNotEmpty &&
+        _selCategoryId.isNotEmpty &&
+        _selUnitId.isNotEmpty &&
+        tol != null &&
+        tol >= 0 &&
+        tol <= 5 &&
+        shelf != null &&
+        shelf >= 1;
+    if (ok) return true;
+    _goToStep(0);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => widget.formKey.currentState?.validate(),
     );
+    return false;
   }
 
-  void _onCategoryInput(String value) {
-    if (value.isEmpty) {
-      _filteredCategories = [];
-      _removeCategoryOverlay();
-      return;
+  Future<void> _onContinuePressed() async {
+    // Velon, Details tab → create/update the Quick Store product, then unlock.
+    if (!_validateBasics()) return;
+    final ok = await widget.onContinueVelon();
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _velonUnlocked = true);
+      _goToStep(_currentStep + 1);
     }
-    _filteredCategories =
-        widget.categories
-            .where((c) => c.name.toLowerCase().contains(value.toLowerCase()))
-            .toList();
-    if (_filteredCategories.isEmpty) {
-      _removeCategoryOverlay();
-      return;
-    }
-    _showCategoryOverlay();
   }
 
-  void _showCategoryOverlay() {
-    _removeCategoryOverlay();
-    final rb = _categoryKey.currentContext?.findRenderObject() as RenderBox?;
-    if (rb == null) return;
-    final offset = rb.localToGlobal(Offset.zero);
-    final width = rb.size.width;
+  Future<void> _onSavePressed() async {
+    if (!_validateBasics()) return;
+    if (_isVelon) {
+      // Check every Velon tab (only the open tab's fields are mounted), jump
+      // to the first tab with a problem and highlight it.
+      final issue = widget.velon.firstIssue();
+      if (issue != null) {
+        _goToStep(issue.step);
+        _setFormError(issue.message);
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => widget.formKey.currentState?.validate(),
+        );
+        return;
+      }
+      await widget.onSaveVelon();
+    } else {
+      widget.onSave();
+    }
+  }
 
-    _categoryOverlay = OverlayEntry(
+  Widget _buildPrimaryAction() {
+    final last = _currentStep == _steps.length - 1;
+    final isQsStep = _isVelon && _currentStep == 1;
+    if (!last && !isQsStep) {
+      // Add flow only: Velon tabs from the 3rd onwards are optional, so show
+      // "Skip" (fields can still be filled in). Edit keeps "Continue".
+      final isSkippable = _isVelon && _currentStep >= 2 && !widget.isEditing;
+      return _PrimaryBtn(
+        label: isSkippable ? 'Skip' : 'Continue',
+        icon:
+            isSkippable ? Icons.skip_next_rounded : Icons.arrow_forward_rounded,
+        isLoading: false,
+        onTap: () => _goToStep(_currentStep + 1),
+      );
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: widget.isSubmitting,
       builder:
-          (_) => Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  onTap: _removeCategoryOverlay,
-                  behavior: HitTestBehavior.translucent,
-                ),
-              ),
-              Positioned(
-                left: offset.dx,
-                top: offset.dy + 36,
-                width: width,
-                child: Material(
-                  elevation: 8,
-                  borderRadius: BorderRadius.circular(12),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 200),
-                    child: ListView.builder(
-                      padding: EdgeInsets.zero,
-                      itemCount: _filteredCategories.length,
-                      itemBuilder:
-                          (_, i) => ListTile(
-                            title: Text(_filteredCategories[i].name),
-                            onTap: () {
-                              _categoryController.text =
-                                  _filteredCategories[i].name;
-                              widget.onCategorySelected(
-                                _filteredCategories[i].id,
-                                _filteredCategories[i].name,
-                              );
-                              _removeCategoryOverlay();
-                              setState(() {});
-                            },
-                          ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          (context, submitting, _) => _PrimaryBtn(
+            label:
+                last
+                    ? (_isVelon ? 'Save Details' : 'Save Product')
+                    : 'Continue',
+            icon: last ? Icons.check_rounded : Icons.arrow_forward_rounded,
+            isLoading: submitting,
+            onTap:
+                submitting
+                    ? null
+                    : (last ? _onSavePressed : _onContinuePressed),
           ),
     );
-    Overlay.of(context).insert(_categoryOverlay!);
   }
 
-  void _removeCategoryOverlay() {
-    _categoryOverlay?.remove();
-    _categoryOverlay = null;
-  }
+  // ── Inline dropdowns (Category / Unit) ─────────────────────────────────
+  // The field itself is the search box: tap it to open the list right under
+  // it, type in the field to filter. Picking an item fills the field.
+  OverlayEntry? _dropOverlay;
+  GlobalKey? _dropFor; // field whose dropdown is open
+  final ValueNotifier<String> _dropQuery = ValueNotifier<String>('');
+  bool _tapInsideDropdown = false;
 
-  void _onUnitInput(String value) {
-    if (value.isEmpty) {
-      _filteredUnits = [];
-      _removeUnitOverlay();
-      return;
+  // Closes the dropdown. If nothing was picked, the field goes back to the
+  // last selected value (or empty) so it never shows unselected text.
+  void _closeDropdown({bool notify = true, bool revert = true}) {
+    _dropOverlay?.remove();
+    _dropOverlay = null;
+    final was = _dropFor;
+    _dropFor = null;
+    if (was == null) return;
+    if (revert) {
+      if (was == _categoryKey) {
+        final cur = widget.categories.where((c) => c.id == _selCategoryId);
+        _categoryController.text = cur.isEmpty ? '' : cur.first.name;
+      } else if (was == _unitKey) {
+        final cur = widget.units.where((u) => u.id == _selUnitId);
+        _unitController.text = cur.isEmpty ? '' : cur.first.name;
+      }
     }
-    _filteredUnits =
-        widget.units
-            .where((u) => u.name.toLowerCase().contains(value.toLowerCase()))
-            .toList();
-    if (_filteredUnits.isEmpty) {
-      _removeUnitOverlay();
-      return;
-    }
-    _showUnitOverlay();
+    if (notify && mounted) setState(() {});
   }
 
-  void _showUnitOverlay() {
-    _removeUnitOverlay();
-    final rb = _unitKey.currentContext?.findRenderObject() as RenderBox?;
-    if (rb == null) return;
-    final offset = rb.localToGlobal(Offset.zero);
-    final width = rb.size.width;
+  // Keeps the key/field wrapper (the field draws its own focus ring).
+  Widget _ringBox({required GlobalKey k, required Widget child}) =>
+      Container(key: k, child: child);
 
-    _unitOverlay = OverlayEntry(
-      builder:
-          (_) => Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  onTap: _removeUnitOverlay,
-                  behavior: HitTestBehavior.translucent,
-                ),
-              ),
-              Positioned(
-                left: offset.dx,
-                top: offset.dy + 36,
-                width: width,
-                child: Material(
-                  elevation: 8,
-                  borderRadius: BorderRadius.circular(12),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 200),
-                    child: ListView.builder(
-                      padding: EdgeInsets.zero,
-                      itemCount: _filteredUnits.length,
-                      itemBuilder:
-                          (_, i) => ListTile(
-                            title: Text(_filteredUnits[i].name),
-                            onTap: () {
-                              _unitController.text = _filteredUnits[i].name;
-                              widget.onUnitSelected(
-                                _filteredUnits[i].id,
-                                _filteredUnits[i].name,
-                              );
-                              _removeUnitOverlay();
-                              setState(() {});
-                            },
-                          ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+  void _openDropdown<T>({
+    required GlobalKey anchorKey,
+    required TextEditingController controller,
+    required List<T> items,
+    required String Function(T) labelOf,
+    required String Function(T) idOf,
+    required String selectedId,
+    required void Function(T) onSelected,
+  }) {
+    _closeDropdown(revert: false);
+    if (anchorKey.currentContext == null) return;
+    _dropFor = anchorKey;
+    _dropQuery.value = '';
+    // Select the current text so typing replaces it straight away.
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: controller.text.length,
     );
-    Overlay.of(context).insert(_unitOverlay!);
+
+    _dropOverlay = OverlayEntry(
+      builder: (ctx) {
+        final rb = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+        final ob = Overlay.of(ctx).context.findRenderObject() as RenderBox?;
+        if (rb == null || !rb.attached || ob == null || !ob.attached) {
+          return const SizedBox.shrink();
+        }
+        final mq = MediaQuery.of(ctx);
+        // Position relative to the overlay itself (not the screen).
+        final offset = rb.localToGlobal(Offset.zero, ancestor: ob);
+        final fieldH = rb.size.height;
+        final fieldW = rb.size.width;
+        final overlayH = ob.size.height;
+        final fieldRect = Rect.fromLTWH(offset.dx, offset.dy, fieldW, fieldH);
+        final bottomLimit = overlayH - mq.viewInsets.bottom - 8;
+        final spaceBelow = bottomLimit - (offset.dy + fieldH);
+        final spaceAbove = offset.dy - 8;
+        final openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+        final maxH = (openUp ? spaceAbove : spaceBelow).clamp(120.0, 360.0);
+
+        return Stack(
+          children: [
+            // Tap outside the field / list closes it. Translucent, so taps
+            // on the field itself still reach the field.
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (e) {
+                  final inside = _tapInsideDropdown;
+                  _tapInsideDropdown = false;
+                  if (inside) return;
+                  final local = ob.globalToLocal(e.position);
+                  if (fieldRect.contains(local)) return;
+                  FocusScope.of(context).unfocus();
+                  _closeDropdown();
+                },
+              ),
+            ),
+            Positioned(
+              left: offset.dx,
+              width: fieldW,
+              top: openUp ? null : offset.dy + fieldH + 4,
+              bottom: openUp ? (overlayH - offset.dy + 4) : null,
+              child: Listener(
+                onPointerDown: (_) => _tapInsideDropdown = true,
+                child: _SearchDropdown<T>(
+                  query: _dropQuery,
+                  items: items,
+                  labelOf: labelOf,
+                  idOf: idOf,
+                  selectedId: selectedId,
+                  maxHeight: maxH.toDouble(),
+                  onSelected: (v) {
+                    _closeDropdown(revert: false);
+                    FocusScope.of(context).unfocus();
+                    onSelected(v);
+                  },
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    Overlay.of(context).insert(_dropOverlay!);
   }
 
-  void _removeUnitOverlay() {
-    _unitOverlay?.remove();
-    _unitOverlay = null;
+  void _pickCategory() {
+    if (widget.categories.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Categories not loaded yet. Close and reopen.'),
+        ),
+      );
+      return;
+    }
+    _openDropdown<_Category>(
+      anchorKey: _categoryKey,
+      controller: _categoryController,
+      items: widget.categories,
+      labelOf: (c) => c.name,
+      idOf: (c) => c.id,
+      selectedId: _selCategoryId,
+      onSelected: (c) {
+        if (!mounted) return;
+        setState(() {
+          _categoryController.text = c.name;
+          _selCategoryId = c.id;
+        });
+        widget.onCategorySelected(c.id, c.name);
+      },
+    );
+  }
+
+  void _pickUnit() {
+    if (widget.units.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Units not loaded yet. Close and reopen.'),
+        ),
+      );
+      return;
+    }
+    _openDropdown<_Unit>(
+      anchorKey: _unitKey,
+      controller: _unitController,
+      items: widget.units,
+      labelOf: (u) => u.name,
+      idOf: (u) => u.id,
+      selectedId: _selUnitId,
+      onSelected: (u) {
+        if (!mounted) return;
+        setState(() {
+          _unitController.text = u.name;
+          _selUnitId = u.id;
+        });
+        widget.onUnitSelected(u.id, u.name);
+      },
+    );
+  }
+
+  // Typing in the field filters the open list (and re-opens it if closed).
+  void _onCategoryInput(String v) {
+    _selCategoryId = ''; // typed text is not a selection until picked
+    if (_dropFor != _categoryKey) {
+      _pickCategory();
+      _categoryController.selection = TextSelection.collapsed(
+        offset: _categoryController.text.length,
+      );
+    }
+    _dropQuery.value = v;
+  }
+
+  void _onUnitInput(String v) {
+    _selUnitId = '';
+    if (_dropFor != _unitKey) {
+      _pickUnit();
+      _unitController.selection = TextSelection.collapsed(
+        offset: _unitController.text.length,
+      );
+    }
+    _dropQuery.value = v;
   }
 
   @override
@@ -3907,7 +5943,9 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Fill in all required fields to continue',
+                              _isVelon
+                                  ? 'Step ${_currentStep + 1} of ${_steps.length} · ${_steps[_currentStep]}'
+                                  : 'Fill in all required fields to continue',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: _kSubtext,
@@ -3940,61 +5978,7 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
                 const SizedBox(height: 16),
 
                 // ── Step Tabs ────────────────────────────────────────────────
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Container(
-                    height: 42,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEEF0F6),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    padding: const EdgeInsets.all(4),
-                    child: Row(
-                      children: List.generate(_steps.length, (i) {
-                        final active = _currentStep == i;
-                        return Expanded(
-                          child: GestureDetector(
-                            onTap: () => _goToStep(i),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              curve: Curves.easeOutCubic,
-                              decoration: BoxDecoration(
-                                color: active ? _kWhite : Colors.transparent,
-                                borderRadius: BorderRadius.circular(9),
-                                boxShadow:
-                                    active
-                                        ? [
-                                          BoxShadow(
-                                            color: Colors.black.withOpacity(
-                                              0.07,
-                                            ),
-                                            blurRadius: 8,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ]
-                                        : [],
-                              ),
-                              child: Center(
-                                child: Text(
-                                  _steps[i],
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight:
-                                        active
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                    color: active ? _kInk : _kSubtext,
-                                    letterSpacing: -0.2,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-                ),
+                _buildStepTabs(),
 
                 const SizedBox(height: 14),
 
@@ -4034,40 +6018,62 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
                 ),
 
                 // ── Error Banner ─────────────────────────────────────────────
-                if (widget.formError != null)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _kDanger.withOpacity(0.08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: _kDanger.withOpacity(0.2)),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.error_outline_rounded,
-                          color: _kDanger,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            widget.formError!,
-                            style: const TextStyle(
+                ValueListenableBuilder<String?>(
+                  valueListenable: widget.formError,
+                  builder: (context, error, _) {
+                    if (error == null || error.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _kDanger.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: _kDanger.withOpacity(0.25)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(top: 1),
+                            child: Icon(
+                              Icons.error_outline_rounded,
                               color: _kDanger,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
+                              size: 16,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              error,
+                              style: const TextStyle(
+                                color: _kDanger,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              final n = widget.formError;
+                              if (n is ValueNotifier<String?>) n.value = null;
+                            },
+                            child: const Icon(
+                              Icons.close_rounded,
+                              color: _kDanger,
+                              size: 16,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
 
                 // ── Bottom Action Bar ─────────────────────────────────────────
                 Container(
@@ -4099,26 +6105,7 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
                         ),
                       const SizedBox(width: 12),
                       // Next / Save
-                      Expanded(
-                        flex: 2,
-                        child:
-                            _currentStep < _steps.length - 1
-                                ? _PrimaryBtn(
-                                  label: 'Continue',
-                                  icon: Icons.arrow_forward_rounded,
-                                  isLoading: false,
-                                  onTap: () => _goToStep(_currentStep + 1),
-                                )
-                                : _PrimaryBtn(
-                                  label: 'Save Product',
-                                  icon: Icons.check_rounded,
-                                  isLoading: widget.isSubmitting,
-                                  onTap:
-                                      widget.isSubmitting
-                                          ? null
-                                          : widget.onSave,
-                                ),
-                      ),
+                      Expanded(flex: 2, child: _buildPrimaryAction()),
                     ],
                   ),
                 ),
@@ -4138,7 +6125,9 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
       case 1:
         return _buildDetailsStep();
       default:
-        return const SizedBox.shrink();
+        return _isVelon
+            ? _buildVelonStep(_currentStep)
+            : const SizedBox.shrink();
     }
   }
 
@@ -4147,7 +6136,18 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionLabel('Product Identity'),
+        if (_showTypePicker) ...[
+          _sectionLabel('Business Type'),
+          _buildBusinessTypePicker(),
+          const SizedBox(height: 12),
+        ],
+        _sectionLabel(
+          _isVelon
+              ? 'Velon Product'
+              : (_businessType == 'hyviun'
+                  ? 'Hyviun Product'
+                  : 'Product Identity'),
+        ),
         _fieldCard(
           children: [
             _styledField(
@@ -4181,8 +6181,8 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
         _sectionLabel('Classification'),
         _fieldCard(
           children: [
-            SizedBox(
-              key: _categoryKey,
+            _ringBox(
+              k: _categoryKey,
               child: _styledField(
                 controller: _categoryController,
                 label: 'Category',
@@ -4195,17 +6195,17 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
                   color: _kSubtext,
                 ),
                 onChanged: _onCategoryInput,
+                onTap: _pickCategory,
                 validator: (v) {
                   if (v?.trim().isEmpty == true) return 'Required';
-                  if (widget.selectedCategoryId.isEmpty)
-                    return 'Select from list';
+                  if (_selCategoryId.isEmpty) return 'Select from list';
                   return null;
                 },
               ),
             ),
             _fieldDivider(),
-            SizedBox(
-              key: _unitKey,
+            _ringBox(
+              k: _unitKey,
               child: _styledField(
                 controller: _unitController,
                 label: 'Unit of Measure',
@@ -4218,9 +6218,10 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
                   color: _kSubtext,
                 ),
                 onChanged: _onUnitInput,
+                onTap: _pickUnit,
                 validator: (v) {
                   if (v?.trim().isEmpty == true) return 'Required';
-                  if (widget.selectedUnitId.isEmpty) return 'Select from list';
+                  if (_selUnitId.isEmpty) return 'Select from list';
                   return null;
                 },
               ),
@@ -4285,6 +6286,80 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildBusinessTypePicker() {
+    return FormField<String>(
+      initialValue: _businessType,
+      validator: (_) => _businessType.isEmpty ? 'Select a business type' : null,
+      builder: (field) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                for (int i = 0; i < _kBusinessTypes.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 10),
+                  Expanded(child: _businessTypeTile(_kBusinessTypes[i], field)),
+                ],
+              ],
+            ),
+            if (field.hasError)
+              Padding(
+                padding: const EdgeInsets.only(left: 6, top: 6),
+                child: Text(
+                  field.errorText!,
+                  style: const TextStyle(fontSize: 11, color: _kDanger),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _businessTypeTile(
+    _BusinessTypeOption opt,
+    FormFieldState<String> field,
+  ) {
+    final selected = _businessType == opt.value;
+    return GestureDetector(
+      onTap: () {
+        setState(() => _businessType = opt.value);
+        field.didChange(opt.value);
+        widget.onBusinessTypeSelected(opt.value);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? opt.color.withOpacity(0.08) : _kFieldBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selected ? opt.color : const Color(0xFFE8ECF4),
+            width: selected ? 1.6 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            _BusinessAvatar(businessType: opt.value, size: 34),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                opt.label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? opt.color : _kInk,
+                ),
+              ),
+            ),
+            if (selected)
+              Icon(Icons.check_circle_rounded, size: 18, color: opt.color),
+          ],
+        ),
+      ),
     );
   }
 
@@ -4515,6 +6590,930 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     );
   }
 
+  // ── Step tab bar (2 tabs for Hyviun, scrollable pills for Velon) ──────────
+  Widget _buildStepTabs() {
+    if (_steps.length <= 2) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          height: 42,
+          decoration: BoxDecoration(
+            color: const Color(0xFFEEF0F6),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          padding: const EdgeInsets.all(4),
+          child: Row(
+            children: List.generate(_steps.length, (i) {
+              final active = _currentStep == i;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => _onTapTab(i),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    decoration: BoxDecoration(
+                      color: active ? _kWhite : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                      boxShadow:
+                          active
+                              ? [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.07),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ]
+                              : [],
+                    ),
+                    child: Center(
+                      child: Text(
+                        _steps[i],
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w500,
+                          color: active ? _kInk : _kSubtext,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      height: 40,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Row(
+          children: List.generate(_steps.length, (i) {
+            final active = _currentStep == i;
+            final locked = i >= 2 && !_velonUnlocked;
+            return Padding(
+              key: _tabKeys[i],
+              padding: EdgeInsets.only(right: i == _steps.length - 1 ? 0 : 8),
+              child: GestureDetector(
+                onTap: () => _onTapTab(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: active ? _kPrimary : const Color(0xFFEEF0F6),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow:
+                        active
+                            ? [
+                              BoxShadow(
+                                color: _kPrimary.withOpacity(0.25),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ]
+                            : [],
+                  ),
+                  child: Row(
+                    children: [
+                      if (locked) ...[
+                        const Icon(
+                          Icons.lock_outline_rounded,
+                          size: 12,
+                          color: _kSubtext,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        _steps[i],
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w500,
+                          color:
+                              active
+                                  ? Colors.white
+                                  : (locked
+                                      ? _kSubtext.withOpacity(0.7)
+                                      : _kInk),
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ),
+      ),
+    );
+  }
+
+  // ── VELON TABS ─────────────────────────────────────────────────────────────
+  Widget _buildVelonStep(int step) {
+    switch (step) {
+      case 2:
+        return _velonProductPriceTab();
+      case 3:
+        return _velonAnimalsUsageTab();
+      case 4:
+        return _velonNutritionMfgTab();
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  TextEditingController _vc(String key) => widget.velon.c(key);
+
+  List<TextInputFormatter> get _phoneFormatters => [
+    FilteringTextInputFormatter.digitsOnly,
+    LengthLimitingTextInputFormatter(10),
+  ];
+
+  List<TextInputFormatter> get _decimalOnly => [
+    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+  ];
+
+  Widget _vText(
+    String key,
+    String label,
+    String hint,
+    IconData icon, {
+    TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
+    Widget? suffix,
+    int maxLines = 1,
+    int? maxLength,
+  }) => _styledField(
+    controller: _vc(key),
+    label: label,
+    hint: hint,
+    icon: icon,
+    keyboardType: keyboardType,
+    inputFormatters: inputFormatters,
+    suffix: suffix,
+    maxLines: maxLines,
+    maxLength: maxLength,
+    validator: (_) => widget.velon.fieldError(key),
+    autovalidateMode: AutovalidateMode.onUserInteraction,
+  );
+
+  Widget _unitSuffix(String text) => Text(
+    text,
+    style: const TextStyle(
+      fontSize: 13,
+      color: _kSubtext,
+      fontWeight: FontWeight.w600,
+    ),
+  );
+
+  // ── Compact Velon tabs (fields paired two per row) ────────────────────────
+
+  // Tab 2 — Product & Price
+  Widget _velonProductPriceTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionLabel('Basic Information'),
+        _fieldCard(
+          children: [
+            // Brand name: its own highlighted row
+            Container(
+              margin: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: _kPrimary.withOpacity(0.07),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _kPrimary.withOpacity(0.45),
+                  width: 1.4,
+                ),
+              ),
+              child: _vText(
+                'brand_name',
+                'Brand Name',
+                'e.g. NaturaVet',
+                Icons.business_outlined,
+              ),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'product_sub_category',
+                'Sub Category',
+                'e.g. Feed',
+                Icons.account_tree_outlined,
+              ),
+              _vText(
+                'product_code',
+                'Product Code',
+                'e.g. AML40-01',
+                Icons.qr_code_2_rounded,
+              ),
+            ),
+            _fieldDivider(),
+            _productTypeDropdown(),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Description'),
+        _fieldCard(
+          children: [
+            _vText(
+              'full_description',
+              'Full Description',
+              'Detailed product description…',
+              Icons.description_outlined,
+              maxLines: 3,
+            ),
+            _fieldDivider(),
+            _vText(
+              'short_description',
+              'Short Description',
+              'Short summary (max 255 characters)',
+              Icons.notes_rounded,
+              maxLines: 2,
+              maxLength: 255,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Product Details'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'weight',
+                'Weight',
+                'e.g. 0.5',
+                Icons.scale_outlined,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: _decimalOnly,
+                suffix: _unitSuffix('kg'),
+              ),
+              _vText(
+                'pack_size',
+                'Pack Size',
+                'e.g. 5 Litre',
+                Icons.inventory_2_outlined,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _fieldCard(
+          children: [
+            _CommaListField(
+              items: widget.velon.variants,
+              label: 'Variants (comma separated)',
+              hint: 'e.g. 500 ML, 1 Litre, 5 Litre',
+              icon: Icons.style_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Pricing'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'purchase_price',
+                'Purchase Price',
+                'e.g. 450',
+                Icons.currency_rupee_rounded,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: _decimalOnly,
+              ),
+              _vText(
+                'gst_percentage',
+                'GST',
+                'e.g. 18',
+                Icons.percent_rounded,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: _decimalOnly,
+                suffix: _unitSuffix('%'),
+              ),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'discount_percentage',
+                'Discount',
+                'e.g. 10%, On Request',
+                Icons.local_offer_outlined,
+              ),
+              _vText(
+                'delivery_charges',
+                'Delivery Charges',
+                'e.g. 50, Free',
+                Icons.local_shipping_outlined,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Logistics'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'dispatch_time',
+                'Dispatch Time',
+                'e.g. 1–3 Days',
+                Icons.schedule_rounded,
+              ),
+              _vText(
+                'estimated_delivery_time',
+                'Est. Delivery',
+                'e.g. 3–7 Days',
+                Icons.timer_outlined,
+              ),
+            ),
+            _fieldDivider(),
+            _toggleRow(
+              label: 'Cash on Delivery available',
+              icon: Icons.payments_outlined,
+              value: widget.velon.codAvailable,
+              onChanged: (v) => widget.velon.codAvailable = v,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // Tab 3 — Animals & Use (animals, usage, benefits, support features)
+  Widget _velonAnimalsUsageTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionLabel('Suitable Animals'),
+        _fieldCard(
+          children: [
+            _CommaListField(
+              items: widget.velon.animals,
+              label: 'Animals (comma separated)',
+              hint: 'e.g. Cow, Buffalo, Goat',
+              icon: Icons.pets_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Animal Details'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'suitable_age_group',
+                'Age Group',
+                'e.g. All',
+                Icons.cake_outlined,
+              ),
+              _vText(
+                'suitable_milk_yield_range',
+                'Milk Yield',
+                'e.g. All',
+                Icons.water_drop_outlined,
+              ),
+            ),
+            _fieldDivider(),
+            _vText(
+              'breed_recommendation',
+              'Breed Recommendation',
+              'e.g. All Breeds',
+              Icons.pets_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Usage Information'),
+        _fieldCard(
+          children: [
+            _vText(
+              'usage_purpose',
+              'Usage Purpose',
+              'e.g. Supports liver health',
+              Icons.flag_outlined,
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'feeding_quantity_per_day',
+                'Feeding Qty / Day',
+                'e.g. 50–100 ml',
+                Icons.restaurant_outlined,
+              ),
+              _vText(
+                'feeding_time',
+                'Feeding Time',
+                'e.g. Morning',
+                Icons.access_time_rounded,
+              ),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'usage_duration',
+                'Usage Duration',
+                'e.g. 5–15 Days',
+                Icons.date_range_outlined,
+              ),
+              _vText(
+                'water_requirement',
+                'Water Need',
+                'e.g. Clean water',
+                Icons.water_drop_outlined,
+              ),
+            ),
+            _fieldDivider(),
+            _vText(
+              'transition_method',
+              'Transition Method',
+              'e.g. Introduce gradually for 2–3 days',
+              Icons.swap_horiz_rounded,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Storage & Notes'),
+        _fieldCard(
+          children: [
+            _vText(
+              'storage_instructions',
+              'Storage Instructions',
+              'e.g. Store in cool, dry place',
+              Icons.warehouse_outlined,
+              maxLines: 2,
+            ),
+            _fieldDivider(),
+            _vText(
+              'important_notes',
+              'Important Notes',
+              'e.g. Shake well before use',
+              Icons.warning_amber_rounded,
+              maxLines: 2,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Main Benefits'),
+        _fieldCard(
+          children: [
+            _CommaListField(
+              items: widget.velon.benefits,
+              label: 'Benefits (comma separated)',
+              hint: 'e.g. Improves digestion, Boosts immunity',
+              icon: Icons.star_outline_rounded,
+              maxLines: 5,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Results'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'expected_result_time',
+                'Result Time',
+                'e.g. 5–10 Days',
+                Icons.hourglass_bottom_rounded,
+              ),
+              _vText(
+                'milk_increase_expectation',
+                'Milk Increase',
+                'e.g. Improved yield',
+                Icons.trending_up_rounded,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Support Features'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _toggleCell(
+                label: 'Fat Improvement',
+                icon: Icons.opacity_rounded,
+                value: widget.velon.fatImprovement,
+                onChanged: (v) => widget.velon.fatImprovement = v,
+              ),
+              _toggleCell(
+                label: 'Digestion Support',
+                icon: Icons.restaurant_outlined,
+                value: widget.velon.digestionSupport,
+                onChanged: (v) => widget.velon.digestionSupport = v,
+              ),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _toggleCell(
+                label: 'Immunity Support',
+                icon: Icons.shield_outlined,
+                value: widget.velon.immunitySupport,
+                onChanged: (v) => widget.velon.immunitySupport = v,
+              ),
+              _toggleCell(
+                label: 'Lab Tested',
+                icon: Icons.science_outlined,
+                value: widget.velon.labTested,
+                onChanged: (v) => widget.velon.labTested = v,
+              ),
+            ),
+            _fieldDivider(),
+            _toggleRow(
+              label: 'Technical Guidance Available',
+              icon: Icons.support_agent_rounded,
+              value: widget.velon.technicalGuidance,
+              onChanged: (v) => widget.velon.technicalGuidance = v,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // Tab 4 — Nutrition & Mfg (nutrition, ingredients, manufacturing, support)
+  Widget _velonNutritionMfgTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionLabel('Nutritional Information'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'protein_percentage',
+                'Protein %',
+                'e.g. 18',
+                Icons.fitness_center_rounded,
+                suffix: _unitSuffix('%'),
+              ),
+              _vText(
+                'calcium_percentage',
+                'Calcium %',
+                'e.g. 1.2',
+                Icons.grain_rounded,
+                suffix: _unitSuffix('%'),
+              ),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'fiber_percentage',
+                'Fiber %',
+                'e.g. 8',
+                Icons.grass_rounded,
+                suffix: _unitSuffix('%'),
+              ),
+              _vText(
+                'vitamins_included',
+                'Vitamins',
+                'e.g. Vitamin B',
+                Icons.medication_outlined,
+              ),
+            ),
+            _fieldDivider(),
+            _vText(
+              'minerals_included',
+              'Minerals Included',
+              'e.g. Trace Mineral Support',
+              Icons.diamond_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _fieldCard(
+          children: [
+            _CommaListField(
+              items: widget.velon.ingredients,
+              label: 'Main Ingredients (comma separated)',
+              hint: 'e.g. Amino Acids, Vitamin E, Zinc',
+              icon: Icons.eco_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Manufacturing Details'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _dateField('manufacturing_date', 'Mfg Date', allowFuture: false),
+              _dateField('expiry_date', 'Expiry Date', allowFuture: true),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'shelf_life',
+                'Shelf Life',
+                'e.g. 24 months',
+                Icons.timer_outlined,
+              ),
+              _vText(
+                'batch_number',
+                'Batch Number',
+                'e.g. On pack',
+                Icons.numbers_rounded,
+              ),
+            ),
+            _fieldDivider(),
+            _fieldRow(
+              _vText(
+                'fssai_number',
+                'FSSAI Number',
+                '14 digits / N.A.',
+                Icons.verified_outlined,
+              ),
+              _vText(
+                'iso_gmp_certified',
+                'ISO / GMP',
+                'e.g. ISO 9001',
+                Icons.workspace_premium_outlined,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _sectionLabel('Support Information'),
+        _fieldCard(
+          children: [
+            _fieldRow(
+              _vText(
+                'support_contact_number',
+                'Support Contact',
+                '10-digit mobile',
+                Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                inputFormatters: _phoneFormatters,
+              ),
+              _vText(
+                'whatsapp_number',
+                'WhatsApp',
+                '10-digit mobile',
+                Icons.chat_outlined,
+                keyboardType: TextInputType.phone,
+                inputFormatters: _phoneFormatters,
+              ),
+            ),
+            _fieldDivider(),
+            _timeRangeField(
+              'support_timing',
+              'Support Timing',
+              'Tap to select time',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ── Velon widgets ──────────────────────────────────────────────────────────
+
+  Widget _productTypeDropdown() {
+    final v = widget.velon.productType;
+    final items = <String>[
+      ..._VelonFormData.productTypes,
+      if (v.isNotEmpty && !_VelonFormData.productTypes.contains(v)) v,
+    ];
+    return DropdownButtonFormField<String>(
+      key: ValueKey('ptype_$v'),
+      value: v.isEmpty ? null : v,
+      isExpanded: true,
+      icon: const Icon(
+        Icons.keyboard_arrow_down_rounded,
+        size: 18,
+        color: _kSubtext,
+      ),
+      style: const TextStyle(
+        fontSize: 14,
+        color: _kInk,
+        fontWeight: FontWeight.w500,
+      ),
+      decoration: InputDecoration(
+        labelText: 'Product Type',
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          color: _kSubtext,
+          fontWeight: FontWeight.w500,
+        ),
+        prefixIcon: const Icon(
+          Icons.category_outlined,
+          size: 18,
+          color: _kSubtext,
+        ),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      ),
+      items:
+          items
+              .map((e) => DropdownMenuItem<String>(value: e, child: Text(e)))
+              .toList(),
+      onChanged: (x) => setState(() => widget.velon.productType = x ?? ''),
+    );
+  }
+
+  /// Full-width label + switch. Uses the same layout, padding, text size and
+  /// switch size as [_toggleCell] so every toggle looks identical.
+  Widget _toggleRow({
+    required String label,
+    required IconData icon,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) =>
+      _toggleCell(label: label, icon: icon, value: value, onChanged: onChanged);
+
+  /// Typing is disabled: tap -> pick start time, then end time.
+  /// Saved/sent as "12:00 PM - 01:15 PM".
+  Widget _timeRangeField(String key, String label, String hint) {
+    final c = _vc(key);
+    return _styledField(
+      controller: c,
+      label: label,
+      hint: hint,
+      icon: Icons.access_time_rounded,
+      readOnly: true,
+      validator: (_) => widget.velon.fieldError(key),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      suffix:
+          c.text.isEmpty
+              ? const Icon(Icons.schedule_rounded, size: 16, color: _kSubtext)
+              : GestureDetector(
+                onTap: () => setState(() => c.clear()),
+                child: const Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: _kSubtext,
+                ),
+              ),
+      onTap: () async {
+        final current = _parseTimeRange(c.text);
+        final start = await _pickTime(
+          current?[0] ?? const TimeOfDay(hour: 9, minute: 0),
+          'START TIME',
+        );
+        if (start == null || !mounted) return;
+        final end = await _pickTime(
+          current?[1] ?? const TimeOfDay(hour: 18, minute: 0),
+          'END TIME',
+        );
+        if (end == null || !mounted) return;
+        setState(() => c.text = '${_fmtTime(start)} - ${_fmtTime(end)}');
+      },
+    );
+  }
+
+  Future<TimeOfDay?> _pickTime(TimeOfDay initial, String help) {
+    return showTimePicker(
+      context: context,
+      initialTime: initial,
+      helpText: help,
+      builder:
+          (ctx, child) => MediaQuery(
+            // always 12-hour AM/PM picker
+            data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: false),
+            child: child!,
+          ),
+    );
+  }
+
+  /// 12:00 PM / 01:15 PM style (always two-digit hour, AM/PM).
+  String _fmtTime(TimeOfDay t) =>
+      DateFormat('hh:mm a').format(DateTime(2000, 1, 1, t.hour, t.minute));
+
+  /// Reads back "hh:mm AM - hh:mm PM"; null when the text is empty or in an
+  /// older free-text format.
+  List<TimeOfDay>? _parseTimeRange(String text) {
+    final m = RegExp(
+      r'^\s*(\d{1,2}):(\d{2})\s*(AM|PM)\s*-\s*(\d{1,2}):(\d{2})\s*(AM|PM)\s*$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (m == null) return null;
+    TimeOfDay conv(String h, String mi, String ap) {
+      var hh = int.parse(h) % 12;
+      if (ap.toUpperCase() == 'PM') hh += 12;
+      return TimeOfDay(hour: hh, minute: int.parse(mi));
+    }
+
+    return [
+      conv(m.group(1)!, m.group(2)!, m.group(3)!),
+      conv(m.group(4)!, m.group(5)!, m.group(6)!),
+    ];
+  }
+
+  Widget _dateField(String key, String label, {required bool allowFuture}) {
+    final c = _vc(key);
+    return _styledField(
+      controller: c,
+      label: label,
+      hint: 'DD-MM-YYYY',
+      icon: Icons.event_outlined,
+      readOnly: true,
+      validator: (_) => widget.velon.fieldError(key),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      suffix:
+          c.text.isEmpty
+              ? const Icon(
+                Icons.calendar_today_outlined,
+                size: 16,
+                color: _kSubtext,
+              )
+              : GestureDetector(
+                onTap: () => setState(() => c.clear()),
+                child: const Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: _kSubtext,
+                ),
+              ),
+      onTap: () async {
+        final now = DateTime.now();
+        final last = allowFuture ? DateTime(2100) : now;
+        var initial = _parseDmy(c.text) ?? now;
+        if (initial.isAfter(last)) initial = last;
+        if (initial.isBefore(DateTime(2000))) initial = DateTime(2000);
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: initial,
+          firstDate: DateTime(2000),
+          lastDate: last,
+        );
+        if (picked != null) {
+          setState(() => c.text = DateFormat('dd-MM-yyyy').format(picked));
+        }
+      },
+    );
+  }
+
+  /// Dynamic list of text rows (variants / animals / benefits / ingredients).
+  Widget _listEditor({
+    required List<TextEditingController> items,
+    required String itemLabel,
+    required String hint,
+    required IconData icon,
+    required String addLabel,
+    int maxLines = 1,
+  }) {
+    return _fieldCard(
+      children: [
+        for (int i = 0; i < items.length; i++) ...[
+          if (i > 0) _fieldDivider(),
+          KeyedSubtree(
+            key: ObjectKey(items[i]),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _styledField(
+                    controller: items[i],
+                    label: '$itemLabel ${i + 1}',
+                    hint: hint,
+                    icon: icon,
+                    minLines: maxLines > 1 ? 1 : null,
+                    maxLines: maxLines,
+                  ),
+                ),
+                if (items.length > 1)
+                  IconButton(
+                    tooltip: 'Remove',
+                    icon: const Icon(
+                      Icons.remove_circle_outline_rounded,
+                      size: 20,
+                      color: _kDanger,
+                    ),
+                    onPressed:
+                        () => setState(() => widget.velon.removeRow(items, i)),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        _fieldDivider(),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() => items.add(TextEditingController())),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: Text(addLabel),
+            style: TextButton.styleFrom(
+              foregroundColor: _kPrimary,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   // ── Field Helpers ──────────────────────────────────────────────────────────
 
   Widget _sectionLabel(String text) => Padding(
@@ -4546,6 +7545,64 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     child: Column(children: children),
   );
 
+  /// Two fields side by side inside a field card, split by a thin line.
+  Widget _fieldRow(Widget left, Widget right) => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: left),
+        Container(width: 1, color: const Color(0xFFF0F2F7)),
+        Expanded(child: right),
+      ],
+    ),
+  );
+
+  /// Label + switch used for EVERY toggle (two per row via [_fieldRow], or
+  /// full width via [_toggleRow]). One layout = one consistent switch size.
+  /// Tune spacing here: padding (row height) and the gaps between items.
+  Widget _toggleCell({
+    required String label,
+    required IconData icon,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+    child: Row(
+      children: [
+        Icon(icon, size: 17, color: _kSubtext),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              height: 1.25,
+              color: _kInk,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        // fixed box so the switch is the same size in every row
+        SizedBox(
+          width: 46,
+          height: 30,
+          child: FittedBox(
+            fit: BoxFit.contain,
+            child: Switch(
+              value: value,
+              activeColor: _kPrimary,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              onChanged: (v) => setState(() => onChanged(v)),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
   Widget _fieldDivider() => Container(
     height: 1,
     margin: const EdgeInsets.only(left: 48),
@@ -4563,12 +7620,25 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
     List<TextInputFormatter>? inputFormatters,
     String? Function(String?)? validator,
     void Function(String)? onChanged,
+    int maxLines = 1,
+    int? minLines,
+    int? maxLength,
+    bool readOnly = false,
+    VoidCallback? onTap,
+    AutovalidateMode? autovalidateMode,
   }) {
     return TextFormField(
       controller: controller,
-      keyboardType: keyboardType,
+      keyboardType:
+          keyboardType ?? (maxLines > 1 ? TextInputType.multiline : null),
       inputFormatters: inputFormatters,
       onChanged: onChanged,
+      maxLines: maxLines,
+      minLines: minLines,
+      maxLength: maxLength,
+      readOnly: readOnly,
+      onTap: onTap,
+      autovalidateMode: autovalidateMode,
       style: const TextStyle(
         fontSize: 14,
         color: _kInk,
@@ -4621,6 +7691,125 @@ class _ProductFormSheetState extends State<_ProductFormSheet>
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPER WIDGETS
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Dates are shown as dd-MM-yyyy and sent to the API as yyyy-MM-dd.
+DateTime? _parseDmy(String v) {
+  final t = v.trim();
+  final m = RegExp(r'^(\d{1,2})-(\d{1,2})-(\d{4})$').firstMatch(t);
+  if (m != null) {
+    final d = int.parse(m.group(1)!);
+    final mo = int.parse(m.group(2)!);
+    final y = int.parse(m.group(3)!);
+    final dt = DateTime(y, mo, d);
+    if (dt.year == y && dt.month == mo && dt.day == d) return dt;
+    return null;
+  }
+  return DateTime.tryParse(t);
+}
+
+String _toDmy(String v) {
+  final dt = DateTime.tryParse(v.trim());
+  return dt == null ? v : DateFormat('dd-MM-yyyy').format(dt);
+}
+
+String? _toIsoDate(String v) {
+  final dt = _parseDmy(v);
+  return dt == null
+      ? (v.trim().isEmpty ? null : v.trim())
+      : DateFormat('yyyy-MM-dd').format(dt);
+}
+
+/// One compact field for a list of items, shown comma separated.
+/// Keeps [items] (the list of controllers used when saving) in sync.
+class _CommaListField extends StatefulWidget {
+  final List<TextEditingController> items;
+  final String label;
+  final String hint;
+  final IconData icon;
+  final int maxLines;
+
+  const _CommaListField({
+    required this.items,
+    required this.label,
+    required this.hint,
+    required this.icon,
+    this.maxLines = 3,
+  });
+
+  @override
+  State<_CommaListField> createState() => _CommaListFieldState();
+}
+
+class _CommaListFieldState extends State<_CommaListField> {
+  late final TextEditingController _c = TextEditingController(
+    text: widget.items
+        .map((e) => e.text.trim())
+        .where((e) => e.isNotEmpty)
+        .join(', '),
+  );
+
+  void _sync(String text) {
+    final parts = text
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty);
+    final old = List<TextEditingController>.of(widget.items);
+    widget.items
+      ..clear()
+      ..addAll(parts.map((v) => TextEditingController(text: v)));
+    if (widget.items.isEmpty) widget.items.add(TextEditingController());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final c in old) {
+        c.dispose();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: _c,
+      onChanged: _sync,
+      minLines: 1,
+      maxLines: widget.maxLines,
+      keyboardType: TextInputType.multiline,
+      textCapitalization: TextCapitalization.sentences,
+      style: const TextStyle(
+        fontSize: 14,
+        color: _kInk,
+        fontWeight: FontWeight.w500,
+      ),
+      decoration: InputDecoration(
+        isDense: true,
+        labelText: widget.label,
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          color: _kSubtext,
+          fontWeight: FontWeight.w500,
+        ),
+        hintText: widget.hint,
+        hintStyle: TextStyle(fontSize: 13, color: _kSubtext.withOpacity(0.5)),
+        prefixIcon: Icon(widget.icon, size: 18, color: _kSubtext),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: _kFocusRing, width: 1.5),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 10,
+        ),
+      ),
+    );
+  }
+}
 
 class _OutlineBtn extends StatelessWidget {
   final String label;
@@ -4823,6 +8012,106 @@ class _CategoryDropdownList extends StatelessWidget {
               title: Text(categories[i].name),
               onTap: () => onSelect(categories[i]),
             ),
+      ),
+    );
+  }
+}
+
+// Dropdown list for Category / Unit. Filtered by [query], which is driven by
+// what the person types in the field itself.
+class _SearchDropdown<T> extends StatelessWidget {
+  final ValueListenable<String> query;
+  final List<T> items;
+  final String Function(T) labelOf;
+  final String Function(T) idOf;
+  final String selectedId;
+  final double maxHeight;
+  final void Function(T) onSelected;
+
+  const _SearchDropdown({
+    required this.query,
+    required this.items,
+    required this.labelOf,
+    required this.idOf,
+    required this.selectedId,
+    required this.maxHeight,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      elevation: 8,
+      shadowColor: Colors.black26,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: ValueListenableBuilder<String>(
+          valueListenable: query,
+          builder: (_, q, __) {
+            final list =
+                items
+                    .where(
+                      (e) => labelOf(e).toLowerCase().contains(q.toLowerCase()),
+                    )
+                    .toList();
+            if (list.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'No results found',
+                  style: TextStyle(fontSize: 13, color: _kSubtext),
+                ),
+              );
+            }
+            return ListView.separated(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              itemCount: list.length,
+              separatorBuilder:
+                  (_, __) => const Divider(height: 1, color: _kBorder),
+              itemBuilder: (_, i) {
+                final e = list[i];
+                final sel = idOf(e) == selectedId;
+                return InkWell(
+                  onTap: () => onSelected(e),
+                  child: Container(
+                    height: 48,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    color:
+                        sel ? _kPrimary.withOpacity(0.06) : Colors.transparent,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            labelOf(e),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: sel ? _kPrimary : _kInk,
+                              fontWeight:
+                                  sel ? FontWeight.w600 : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (sel)
+                          const Icon(
+                            Icons.check_rounded,
+                            color: _kPrimary,
+                            size: 18,
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }

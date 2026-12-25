@@ -12,10 +12,17 @@ class EmployeeTaskListScreen extends StatefulWidget {
   final Map<String, dynamic> employee;
   final DateTime? initialDate;
 
+  /// Logged-in reviewer (manager/admin). Sent as reviewed_by_id / reviewed_by_name
+  /// when saving attendance. If null they are simply omitted from the request.
+  final String? reviewerId;
+  final String? reviewerName;
+
   const EmployeeTaskListScreen({
     super.key,
     required this.employee,
     this.initialDate,
+    this.reviewerId,
+    this.reviewerName,
   });
 
   @override
@@ -28,6 +35,8 @@ class _EmployeeTaskListScreenState extends State<EmployeeTaskListScreen>
 
   List<Map<String, dynamic>> _tasks = [];
   Map<String, dynamic> _summary = {};
+  Map<String, dynamic>? _attendance;
+  bool _savingAttendance = false;
   bool _isLoading = true;
   String _errorMessage = '';
   late DateTime _selectedDate;
@@ -126,7 +135,12 @@ class _EmployeeTaskListScreenState extends State<EmployeeTaskListScreen>
 
       final rawData = content['data'];
       final rawSummary = content['summary'];
+      final rawAttendance = content['attendance'];
       setState(() {
+        _attendance =
+            rawAttendance is Map
+                ? Map<String, dynamic>.from(rawAttendance)
+                : null;
         _tasks =
         rawData is List
             ? List<Map<String, dynamic>>.from(
@@ -213,6 +227,7 @@ class _EmployeeTaskListScreenState extends State<EmployeeTaskListScreen>
         child: Column(
           children: [
             _buildAppBar(empName, empId),
+            if (!_isLoading && _errorMessage.isEmpty) _buildAttendanceCard(),
             Expanded(
               child:
               _isLoading
@@ -365,6 +380,422 @@ class _EmployeeTaskListScreenState extends State<EmployeeTaskListScreen>
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  // ── ATTENDANCE ─────────────────────────────────────────────────────────────
+  bool _attFlag(String key) {
+    final v = _attendance?[key];
+    return v == true || v == 1 || v == '1';
+  }
+
+  String _hm(dynamic t) {
+    final s = t?.toString() ?? '';
+    if (s.isEmpty) return '--:--';
+    final p = s.split(':');
+    if (p.length < 2) return s;
+    return '${p[0].padLeft(2, '0')}:${p[1].padLeft(2, '0')}';
+  }
+
+  Widget _badge(IconData icon, String label, Color color, {bool soft = false}) {
+    return Container(
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      decoration: BoxDecoration(
+        color: soft ? _surface : color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: soft ? _border : color.withOpacity(0.18)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: _fontSizeSmall,
+              fontWeight: FontWeight.w700,
+              color: color,
+              height: 1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAttendanceCard() {
+    final a = _attendance;
+    final hasData = a != null && a.isNotEmpty;
+
+    final status = a?['current_status']?.toString() ?? 'No record';
+    final isFull = _attFlag('is_full_day');
+    final isHalf = _attFlag('is_half_day');
+    final isLeave = _attFlag('is_leave');
+    final isPerm = _attFlag('is_permission');
+    final permMins = (a?['permission_mins'] as num?)?.toInt() ?? 0;
+    final isLate = _attFlag('is_late');
+    final lateMins = (a?['late_by_mins'] as num?)?.toInt() ?? 0;
+    final sessions = (a?['sessions_count'] as num?)?.toInt() ?? 0;
+
+    final monthLabel = a?['month_label']?.toString() ?? '';
+    final monthLateMins = (a?['month_late_mins'] as num?)?.toInt() ?? 0;
+    final monthLateDays = (a?['month_late_days'] as num?)?.toInt() ?? 0;
+    final monthPermMins = (a?['month_permission_mins'] as num?)?.toInt() ?? 0;
+    final monthPermDays = (a?['month_permission_days'] as num?)?.toInt() ?? 0;
+
+    final Color statusColor =
+        isLeave
+            ? _purple
+            : status.toLowerCase() == 'present'
+            ? _success
+            : hasData
+            ? _warning
+            : _inkLight;
+    final IconData statusIcon =
+        isLeave
+            ? Icons.beach_access_rounded
+            : status.toLowerCase() == 'present'
+            ? Icons.check_circle_rounded
+            : status.toLowerCase() == 'late'
+            ? Icons.schedule_rounded
+            : Icons.cancel_rounded;
+
+    final sessionList = a?['sessions'];
+    bool? withinRadius;
+    if (sessionList is List && sessionList.isNotEmpty && sessionList.last is Map) {
+      final v = (sessionList.last as Map)['is_within_office_radius'];
+      if (v is bool) withinRadius = v;
+    }
+
+    final checkOut = a?['check_out_time'];
+
+    // Badges only appear once they carry information (no "not set" placeholder).
+    final badges = <Widget>[
+      if (isFull) _badge(Icons.wb_sunny_rounded, 'Full Day', _success),
+      if (isHalf) _badge(Icons.timelapse_rounded, 'Half Day', _teal),
+      if (isLeave) _badge(Icons.beach_access_rounded, 'Leave', _purple),
+      if (isLate) _badge(Icons.alarm_rounded, 'Late ${_fmtDur(lateMins)}', _orange),
+      if (isPerm)
+        _badge(Icons.timer_rounded, 'Permission ${_fmtDur(permMins)}', _primary),
+      if (sessions > 0)
+        _badge(
+          Icons.repeat_rounded,
+          '$sessions session${sessions > 1 ? 's' : ''}',
+          _inkLight,
+          soft: true,
+        ),
+      if (withinRadius != null)
+        _badge(
+          withinRadius ? Icons.location_on_rounded : Icons.location_off_rounded,
+          withinRadius ? 'In office radius' : 'Outside radius',
+          withinRadius ? _success : _danger,
+        ),
+    ];
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Header: title · status · review ──
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: statusColor.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.fingerprint_rounded, size: 18, color: statusColor),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Attendance',
+                  style: TextStyle(
+                    fontSize: _fontSizeBase,
+                    fontWeight: FontWeight.w800,
+                    color: _ink,
+                  ),
+                ),
+              ),
+              _badge(statusIcon, status, statusColor),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: _savingAttendance ? null : _openAttendanceReview,
+                child: Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [_accent, _accentDeep]),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Center(
+                    child:
+                        _savingAttendance
+                            ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: _white,
+                              ),
+                            )
+                            : const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.rate_review_rounded, size: 13, color: _white),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Review',
+                                  style: TextStyle(
+                                    fontSize: _fontSizeSmall,
+                                    fontWeight: FontWeight.w700,
+                                    color: _white,
+                                    height: 1,
+                                  ),
+                                ),
+                              ],
+                            ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // ── Times: four equal cells ──
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+            decoration: BoxDecoration(
+              color: _surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _border),
+            ),
+            child: IntrinsicHeight(
+              child: Row(
+                children: [
+                  _attStat('Check-in', _hm(a?['check_in_time'])),
+                  _attDivider(),
+                  _attStat('Check-out', checkOut == null ? '--:--' : _hm(checkOut)),
+                  _attDivider(),
+                  _attStat(
+                    'Shift',
+                    '${_hm(a?['scheduled_in_time'])}–${_hm(a?['scheduled_out_time'])}',
+                  ),
+                  _attDivider(),
+                  _attStat('Worked', a?['total_working_hours']?.toString() ?? '0:00'),
+                ],
+              ),
+            ),
+          ),
+
+          if (badges.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, children: badges),
+          ],
+
+          // ── This month: late + permission ──
+          if (hasData) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.calendar_month_rounded, size: 12, color: _inkLight),
+                const SizedBox(width: 5),
+                Text(
+                  monthLabel.isNotEmpty ? 'This month · $monthLabel' : 'This month',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: _inkLight,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _MonthTile(
+                    icon: Icons.alarm_rounded,
+                    label: 'Late · $monthLateDays day${monthLateDays == 1 ? '' : 's'}',
+                    value: _fmtDur(monthLateMins),
+                    color: _orange,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _MonthTile(
+                    icon: Icons.timer_rounded,
+                    label:
+                        'Permission · $monthPermDays day${monthPermDays == 1 ? '' : 's'}',
+                    value: _fmtDur(monthPermMins),
+                    color: _primary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _attDivider() => Container(width: 1, color: _border);
+
+  Widget _attStat(String label, String value) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: _inkLight,
+              ),
+            ),
+            const SizedBox(height: 3),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: _fontSizeBase,
+                  fontWeight: FontWeight.w700,
+                  color: _ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAttendanceReview() async {
+    HapticFeedback.lightImpact();
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder:
+          (_) => _AttendanceReviewSheet(
+            dateLabel: _displayDate,
+            initialFullDay: _attFlag('is_full_day'),
+            initialHalfDay: _attFlag('is_half_day'),
+            initialLeave: _attFlag('is_leave'),
+            initialPermission: _attFlag('is_permission'),
+            initialPermissionMins:
+                (_attendance?['permission_mins'] as num?)?.toInt() ?? 0,
+            lateMins:
+                _attFlag('is_late')
+                    ? ((_attendance?['late_by_mins'] as num?)?.toInt() ?? 0)
+                    : 0,
+            monthLabel: _attendance?['month_label']?.toString() ?? '',
+            monthLateMins: (_attendance?['month_late_mins'] as num?)?.toInt() ?? 0,
+            monthLateDays: (_attendance?['month_late_days'] as num?)?.toInt() ?? 0,
+            monthPermMins:
+                (_attendance?['month_permission_mins'] as num?)?.toInt() ?? 0,
+            monthPermDays:
+                (_attendance?['month_permission_days'] as num?)?.toInt() ?? 0,
+          ),
+    );
+    if (result != null && mounted) {
+      await _saveAttendance(result);
+    }
+  }
+
+  Future<void> _saveAttendance(Map<String, dynamic> r) async {
+    setState(() => _savingAttendance = true);
+    try {
+      // Only fields update_employee_attendance.php actually reads.
+      // check_in/out time + lat/long are intentionally NOT sent: this is a
+      // review, and sending check_in_time would create/alter a session.
+      final vcon = <String, dynamic>{
+        'target_employee_id': widget.employee['employee_id'],
+        'target_employee_name': widget.employee['employee_name'],
+        'date': _formattedDate,
+        'is_full_day': r['is_full_day'],
+        'is_half_day': r['is_half_day'],
+        'is_leave': r['is_leave'],
+        'is_permission': r['is_permission'],
+        'permission_mins': r['permission_mins'],
+        if (widget.reviewerId != null && widget.reviewerId!.isNotEmpty)
+          'reviewed_by_id': widget.reviewerId,
+        if (widget.reviewerName != null && widget.reviewerName!.isNotEmpty)
+          'reviewed_by_name': widget.reviewerName,
+      };
+
+      final response = await _apiService.callApi(
+        requestTag: 'update_employee_attendance',
+        vcon: vcon,
+        requireAuth: true,
+      );
+      if (!mounted) return;
+
+      final raw = response['content'];
+      final content =
+          raw is Map
+              ? Map<String, dynamic>.from(raw)
+              : (raw is List && raw.isNotEmpty && raw.first is Map)
+              ? Map<String, dynamic>.from(raw.first as Map)
+              : <String, dynamic>{};
+      if (content['error'] == true) {
+        throw Exception(content['message'] ?? 'Failed to update attendance');
+      }
+
+      // Optimistic local update, then silent refresh from the server.
+      setState(() {
+        _attendance = {
+          ...?_attendance,
+          'is_full_day': r['is_full_day'] == 1,
+          'is_half_day': r['is_half_day'] == 1,
+          'is_leave': r['is_leave'] == 1,
+          'is_permission': r['is_permission'] == 1,
+          'permission_mins': r['permission_mins'],
+        };
+      });
+      _showSnack('Attendance updated', _success);
+      _loadTasks(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(e.toString().replaceFirst('Exception: ', ''), _danger);
+    } finally {
+      if (mounted) setState(() => _savingAttendance = false);
+    }
+  }
+
+  void _showSnack(String msg, Color color) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: color,
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }
@@ -623,6 +1054,455 @@ class _EmployeeTaskListScreenState extends State<EmployeeTaskListScreen>
             style: const TextStyle(fontSize: _fontSizeSmall, color: _inkLight),
           ),
         ],
+      ),
+    );
+  }
+}
+
+String _fmtDur(int m) {
+  if (m <= 0) return '0m';
+  final h = m ~/ 60;
+  final r = m % 60;
+  if (h == 0) return '${r}m';
+  return r == 0 ? '${h}h' : '${h}h ${r}m';
+}
+
+/// Small tinted tile: icon · label (small) · value (bold). Used on the
+/// attendance card and inside the review sheet.
+class _MonthTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  const _MonthTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withOpacity(0.18)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 15, color: color),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 1),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ATTENDANCE REVIEW SHEET
+// ─────────────────────────────────────────────────────────────────────────────
+class _AttendanceReviewSheet extends StatefulWidget {
+  final String dateLabel;
+  final bool initialFullDay;
+  final bool initialHalfDay;
+  final bool initialLeave;
+  final bool initialPermission;
+  final int initialPermissionMins;
+  final int lateMins;
+  final String monthLabel;
+  final int monthLateMins;
+  final int monthLateDays;
+  final int monthPermMins;
+  final int monthPermDays;
+
+  const _AttendanceReviewSheet({
+    required this.dateLabel,
+    required this.initialFullDay,
+    required this.initialHalfDay,
+    required this.initialLeave,
+    required this.initialPermission,
+    required this.initialPermissionMins,
+    required this.lateMins,
+    required this.monthLabel,
+    required this.monthLateMins,
+    required this.monthLateDays,
+    required this.monthPermMins,
+    required this.monthPermDays,
+  });
+
+  @override
+  State<_AttendanceReviewSheet> createState() => _AttendanceReviewSheetState();
+}
+
+class _AttendanceReviewSheetState extends State<_AttendanceReviewSheet> {
+  static const Color _white = Color(0xFFFFFFFF);
+  static const Color _accent = Color(0xFF3B6FFF);
+  static const Color _accentDeep = Color(0xFF6C4EFF);
+  static const Color _accentSoft = Color(0xFFEAEEFF);
+  static const Color _ink = Color(0xFF111318);
+  static const Color _inkLight = Color(0xFF6B7280);
+  static const Color _surface = Color(0xFFF2F4FA);
+  static const Color _border = Color(0xFFE4E8F0);
+  static const Color _danger = Color(0xFFEF4444);
+
+  // 'none' | 'full' | 'half' | 'leave'
+  late String _dayType;
+  late bool _permission;
+  late TextEditingController _minsCtrl;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _dayType =
+        widget.initialLeave
+            ? 'leave'
+            : widget.initialHalfDay
+            ? 'half'
+            : widget.initialFullDay
+            ? 'full'
+            : 'none';
+    _permission = widget.initialPermission;
+    _minsCtrl = TextEditingController(
+      text: widget.initialPermissionMins > 0 ? '${widget.initialPermissionMins}' : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _minsCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final mins = int.tryParse(_minsCtrl.text.trim()) ?? 0;
+    if (_permission && mins <= 0) {
+      setState(() => _error = 'Enter permission minutes (greater than 0)');
+      return;
+    }
+    Navigator.pop(context, {
+      'is_full_day': _dayType == 'full' ? 1 : 0,
+      'is_half_day': _dayType == 'half' ? 1 : 0,
+      'is_leave': _dayType == 'leave' ? 1 : 0,
+      'is_permission': _permission ? 1 : 0,
+      'permission_mins': _permission ? mins : 0,
+    });
+  }
+
+  Widget _dayOption(String value, String label, IconData icon, Color color) {
+    final selected = _dayType == value;
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() => _dayType = selected ? 'none' : value);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? color.withOpacity(0.12) : _surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: selected ? color : _border, width: selected ? 1.5 : 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: selected ? color : _inkLight),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: selected ? color : _inkLight,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Container(
+      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset),
+      decoration: const BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Review Attendance',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _ink),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.dateLabel,
+                style: const TextStyle(fontSize: 12, color: _inkLight),
+              ),
+              if (widget.lateMins > 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.info_outline_rounded, size: 14, color: Color(0xFFF97316)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Employee was late by ${widget.lateMins} min. '
+                          'Use Permission below to excuse it.',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFFC2410C)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Icon(Icons.calendar_month_rounded, size: 13, color: _inkLight),
+                  const SizedBox(width: 5),
+                  Text(
+                    widget.monthLabel.isNotEmpty
+                        ? 'This month · ${widget.monthLabel}'
+                        : 'This month',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _inkLight,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: _MonthTile(
+                      icon: Icons.alarm_rounded,
+                      label:
+                          'Late · ${widget.monthLateDays} day${widget.monthLateDays == 1 ? '' : 's'}',
+                      value: _fmtDur(widget.monthLateMins),
+                      color: const Color(0xFFF97316),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _MonthTile(
+                      icon: Icons.timer_rounded,
+                      label:
+                          'Permission · ${widget.monthPermDays} day${widget.monthPermDays == 1 ? '' : 's'}',
+                      value: _fmtDur(widget.monthPermMins),
+                      color: const Color(0xFF6366F1),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                'Day type',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _ink),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _dayOption('full', 'Full Day', Icons.wb_sunny_rounded, const Color(0xFF10B981)),
+                  _dayOption('half', 'Half Day', Icons.timelapse_rounded, const Color(0xFF14B8A6)),
+                  _dayOption('leave', 'Leave', Icons.beach_access_rounded, const Color(0xFF8B5CF6)),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+                decoration: BoxDecoration(
+                  color: _surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Permission',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _ink),
+                          ),
+                        ),
+                        Switch(
+                          value: _permission,
+                          activeColor: _accent,
+                          onChanged: (v) => setState(() {
+                            _permission = v;
+                            _error = null;
+                          }),
+                        ),
+                      ],
+                    ),
+                    if (_permission) ...[
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 110,
+                            child: TextField(
+                              controller: _minsCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                              onChanged: (_) => setState(() => _error = null),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                labelText: 'Minutes',
+                                filled: true,
+                                fillColor: _white,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: const BorderSide(color: _border),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final m in [15, 30, 60, 120])
+                                  GestureDetector(
+                                    onTap: () => setState(() {
+                                      _minsCtrl.text = '$m';
+                                      _error = null;
+                                    }),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: _accentSoft,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '${m}m',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: _accent,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _error!,
+                        style: const TextStyle(fontSize: 12, color: _danger),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              GestureDetector(
+                onTap: _submit,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [_accent, _accentDeep]),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Center(
+                    child: Text(
+                      'Save Attendance',
+                      style: TextStyle(
+                        color: _white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

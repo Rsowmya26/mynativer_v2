@@ -3,19 +3,35 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // COMMERCIAL SCREEN
 //
+// APIs used:
+//   • get_slots        → list of delivery slots, powers the slot dropdown
+//                         (same API/model used by PackingScreen)
+//   • get_commercial    → paginated commercial bill list, filtered by
+//                         bill_date / slot_id / search
+//   • user_dropdown_list → user autocomplete for the Add dialog
+//   • add_commercial    → create a new commercial bill (now includes
+//                         slot_id / slot_name, same as the list filter)
+//
 // Features:
-//   • Date picker + AM/PM session toggle (auto-defaults to current date/session)
-//   • List commercial bills (user id, name, product, qty, rate, price)
+//   • Date picker + Slot dropdown (loaded from get_slots, defaults to
+//     "All Slots") — replaces the old AM/PM session toggle, same pattern
+//     as PackingScreen
+//   • Real-time search with debounce → triggers backend search + resets page
+//   • Paginated list (prev / next), same shape as PackingScreen
+//   • List commercial bills (user id, name, product, qty, rate, price, slot)
 //   • Add commercial bill via dialog (user autocomplete, product dropdown,
-//     qty / rate / price fields)
+//     slot dropdown, qty / rate / price fields)
 //   • product_category fixed to Milk / PCID_00001
 //   • staff_id / staff_name sourced from session (acon)
 //   • bill_date / bill_noon sourced from current selected date/session at add time
+//   • slot_id / slot_name sourced from the selected slot at add time
 // ─────────────────────────────────────────────────────────────────────────────
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
+import '../Packing/PackingScreen.dart' show Slot;
 
 // ─── Design tokens (matches ProjectionScreen / PackingScreen palette) ─────────
 const Color _kBg = Color(0xFFF2F4FA);
@@ -80,6 +96,9 @@ class CommercialBill {
   final double price;
   final String billDate;
   final String billNoon;
+  final String slotId;
+  final String slotName;
+  final String staffName;
   final String createdAt;
 
   const CommercialBill({
@@ -93,6 +112,9 @@ class CommercialBill {
     required this.price,
     required this.billDate,
     required this.billNoon,
+    required this.slotId,
+    required this.slotName,
+    required this.staffName,
     required this.createdAt,
   });
 
@@ -107,7 +129,47 @@ class CommercialBill {
     price: double.tryParse(j['price']?.toString() ?? '0') ?? 0,
     billDate: j['bill_date']?.toString() ?? '',
     billNoon: j['bill_noon']?.toString() ?? '',
+    slotId: j['slot_id']?.toString() ?? '',
+    slotName: j['slot_name']?.toString() ?? '',
+    staffName: j['staff_name']?.toString() ?? '',
     createdAt: j['created_at']?.toString() ?? '',
+  );
+}
+
+// ─── Pagination (same shape as PackingScreen's get_packing_history) ──────────
+class _Pagination {
+  final int currentPage;
+  final int pageSize;
+  final int totalRecords;
+  final int totalPages;
+  final bool hasNext;
+  final bool hasPrev;
+
+  const _Pagination({
+    required this.currentPage,
+    required this.pageSize,
+    required this.totalRecords,
+    required this.totalPages,
+    required this.hasNext,
+    required this.hasPrev,
+  });
+
+  factory _Pagination.empty() => const _Pagination(
+    currentPage: 1,
+    pageSize: 10,
+    totalRecords: 0,
+    totalPages: 0,
+    hasNext: false,
+    hasPrev: false,
+  );
+
+  factory _Pagination.fromJson(Map<String, dynamic> j) => _Pagination(
+    currentPage: int.tryParse(j['page']?.toString() ?? '') ?? 1,
+    pageSize: int.tryParse(j['page_size']?.toString() ?? '') ?? 10,
+    totalRecords: int.tryParse(j['total']?.toString() ?? '') ?? 0,
+    totalPages: int.tryParse(j['total_pages']?.toString() ?? '') ?? 0,
+    hasNext: j['has_next'] == true,
+    hasPrev: j['has_prev'] == true,
   );
 }
 
@@ -136,6 +198,19 @@ class _CommercialScreenState extends State<CommercialScreen> {
 
   late DateTime _selectedDate;
   String _selectedNoon = 'AM';
+
+  // ─── Slot state (replaces the old AM/PM toggle) — same pattern/API as
+  // PackingScreen: loaded from get_slots, '' = "All Slots" (the default). ───
+  List<Slot> _slots = [];
+  String _selectedSlotId = '';
+  bool _slotsLoading = false;
+
+  // ─── Search + pagination (same shape as PackingScreen's get_packing_history) ─
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+  _Pagination _pagination = _Pagination.empty();
+  int _currentPage = 1;
+  static const int _perPage = 10;
 
   // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -174,6 +249,79 @@ class _CommercialScreenState extends State<CommercialScreen> {
     _selectedDate = DateTime.now();
     _selectedNoon = _getCurrentNoon();
     _loadStaffData();
+    _loadSlots();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  // ── Slots (dropdown replacing the old AM/PM toggle) ────────────────────────
+  // Same API/model as PackingScreen: GET get_slots → List<Slot>.
+  Future<void> _loadSlots() async {
+    if (!mounted) return;
+    setState(() => _slotsLoading = true);
+    try {
+      final data = await _apiService.callApi(
+        requestTag: 'get_slots',
+        vcon: const {},
+        requireAuth: true,
+      );
+      final contentMap = data['content'] as Map<String, dynamic>? ?? {};
+      final rawList =
+          (contentMap['data'] as List? ?? []).whereType<Map<String, dynamic>>();
+      final slots = rawList.map((j) => Slot.fromJson(j)).toList();
+      // Slot stays on "All Slots" ('') — the list loads every slot, unfiltered.
+      if (mounted) {
+        setState(() {
+          _slots = slots;
+          _slotsLoading = false;
+        });
+      }
+    } catch (_) {
+      // If slots fail to load, the dropdown just stays on "All Slots".
+      if (mounted) setState(() => _slotsLoading = false);
+    }
+    _loadCommercials();
+  }
+
+  // ── Search (debounced, resets to page 1 like PackingScreen) ────────────────
+  void _onSearchChanged(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), () {
+      setState(() => _currentPage = 1);
+      _loadCommercials();
+    });
+  }
+
+  void _onSlotChanged(String slotId) {
+    setState(() {
+      _selectedSlotId = slotId;
+      _currentPage = 1;
+    });
+    _loadCommercials();
+  }
+
+  /// Currently selected slot object (null when "All Slots" or not found).
+  Slot? get _selectedSlot {
+    if (_selectedSlotId.isEmpty) return null;
+    final match = _slots.where((s) => s.slotId == _selectedSlotId);
+    return match.isNotEmpty ? match.first : null;
+  }
+
+  // ── Pagination ───────────────────────────────────────────────────────────
+  void _nextPage() {
+    if (!_pagination.hasNext) return;
+    setState(() => _currentPage++);
+    _loadCommercials();
+  }
+
+  void _prevPage() {
+    if (!_pagination.hasPrev) return;
+    setState(() => _currentPage--);
     _loadCommercials();
   }
 
@@ -204,9 +352,17 @@ class _CommercialScreenState extends State<CommercialScreen> {
     });
 
     try {
+      final vcon = <String, dynamic>{
+        'bill_date': _formattedDate,
+        'page': _currentPage,
+        'per_page': _perPage,
+        'search': _searchCtrl.text.trim(),
+      };
+      if (_selectedSlotId.isNotEmpty) vcon['slot_id'] = _selectedSlotId;
+
       final resp = await _apiService.callApi(
         requestTag: 'get_commercial',
-        vcon: {'bill_date': _formattedDate, 'bill_noon': _selectedNoon},
+        vcon: vcon,
         requireAuth: true,
       );
       final content = resp['content'] as Map<String, dynamic>? ?? {};
@@ -214,12 +370,19 @@ class _CommercialScreenState extends State<CommercialScreen> {
         throw Exception(content['message']?.toString() ?? 'Failed to load');
       }
       final rawBills = content['bills'] as List<dynamic>? ?? [];
+      final pag =
+          content['pagination'] != null
+              ? _Pagination.fromJson(
+                content['pagination'] as Map<String, dynamic>,
+              )
+              : _Pagination.empty();
       if (!mounted) return;
       setState(() {
         _bills =
             rawBills
                 .map((e) => CommercialBill.fromJson(e as Map<String, dynamic>))
                 .toList();
+        _pagination = pag;
         _isLoading = false;
       });
     } catch (e) {
@@ -263,9 +426,10 @@ class _CommercialScreenState extends State<CommercialScreen> {
   // ─── date navigation ────────────────────────────────────────────────────────
 
   void _prevDate() {
-    setState(
-      () => _selectedDate = _selectedDate.subtract(const Duration(days: 1)),
-    );
+    setState(() {
+      _selectedDate = _selectedDate.subtract(const Duration(days: 1));
+      _currentPage = 1;
+    });
     _loadCommercials();
   }
 
@@ -278,9 +442,10 @@ class _CommercialScreenState extends State<CommercialScreen> {
       _selectedDate.day,
     );
     if (selectedOnly.isBefore(todayOnly)) {
-      setState(
-        () => _selectedDate = _selectedDate.add(const Duration(days: 1)),
-      );
+      setState(() {
+        _selectedDate = _selectedDate.add(const Duration(days: 1));
+        _currentPage = 1;
+      });
       _loadCommercials();
     }
   }
@@ -300,7 +465,10 @@ class _CommercialScreenState extends State<CommercialScreen> {
           ),
     );
     if (picked != null && picked != _selectedDate) {
-      setState(() => _selectedDate = picked);
+      setState(() {
+        _selectedDate = picked;
+        _currentPage = 1;
+      });
       _loadCommercials();
     }
   }
@@ -332,7 +500,11 @@ class _CommercialScreenState extends State<CommercialScreen> {
             currentNoon: _selectedNoon,
             staffId: staffId,
             staffName: staffName,
+            slots: _slots,
+            slotsLoading: _slotsLoading,
+            initialSlot: _selectedSlot,
             onAdded: () {
+              _currentPage = 1;
               _loadCommercials();
             },
             addCommercial: _addCommercial,
@@ -351,6 +523,7 @@ class _CommercialScreenState extends State<CommercialScreen> {
           children: [
             _buildAppBar(),
             _buildDateSelector(),
+            _buildSearchField(),
             Expanded(child: _buildBody()),
           ],
         ),
@@ -361,6 +534,10 @@ class _CommercialScreenState extends State<CommercialScreen> {
   // ─── AppBar ─────────────────────────────────────────────────────────────────
 
   Widget _buildAppBar() {
+    final hasPrev = _pagination.hasPrev;
+    final hasNext = _pagination.hasNext;
+    final totalPages = _pagination.totalPages;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: const BoxDecoration(
@@ -386,6 +563,38 @@ class _CommercialScreenState extends State<CommercialScreen> {
               ),
             ),
           ),
+          // Pagination (page N/M with prev/next) — same pattern as Packing
+          if (totalPages > 1) ...[
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32),
+              icon: Icon(
+                Icons.chevron_left_rounded,
+                size: 24,
+                color: hasPrev ? _kAccent : _kBorder,
+              ),
+              onPressed: hasPrev && !_isLoading ? _prevPage : null,
+            ),
+            Text(
+              '${_pagination.currentPage}/$totalPages',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: _kInk,
+              ),
+            ),
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32),
+              icon: Icon(
+                Icons.chevron_right_rounded,
+                size: 24,
+                color: hasNext ? _kAccent : _kBorder,
+              ),
+              onPressed: hasNext && !_isLoading ? _nextPage : null,
+            ),
+            const SizedBox(width: 6),
+          ],
           // Add button
           GestureDetector(
             onTap: _showAddDialog,
@@ -513,48 +722,149 @@ class _CommercialScreenState extends State<CommercialScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          // ── AM / PM toggle ──────────────────────────────────────────────────
-          Container(
-            decoration: BoxDecoration(
-              color: _kBg,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _kBorder),
-            ),
-            child: Row(
-              children:
-                  ['AM', 'PM'].map((noon) {
-                    final selected = _selectedNoon == noon;
-                    return GestureDetector(
-                      onTap: () {
-                        if (!selected) {
-                          setState(() => _selectedNoon = noon);
-                          _loadCommercials();
-                        }
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 9,
+          // ── Slot dropdown (replaces the old AM/PM toggle) — same
+          // PopupMenuButton pattern + get_slots API/model as PackingScreen. ──
+          Expanded(
+            child: SizedBox(
+              height: 44,
+              child: PopupMenuButton<String>(
+                enabled: !_slotsLoading,
+                onSelected: _onSlotChanged,
+                offset: const Offset(0, 44),
+                color: _kWhite,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: const BorderSide(color: _kBorder),
+                ),
+                itemBuilder: (ctx) {
+                  return [
+                    PopupMenuItem<String>(
+                      value: '',
+                      child: Text(
+                        'All Slots',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight:
+                              _selectedSlotId.isEmpty
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                          color: _selectedSlotId.isEmpty ? _kAccent : _kInk,
                         ),
-                        decoration: BoxDecoration(
-                          color: selected ? _kAccent : Colors.transparent,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
+                      ),
+                    ),
+                    for (final s in _slots)
+                      PopupMenuItem<String>(
+                        value: s.slotId,
                         child: Text(
-                          noon,
+                          '${s.slotName} (${s.startTimeFormatted} – ${s.endTimeFormatted})',
                           style: TextStyle(
                             fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: selected ? _kWhite : _kSubtext,
+                            fontWeight:
+                                _selectedSlotId == s.slotId
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                            color:
+                                _selectedSlotId == s.slotId ? _kAccent : _kInk,
                           ),
                         ),
                       ),
-                    );
-                  }).toList(),
+                  ];
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: _kBorder),
+                    borderRadius: BorderRadius.circular(10),
+                    color: _kBg,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _slotsLoading
+                          ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.5,
+                              color: _kAccent,
+                            ),
+                          )
+                          : const Icon(
+                            Icons.schedule_rounded,
+                            size: 15,
+                            color: _kAccent,
+                          ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _selectedSlotLabel,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _kInk,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(
+                        Icons.expand_more_rounded,
+                        size: 16,
+                        color: _kSubtext,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  String get _selectedSlotLabel {
+    if (_selectedSlotId.isEmpty) return 'All Slots';
+    final match = _slots.where((s) => s.slotId == _selectedSlotId);
+    return match.isNotEmpty ? match.first.slotName : 'All Slots';
+  }
+
+  // ─── Search field (debounced, same pattern as PackingScreen) ─────────────
+  Widget _buildSearchField() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+      color: _kWhite,
+      child: TextField(
+        controller: _searchCtrl,
+        onChanged: _onSearchChanged,
+        style: const TextStyle(fontSize: 13, color: _kInk),
+        decoration: InputDecoration(
+          hintText: 'Search user or product...',
+          hintStyle: const TextStyle(fontSize: 13, color: _kSubtext),
+          prefixIcon: const Icon(
+            Icons.search_rounded,
+            size: 18,
+            color: _kSubtext,
+          ),
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+          filled: true,
+          fillColor: _kBg,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: _kBorder),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: _kBorder),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: _kAccent, width: 1.5),
+          ),
+        ),
       ),
     );
   }
@@ -831,6 +1141,12 @@ class _AddCommercialDialog extends StatefulWidget {
   final String currentNoon;
   final String staffId;
   final String staffName;
+  // Slots for the required slot dropdown — same list/model as the screen's
+  // filter (loaded once via get_slots), plus whichever slot was selected in
+  // the filter bar so the dialog can default to it.
+  final List<Slot> slots;
+  final bool slotsLoading;
+  final Slot? initialSlot;
   final VoidCallback onAdded;
   final Future<void> Function(Map<String, dynamic>) addCommercial;
 
@@ -840,6 +1156,9 @@ class _AddCommercialDialog extends StatefulWidget {
     required this.currentNoon,
     required this.staffId,
     required this.staffName,
+    required this.slots,
+    required this.slotsLoading,
+    this.initialSlot,
     required this.onAdded,
     required this.addCommercial,
   });
@@ -856,6 +1175,7 @@ class _AddCommercialDialogState extends State<_AddCommercialDialog> {
   // Selected values
   Map<String, dynamic>? _selectedUser;
   _Product? _selectedProduct;
+  Slot? _selectedSlot;
 
   // Controllers
   final _qtyCtrl = TextEditingController();
@@ -876,6 +1196,7 @@ class _AddCommercialDialogState extends State<_AddCommercialDialog> {
   @override
   void initState() {
     super.initState();
+    _selectedSlot = widget.initialSlot;
     _loadUsers();
     _qtyCtrl.addListener(_computePrice);
     _rateCtrl.addListener(_computePrice);
@@ -987,6 +1308,10 @@ class _AddCommercialDialogState extends State<_AddCommercialDialog> {
       setState(() => _saveError = 'Please enter rate.');
       return;
     }
+    if (_selectedSlot == null) {
+      setState(() => _saveError = 'Please select a slot.');
+      return;
+    }
 
     setState(() {
       _isSaving = true;
@@ -1027,6 +1352,8 @@ class _AddCommercialDialogState extends State<_AddCommercialDialog> {
         'bill_noon': billNoon,
         'staff_id': widget.staffId,
         'staff_name': widget.staffName,
+        'slot_id': _selectedSlot!.slotId,
+        'slot_name': _selectedSlot!.slotName,
       };
 
       await widget.addCommercial(payload);
@@ -1160,12 +1487,16 @@ class _AddCommercialDialogState extends State<_AddCommercialDialog> {
                       DropdownButtonFormField<_Product>(
                         value: _selectedProduct,
                         decoration: _inputDecoration(hint: 'Select product'),
+                        isExpanded: true,
                         items:
                             _kProducts
                                 .map(
                                   (p) => DropdownMenuItem(
                                     value: p,
-                                    child: Text(p.productName),
+                                    child: Text(
+                                      p.productName,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 )
                                 .toList(),
@@ -1174,6 +1505,47 @@ class _AddCommercialDialogState extends State<_AddCommercialDialog> {
                         dropdownColor: _kWhite,
                         borderRadius: BorderRadius.circular(12),
                       ),
+                      const SizedBox(height: 14),
+
+                      // 2b. Slot field — same get_slots list as the screen's
+                      // filter bar, required so the bill is tagged with a slot.
+                      _fieldLabel('Slot'),
+                      const SizedBox(height: 6),
+                      widget.slotsLoading
+                          ? const SizedBox(
+                            height: 44,
+                            child: Center(
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.5,
+                                  color: _kAccent,
+                                ),
+                              ),
+                            ),
+                          )
+                          : DropdownButtonFormField<Slot>(
+                            value: _selectedSlot,
+                            decoration: _inputDecoration(hint: 'Select slot'),
+                            isExpanded: true,
+                            items:
+                                widget.slots
+                                    .map(
+                                      (s) => DropdownMenuItem(
+                                        value: s,
+                                        child: Text(
+                                          '${s.slotName} (${s.startTimeFormatted} – ${s.endTimeFormatted})',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                            onChanged: (v) => setState(() => _selectedSlot = v),
+                            style: const TextStyle(fontSize: 14, color: _kInk),
+                            dropdownColor: _kWhite,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                       const SizedBox(height: 14),
 
                       // 3. Qty + Rate + Price

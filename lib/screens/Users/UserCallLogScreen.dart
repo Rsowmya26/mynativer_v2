@@ -56,13 +56,45 @@ class UserCallLogScreen extends StatefulWidget {
   final String mobileNumber;
   final double closingBalance;
 
+  /// When true the page itself is never shown: only the "add call log"
+  /// bottom sheet opens (over the current screen) and the route closes
+  /// as soon as the sheet is dismissed.
+  final bool sheetOnly;
+
   const UserCallLogScreen({
     super.key,
     required this.userId,
     required this.userName,
     required this.mobileNumber,
     this.closingBalance = 0,
+    this.sheetOnly = false,
   });
+
+  /// Opens just the add-log modal for [userId] — no full page.
+  static Future<void> showAddLogSheet(
+    BuildContext context, {
+    required String userId,
+    required String userName,
+    required String mobileNumber,
+    double closingBalance = 0,
+  }) {
+    return Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        barrierColor: Colors.transparent,
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder:
+            (_, __, ___) => UserCallLogScreen(
+              userId: userId,
+              userName: userName,
+              mobileNumber: mobileNumber,
+              closingBalance: closingBalance,
+              sheetOnly: true,
+            ),
+      ),
+    );
+  }
 
   @override
   State<UserCallLogScreen> createState() => _UserCallLogScreenState();
@@ -93,9 +125,38 @@ class _UserCallLogScreenState extends State<UserCallLogScreen> {
   static const Color _purple = Color(0xFF8B5CF6);
   static const Color _teal = Color(0xFF14B8A6);
 
+  // ── Call type label ↔ API slug maps ────────────────────────────────────────
+  static const Map<String, String> _callTypeSlugs = {
+    'Collection Calls': 'collection_calls',
+    'Offer Calls': 'offer_calls',
+    'Lead Management': 'lead_management',
+    'Stopped Customers': 'stopped_customers',
+    'Feedback Calls': 'feedback_calls',
+    'User Incoming Calls': 'user_incoming_calls',
+    'Package Calls': 'package_calls',
+  };
+
+  static const Map<String, String> _callTypeLabels = {
+    'collection_calls': 'Collection Calls',
+    'offer_calls': 'Offer Calls',
+    'lead_management': 'Lead Management',
+    'stopped_customers': 'Stopped Customers',
+    'feedback_calls': 'Feedback Calls',
+    'user_incoming_calls': 'User Incoming Calls',
+    'package_calls': 'Package Calls',
+  };
+
   @override
   void initState() {
     super.initState();
+    if (widget.sheetOnly) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await _showCallLogSheet();
+        if (mounted) Navigator.of(context).pop();
+      });
+      return;
+    }
     _loadCallLogs();
   }
 
@@ -174,6 +235,7 @@ class _UserCallLogScreenState extends State<UserCallLogScreen> {
       'Stopped Customers',
       'Feedback Calls',
       'User Incoming Calls',
+      'Package Calls',
     ];
     String callStatus = 'Completed';
     String duration = '';
@@ -209,6 +271,8 @@ class _UserCallLogScreenState extends State<UserCallLogScreen> {
       {'val': 'Responded Within 1 Hour', 'lbl': 'Responded Within 1 Hour'},
       {'val': 'Responded Within 2 Hours', 'lbl': 'Responded Within 2 Hours'},
       {'val': 'Responded After 3+ Hours', 'lbl': 'Responded After 3+ Hours'},
+      {'val': 'Stock Already Available', 'lbl': 'Stock Already Available'},
+      {'val': 'Not Answered', 'lbl': 'Not Answered'},
       {'val': 'others', 'lbl': 'Others'},
     ];
 
@@ -283,7 +347,7 @@ class _UserCallLogScreenState extends State<UserCallLogScreen> {
                     'mobile_number': mobileNumber,
                     'closing_balance': closingBalance,
                     'interaction_type': interactionType,
-                    'call_type': callType ?? '',
+                    'call_type': _callTypeSlugs[callType] ?? callType ?? '',
                     'call_status': callStatus,
                     'duration': finalDuration,
                     'description': descController.text.trim(),
@@ -1133,7 +1197,8 @@ class _UserCallLogScreenState extends State<UserCallLogScreen> {
     final desc = log['description']?.toString() ?? 'No description';
     final behaviour = log['customer_behaviour']?.toString() ?? '';
     final staff = log['added_staff_name']?.toString() ?? '-';
-    final callType = log['call_type']?.toString() ?? '';
+    final callTypeRaw = log['call_type']?.toString() ?? '';
+    final callType = _callTypeLabels[callTypeRaw] ?? callTypeRaw;
 
     Color statusColor = _inkLighter;
     Color statusBg = _surface;
@@ -1599,6 +1664,12 @@ class _UserCallLogScreenState extends State<UserCallLogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.sheetOnly) {
+      return const Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SizedBox.shrink(),
+      );
+    }
     final r = Responsive(context);
     return Scaffold(
       backgroundColor: _surface,

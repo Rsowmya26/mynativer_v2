@@ -183,6 +183,7 @@ class _EmployeesScreenState extends State<EmployeesScreen>
               employeeId: employeeId,
               employeeName: employeeName,
               totalTasks: totalTasks,
+              nonSopTasks: _parseInt(taskData['non_sop_tasks_logged']),
               totalApprovedTasks: totalApprovedTasks,
               sopTasksCompleted: sopTasksCompleted,
               pendingTasks: pendingTasks,
@@ -200,6 +201,7 @@ class _EmployeesScreenState extends State<EmployeesScreen>
               employeeId: employeeId,
               employeeName: employeeName,
               totalTasks: 0,
+              nonSopTasks: 0,
               totalApprovedTasks: 0,
               sopTasksCompleted: 0,
               pendingTasks: 0,
@@ -407,7 +409,8 @@ class _EmployeesScreenState extends State<EmployeesScreen>
         '${days[_selectedDate.weekday - 1]}, ${months[_selectedDate.month - 1]} ${_selectedDate.day}';
 
     final total = _employees.length;
-    final withTasks = _employees.where((e) => e.totalTasks > 0).length;
+    final withTasks =
+        _employees.where((e) => e.totalTasks > 0 || e.nonSopTasks > 0).length;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -879,6 +882,46 @@ class _EmployeesScreenState extends State<EmployeesScreen>
                   color: _warning,
                   icon: Icons.admin_panel_settings_rounded,
                 ),
+              ] else if (emp.nonSopTasks > 0) ...[
+                // No SOP tasks, but non-SOP tasks were logged for this date
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.assignment_outlined,
+                      size: 14,
+                      color: _accent,
+                    ),
+                    const SizedBox(width: 5),
+                    const Text(
+                      'Non SOP Tasks',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _inkLight,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _accentSoft,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '${emp.nonSopTasks}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ] else ...[
                 const SizedBox(height: 8),
                 const Text(
@@ -1250,6 +1293,7 @@ class _EmployeePerf {
   final String employeeId;
   final String employeeName;
   final int totalTasks;
+  final int nonSopTasks; // non-SOP tasks logged for the date
   final int totalApprovedTasks;
   final int
   sopTasksCompleted; // employee-submitted (matches task list "Reported X/Y")
@@ -1264,6 +1308,7 @@ class _EmployeePerf {
     required this.employeeId,
     required this.employeeName,
     required this.totalTasks,
+    required this.nonSopTasks,
     required this.totalApprovedTasks,
     required this.sopTasksCompleted,
     required this.pendingTasks,

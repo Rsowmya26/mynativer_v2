@@ -1,0 +1,301 @@
+Test Case ID,Module Name,Description,Preconditions,Test Steps,Expected Result
+TC-001,Package Listing,Verify Package Management screen opens,Super Admin logged in,1. Navigate to Package Management,Screen opens with header search filters and list
+TC-002,Package Listing,Verify title shown,Screen open,1. Observe top bar,Package Management title shown
+TC-003,Package Listing,Verify title bold,Screen open,1. Observe,Title in bold heavy weight
+TC-004,Package Listing,Verify back arrow shown,Screen open,1. Observe top left,Back arrow icon visible
+TC-005,Package Listing,Verify back arrow tap returns,Screen open,1. Tap back arrow,Previous screen shown
+TC-006,Package Listing,Verify back arrow haptic,Device haptics,1. Tap back,Light vibration felt
+TC-007,Package Listing,Verify search box shown,Screen open,1. Observe below header,Search box visible
+TC-008,Package Listing,Verify search placeholder,Empty search,1. Observe,Search packages placeholder shown
+TC-009,Package Listing,Verify search icon at left,Empty search,1. Observe,Search icon left of placeholder
+TC-010,Package Listing,Verify search arrow icon when empty,Empty search,1. Observe right side,Arrow icon shown
+TC-011,Package Listing,Verify search clear icon on typing,Text typed,1. Type any text,Clear X icon appears on right
+TC-012,Package Listing,Verify X and arrow never together,Any state,1. Type then clear,Only one of X or arrow shown at a time
+TC-013,Package Listing,Verify search tap Enter triggers search,Search text typed,1. Type name 2. Press Enter,List refreshes with matching packages
+TC-014,Package Listing,Verify search tap arrow triggers search,Search text typed,1. Type 2. Tap arrow,List refreshes
+TC-015,Package Listing,Verify X clears search,Search text typed,1. Tap X,Search box cleared
+TC-016,Package Listing,Verify X resets all filters,Search and filters set,1. Tap X,All filters reset and list reloads from page 1
+TC-017,Package Listing,Verify search matches name,List loaded,1. Type package name 2. Search,Only matching packages shown
+TC-018,Package Listing,Verify search no match,List loaded,1. Type gibberish 2. Search,Empty state shown with no packages found
+TC-019,Package Listing,Verify search case insensitive,List loaded,1. Type uppercase,Matches found regardless of case
+TC-020,Package Listing,Verify search trims whitespace,List loaded,1. Type spaces around name,Spaces ignored in search
+TC-021,Package Listing,Verify search empty string no effect,Empty search,1. Press Enter with empty,List unchanged
+TC-022,Package Listing,Verify duration filter button shown,Screen open,1. Observe filter row,Duration button visible
+TC-023,Package Listing,Verify category filter button shown,Screen open,1. Observe,Category button visible
+TC-024,Package Listing,Verify status filter button shown,Screen open,1. Observe,Status button visible
+TC-025,Package Listing,Verify duration default label,Screen open,1. Observe,Duration button shows Any Duration or All
+TC-026,Package Listing,Verify category default label,Screen open,1. Observe,Category button shows All
+TC-027,Package Listing,Verify status default label,Screen open,1. Observe,Status button shows All
+TC-028,Package Listing,Verify duration filter opens,Screen open,1. Tap Duration,Menu appears with options
+TC-029,Package Listing,Verify duration options,Menu open,1. Observe,Options listed Any Duration 7 14 30 Custom
+TC-030,Package Listing,Verify duration select reloads,Menu open,1. Pick 7 Days,Label updates and list refreshes from page 1
+TC-031,Package Listing,Verify category filter opens,Screen open,1. Tap Category,Menu appears
+TC-032,Package Listing,Verify category options,Menu open,1. Observe,Options All Milk Non Milk
+TC-033,Package Listing,Verify category select reloads,Menu open,1. Pick Milk,Label updates and list refreshes
+TC-034,Package Listing,Verify status filter opens,Screen open,1. Tap Status,Menu appears
+TC-035,Package Listing,Verify status options,Menu open,1. Observe,Options All Active Inactive
+TC-036,Package Listing,Verify status select reloads,Menu open,1. Pick Active,Label updates and list refreshes
+TC-037,Package Listing,Verify filter resets page to 1,Page 3,1. Change any filter,Page resets to 1
+TC-038,Package Listing,Verify All in category and status are separate,Both selected All,1. Change one All,Only that filter changes and other stays All
+TC-039,Package Listing,Verify Custom duration selectable,Menu open,1. Pick Custom,Label shows Custom no reload triggered
+TC-040,Package Listing,Verify Custom duration known gap,Menu open,1. Pick Custom,List does not refresh (known gap)
+TC-041,Package Listing,Verify filter haptic,Device haptics,1. Tap filter button,Selection click felt
+TC-042,Package Listing,Verify loading spinner,First load,1. Open screen,Central spinner shown
+TC-043,Package Listing,Verify error state,Server fails,1. Open with server down,Error icon shown with message
+TC-044,Package Listing,Verify error Retry button,Error state,1. Observe,Retry button visible
+TC-045,Package Listing,Verify Retry reloads,Error state,1. Tap Retry,List reloads
+TC-046,Package Listing,Verify empty state icon,No results,1. Search nonsense,Inbox icon shown
+TC-047,Package Listing,Verify empty state text,No results,1. Observe,No packages found shown
+TC-048,Package Listing,Verify list with data,List loaded,1. Open,Scrollable list of cards shown
+TC-049,Package Listing,Verify pagination hidden single page,Only 1 page,1. Observe top bar,No arrows or counter
+TC-050,Package Listing,Verify pagination shown multiple pages,More than 1 page,1. Observe,Left arrow counter right arrow shown
+TC-051,Package Listing,Verify page counter format,Multiple pages,1. Observe,Format like 1 of 5
+TC-052,Package Listing,Verify left arrow disabled page 1,Page 1,1. Observe,Left arrow greyed
+TC-053,Package Listing,Verify right arrow disabled last page,Last page,1. Observe,Right arrow greyed
+TC-054,Package Listing,Verify left arrow enabled off page 1,Page 2 plus,1. Observe,Left arrow active
+TC-055,Package Listing,Verify right arrow enabled off last page,Not last page,1. Observe,Right arrow active
+TC-056,Package Listing,Verify arrows disabled while loading,Loading,1. Tap arrow during load,No action
+TC-057,Package Listing,Verify right arrow navigates,Page 1 of 5,1. Tap right,Loads page 2 and counter shows 2 of 5
+TC-058,Package Listing,Verify left arrow navigates,Page 2 of 5,1. Tap left,Loads page 1
+TC-059,Package Listing,Verify pagination haptic,Device haptics,1. Tap arrow,Selection click felt
+TC-060,Package Listing,Verify FAB shown for Super Admin,Super Admin,1. Observe bottom right,Round plus button visible
+TC-061,Package Listing,Verify FAB hidden for non-admin,Non-admin,1. Observe,No plus button
+TC-062,Package Listing,Verify FAB tap opens Add screen,Super Admin,1. Tap plus,Add New Package screen opens
+TC-063,Package Listing,Verify FAB tap denied non-admin,Non-admin,1. Attempt tap,Access denied snackbar shown
+TC-064,Package Listing,Verify FAB haptic,Device haptics,1. Tap plus,Light vibration felt
+TC-065,Package Listing,Verify package card layout,List loaded,1. Observe card,Icon name description price products footer shown
+TC-066,Package Listing,Verify round picture shown,List loaded,1. Observe left,Round icon shown
+TC-067,Package Listing,Verify picture spinner while loading,Image loading,1. Observe,Small spinner on icon
+TC-068,Package Listing,Verify picture loads,Image available,1. Observe,Actual image shown after spinner
+TC-069,Package Listing,Verify picture fallback,No image,1. Observe,Box icon placeholder shown
+TC-070,Package Listing,Verify eye badge shown,List loaded,1. Observe bottom right of icon,Small eye badge overlaid
+TC-071,Package Listing,Verify package name bold,List loaded,1. Observe,Name shown in bold
+TC-072,Package Listing,Verify package name truncates,Very long name,1. Observe,Ellipsis after 2 lines
+TC-073,Package Listing,Verify description shown,List loaded,1. Observe under name,Description in smaller text
+TC-074,Package Listing,Verify description truncates,Very long description,1. Observe,Ellipsis after 2 lines
+TC-075,Package Listing,Verify description auto fallback,No description,1. Observe,Auto generated text shown
+TC-076,Package Listing,Verify price box shown,List loaded,1. Observe,Light blue green background box
+TC-077,Package Listing,Verify price label,List loaded,1. Observe,PACKAGE PRICE label shown
+TC-078,Package Listing,Verify selling price shown,List loaded,1. Observe,Large price value shown
+TC-079,Package Listing,Verify price Indian grouping,Price high,1. Observe,Grouping like 1 30 100 style
+TC-080,Package Listing,Verify whole number no decimals,Price 3599,1. Observe,Shown as 3599 no decimals
+TC-081,Package Listing,Verify decimal price,Price with decimals,1. Observe,Two decimals shown
+TC-082,Package Listing,Verify original price crossed out,Original higher,1. Observe,Crossed out price beside selling price
+TC-083,Package Listing,Verify crossed price hidden equal,Equal prices,1. Observe,No crossed price shown
+TC-084,Package Listing,Verify save badge shown,Saving exists,1. Observe,Green Save badge shown
+TC-085,Package Listing,Verify save amount correct,Saving exists,1. Observe,Save amount matches difference
+TC-086,Package Listing,Verify save badge hidden,Saving zero,1. Observe,No badge shown
+TC-087,Package Listing,Verify included section shown,Has products,1. Observe,What included section shown
+TC-088,Package Listing,Verify included pill count,Has products,1. Observe,Blue pill with count like 3 items
+TC-089,Package Listing,Verify included pill singular,Exactly 1 item,1. Observe,Text says 1 item
+TC-090,Package Listing,Verify product row name,Has products,1. Observe,Each product name listed
+TC-091,Package Listing,Verify product row quantity,Has products,1. Observe,Quantity and unit shown right
+TC-092,Package Listing,Verify product row hides zero qty,Qty zero,1. Observe,Quantity hidden
+TC-093,Package Listing,Verify included hidden no products,No products,1. Observe,No included section shown
+TC-094,Package Listing,Verify footer calendar icon,List loaded,1. Observe,Small calendar icon
+TC-095,Package Listing,Verify footer duration text,List loaded,1. Observe,Text like 30 days
+TC-096,Package Listing,Verify footer valid till text,Valid till exists,1. Observe,Text like 30 days valid till 23 Oct 2026
+TC-097,Package Listing,Verify footer valid till hidden,No valid till,1. Observe,Only duration shown
+TC-098,Package Listing,Verify toggle shown admin,Super Admin,1. Observe right footer,Active Inactive toggle shown
+TC-099,Package Listing,Verify toggle display only,Super Admin,1. Tap toggle,No action (display only)
+TC-100,Package Listing,Verify non-admin shows label,Non-admin,1. Observe right footer,Green Active or grey Inactive label
+TC-101,Package Listing,Verify non-admin Active green,Active package,1. Observe,Green Active label
+TC-102,Package Listing,Verify non-admin Inactive grey,Inactive package,1. Observe,Grey Inactive label
+TC-103,Package Listing,Verify card tap opens Edit admin,Super Admin,1. Tap card body,Edit Package screen opens
+TC-104,Package Listing,Verify card tap opens Details non-admin,Non-admin,1. Tap card body,Details pop-up opens
+TC-105,Package Listing,Verify eye badge tap opens Details admin,Super Admin,1. Tap eye badge,Details pop-up opens
+TC-106,Package Listing,Verify eye badge tap opens Details non-admin,Non-admin,1. Tap eye badge,Details pop-up opens
+TC-107,Package Listing,Verify card tap haptic,Device haptics,1. Tap card,Light vibration felt
+TC-108,Package Listing,Verify eye badge tap haptic,Device haptics,1. Tap eye,Light vibration felt
+TC-109,Package Listing,Verify card tap does not open toggle,Super Admin,1. Tap toggle area,No card tap triggered
+TC-110,Package Listing,Verify card tap does not open eye,List loaded,1. Tap eye badge,Details only no card tap
+TC-111,Package Listing,Verify details pop-up opens,Non-admin or eye tap,1. Tap,Sheet slides up
+TC-112,Package Listing,Verify details draggable,Popup open,1. Drag up,Sheet grows taller
+TC-113,Package Listing,Verify details min size,Popup open,1. Drag down,Sheet minimises to half
+TC-114,Package Listing,Verify details close button,Popup open,1. Tap X,Popup closes
+TC-115,Package Listing,Verify details header icon,Popup open,1. Observe,Icon shown in header
+TC-116,Package Listing,Verify details header name,Popup open,1. Observe,Package name shown
+TC-117,Package Listing,Verify package info section,Popup open,1. Observe,Package Information block
+TC-118,Package Listing,Verify package info fields,Popup open,1. Observe,All fields listed
+TC-119,Package Listing,Verify missing values shown as dash,Missing value,1. Observe,Dash shown never blank or null
+TC-120,Package Listing,Verify pricing section,Popup open,1. Observe,Pricing block
+TC-121,Package Listing,Verify package price highlighted,Popup open,1. Observe,Package price in green
+TC-122,Package Listing,Verify money formatting popup,Popup open,1. Observe,All money with Indian format
+TC-123,Package Listing,Verify package products section,Popup open,1. Observe,Package Products with count
+TC-124,Package Listing,Verify product delivery badge green,DAILY product,1. Observe,Green DAILY badge
+TC-125,Package Listing,Verify product delivery badge orange,WEEKDAY product,1. Observe,Orange badge with day names
+TC-126,Package Listing,Verify product qty shown,Popup open,1. Observe,Quantity shown
+TC-127,Package Listing,Verify product total shown,Popup open,1. Observe,Total shown
+TC-128,Package Listing,Verify product fixed per delivery shown,Popup open,1. Observe,Fixed per delivery shown
+TC-129,Package Listing,Verify product days shown,DAILY product,1. Observe,All 7 days shown
+TC-130,Package Listing,Verify product weekday days shown,WEEKDAY product,1. Observe,Three letter abbreviations
+TC-131,Package Listing,Verify product max weight shown,Popup open,1. Observe,Max weight shown
+TC-132,Package Listing,Verify MRP vs Package price,Popup open,1. Observe,Both shown with package price in green
+TC-133,Package Listing,Verify no products message,No products,1. Open popup,No product details available shown
+TC-134,Package Listing,Verify footer created by,Creator exists,1. Observe,Footer shows Created by
+TC-135,Package Listing,Verify footer updated by,Updater exists,1. Observe,Footer shows Updated by
+TC-136,Package Listing,Verify footer hidden no creator,No creator info,1. Observe,Footer hidden
+TC-137,Package Listing,Verify money Indian grouping 3 digits,Amount 3599,1. Observe,3599 no group
+TC-138,Package Listing,Verify money Indian grouping 4 digits,Amount 3599,1. Observe,3599
+TC-139,Package Listing,Verify money Indian grouping 5 digits,Amount 12345,1. Observe,12 345 style
+TC-140,Package Listing,Verify money Indian grouping lakh,Amount 130100,1. Observe,1 30 100 style
+TC-141,Package Listing,Verify money decimals,Amount 3599.5,1. Observe,2 decimals shown
+TC-142,Package Listing,Verify quantity integers,Quantity 2,1. Observe,Shown as 2
+TC-143,Package Listing,Verify quantity decimals trimmed,Quantity 2.5,1. Observe,Shown as 2.5 not 2.50
+TC-144,Package Listing,Verify quantity zero hidden,Quantity 0,1. Observe,Hidden
+TC-145,Package Listing,Verify dates format,Date shown,1. Observe,Format 23 Oct 2026
+TC-146,Package Listing,Verify dates empty N/A,Empty date,1. Observe,N/A shown
+TC-147,Package Listing,Verify weekdays three letters,Weekday shown,1. Observe,Format Mon Tue Wed
+TC-148,Package Listing,Verify long names truncated,Long name,1. Observe,Ellipsis shown
+TC-149,Package Listing,Verify icon loads once,Scroll,1. Scroll down and up,Image does not flicker
+TC-150,Package Listing,Verify icon loading independent,Cards loaded,1. Observe,Each card independent spinner
+TC-151,Package Listing,Verify icon refresh after edit,After edit return,1. Save edit return,Icon refreshed
+TC-152,Package Listing,Verify access denied snackbar non-admin add,Non-admin,1. Attempt add,Access denied Super Admin only message
+TC-153,Package Listing,Verify access denied snackbar non-admin edit,Non-admin,1. Attempt edit,Access denied Only Super Admin message
+TC-154,Package Listing,Verify access denied snackbar non-admin toggle,Non-admin,1. Attempt toggle,Access denied message
+TC-155,Package Listing,Verify success snackbar enable,Admin toggle somewhere,1. Enable package,Package enabled message
+TC-156,Package Listing,Verify success snackbar disable,Admin toggle somewhere,1. Disable,Package disabled message
+TC-157,Package Listing,Verify failure snackbar,Backend error,1. Trigger failure,Error message shown
+TC-158,Package Listing,Verify only one snackbar,Multiple triggers,1. Trigger two,New replaces old
+TC-159,Package Listing,Verify snackbar floating,Snackbar shown,1. Observe,Floating rounded style
+TC-160,Package Listing,Verify list scrolls,Many packages,1. Scroll up down,Scrolls smoothly
+TC-161,Package Listing,Verify pull to refresh,List loaded,1. Pull down,List refreshes
+TC-162,Package Listing,Verify refresh spinner,Pull to refresh,1. Pull,Blue spinner shown
+TC-163,Package Listing,Verify pagination updates after filter,Filter changed,1. Change filter,Page resets and pagination updates
+TC-164,Package Listing,Verify search bar clears after returning,After edit return,1. Save edit return,Search preserved or cleared per design
+TC-165,Package Listing,Verify card border,List loaded,1. Observe,Subtle border
+TC-166,Package Listing,Verify card shadow,List loaded,1. Observe,Soft shadow
+TC-167,Package Listing,Verify card rounded corners,List loaded,1. Observe,Rounded corners
+TC-168,Package Listing,Verify card padding,List loaded,1. Observe,Consistent padding
+TC-169,Package Listing,Verify icon circle shape,List loaded,1. Observe,Round icon
+TC-170,Package Listing,Verify icon border radius,List loaded,1. Observe,Rounded corners
+TC-171,Package Listing,Verify eye badge style,List loaded,1. Observe,Small round badge
+TC-172,Package Listing,Verify price box gradient,List loaded,1. Observe,Blue to green gradient
+TC-173,Package Listing,Verify save badge green,Save exists,1. Observe,Green pill
+TC-174,Package Listing,Verify toggle colors active,Active package,1. Observe,Toggle ON green
+TC-175,Package Listing,Verify toggle colors inactive,Inactive package,1. Observe,Toggle OFF grey
+TC-176,Package Listing,Verify admin role check,FAB shown,1. Observe bottom right,Plus button present
+TC-177,Package Listing,Verify non-admin check,FAB hidden,1. Observe,No plus button
+TC-178,Package Listing,Verify multiple filters combined,Search and filter set,1. Apply both,Results match both
+TC-179,Package Listing,Verify filter with search,Search active,1. Change filter,Search stays and filter applies
+TC-180,Package Listing,Verify empty results clear filters,No results,1. Tap X,List reloads
+TC-181,Package Listing,Verify empty results no filters,No results,1. Observe,No clear button if no filters set
+TC-182,Package Listing,Verify list key unique,List loaded,1. Scroll quickly,No duplicate key errors
+TC-183,Package Listing,Verify list item index shown,List loaded,1. Observe,Each card starts fresh
+TC-184,Package Listing,Verify list not shown when loading,Loading,1. Observe,Shimmer not list
+TC-185,Package Listing,Verify shimmer count,Loading,1. Observe,Multiple shimmer cards
+TC-186,Package Listing,Verify shimmer animation,Loading,1. Observe,Pulsing effect
+TC-187,Package Listing,Verify pagination persists filter,Page 3,1. Navigate forward,Filter stays
+TC-188,Package Listing,Verify pagination persists search,Search set,1. Navigate,Search stays
+TC-189,Package Listing,Verify pagination resets after clear,Page 3,1. Clear filters,Page 1
+TC-190,Package Listing,Verify server error message shown,Server error,1. Load fails,Specific error shown
+TC-191,Package Listing,Verify generic error message,Network fail,1. Load,Generic error shown
+TC-192,Package Listing,Verify empty search message,Search empty results,1. Search nonsense,No packages found
+TC-193,Package Listing,Verify zero packages message,No packages exist,1. Load empty list,No packages found
+TC-194,Package Listing,Verify no results with filters message,Filter no match,1. Filter to no match,Empty state shown
+TC-195,Package Listing,Verify no results with filters and search,Both,1. Both to no match,Empty state shown
+TC-196,Package Listing,Verify keyboard behaviour,Search focused,1. Tap search,Keyboard opens
+TC-197,Package Listing,Verify keyboard dismiss on scroll,Keyboard open,1. Scroll list,Keyboard dismisses
+TC-198,Package Listing,Verify search icon tap focuses,Search empty,1. Tap search icon,Focus and keyboard
+TC-199,Package Listing,Verify filter state persistence,Filter set,1. Navigate back and return,Filter preserved or reset per design
+TC-200,Package Listing,Verify disabled arrows appearance,Page 1,1. Observe,Left greyed right blue
+TC-201,Package Listing,Verify counter clickable disabled,Page counter,1. Tap counter,No action
+TC-202,Package Listing,Verify last page arrows,Last page,1. Observe,Right greyed left blue
+TC-203,Package Listing,Verify single page no arrows,Only one page,1. Observe,No arrows shown
+TC-204,Package Listing,Verify very long list performance,Many packages,1. Scroll,Smooth
+TC-205,Package Listing,Verify pull refresh during load,Loading,1. Pull during load,Handled
+TC-206,Package Listing,Verify rapid filter change,List loaded,1. Change filters fast,Final state correct
+TC-207,Package Listing,Verify rapid search change,List loaded,1. Type search fast,Final search applies
+TC-208,Package Listing,Verify rapid page change,Page 1,1. Tap next arrow quickly,One page advance only
+TC-209,Package Listing,Verify offline,Offline,1. Open,Error state shown
+TC-210,Package Listing,Verify retry after offline,Offline then online,1. Retry,Data loads
+TC-211,Package Listing,Verify orientation portrait,Screen open,1. Observe,Layout fits portrait
+TC-212,Package Listing,Verify orientation landscape,Screen open,1. Rotate,Layout adapts
+TC-213,Package Listing,Verify small screen,Small phone,1. Open,No overflow
+TC-214,Package Listing,Verify tablet,Large device,1. Open,Layout scales
+TC-215,Package Listing,Verify RTL layout,RTL locale,1. Open,Layout mirrors
+TC-216,Package Listing,Verify Tamil text,Tamil package name,1. Observe,Text rendered correctly
+TC-217,Package Listing,Verify emoji in description,Emoji text,1. Observe,Emoji shown
+TC-218,Package Listing,Verify no console errors,Screen open,1. Check logs,No errors
+TC-219,Package Listing,Verify no memory leak,Open and close 20 times,1. Repeat,No crash
+TC-220,Package Listing,Verify E2E open list,Logged in,1. Open,List renders
+TC-221,Package Listing,Verify E2E search,List loaded,1. Search,Filtered
+TC-222,Package Listing,Verify E2E filter,List loaded,1. Change filter,List refreshes
+TC-223,Package Listing,Verify E2E clear all,Filter set,1. Clear,Resets
+TC-224,Package Listing,Verify E2E paginate,Multi page,1. Tap arrow,Page moves
+TC-225,Package Listing,Verify E2E open edit admin,Super Admin,1. Tap card,Edit opens
+TC-226,Package Listing,Verify E2E open details non-admin,Non-admin,1. Tap card,Details opens
+TC-227,Package Listing,Verify E2E open details via eye,Any role,1. Tap eye,Details opens
+TC-228,Package Listing,Verify E2E FAB opens Add,Super Admin,1. Tap FAB,Add opens
+TC-229,Package Listing,Verify E2E format check,List loaded,1. Observe prices dates,Formatted correctly
+TC-230,Package Listing,Verify E2E error recovery,Server down,1. Retry,Loads
+TC-231,Package Listing,Verify E2E empty search,List loaded,1. Nonsense search,Empty state
+TC-232,Package Listing,Verify E2E card icon load,List loaded,1. Observe icon,Loads correctly
+TC-233,Package Listing,Verify E2E click does not reorder,List loaded,1. Tap multiple cards,No reorder
+TC-234,Package Listing,Verify E2E toggle display only,Super Admin,1. Tap toggle,No change
+TC-235,Package Listing,Verify E2E refresh after edit return,After edit,1. Edit then back,List refreshed
+TC-236,Package Listing,Verify E2E no refresh after cancel,From edit,1. Cancel edit,List not refreshed
+TC-237,Package Listing,Verify E2E role change,Logged in role change,1. Reload,FAB visibility updates
+TC-238,Package Listing,Verify E2E deep filter combo,List loaded,1. Search and 3 filters,Results correct
+TC-239,Package Listing,Verify E2E back from details,Details open,1. Tap X or back,List shown
+TC-240,Package Listing,Verify E2E scroll and edit,List loaded,1. Scroll 2. Edit,Edit opens for right item
+TC-241,Package Listing,Verify toggle tap does not open card,Super Admin,1. Tap toggle,No navigation
+TC-242,Package Listing,Verify eye badge tap does not open card,Any role,1. Tap eye,No navigation
+TC-243,Package Listing,Verify card tap does not open eye,Any role,1. Tap card body,No details
+TC-244,Package Listing,Verify search bar disabled state,Loading,1. Observe,Search disabled if design requires
+TC-245,Package Listing,Verify filter buttons disabled state,Loading,1. Observe,Filters disabled if design requires
+TC-246,Package Listing,Verify clear filters button empty state,Empty with filters,1. Observe,Clear Filters visible
+TC-247,Package Listing,Verify clear filters tap,Empty with filters,1. Tap,All reset and reload
+TC-248,Package Listing,Verify tab index reset on filter,Page 3 with filter,1. Change filter,Page resets
+TC-249,Package Listing,Verify list scroll reset on filter,Scrolled down,1. Change filter,Scroll to top
+TC-250,Package Listing,Verify list scroll reset on search,Scrolled down,1. Search,Scroll to top
+TC-251,Package Listing,Verify card does not show when shimmer,Loading,1. Observe,No cards
+TC-252,Package Listing,Verify card eye badge alignment,List loaded,1. Observe,Eye badge aligned
+TC-253,Package Listing,Verify footer duration label,List loaded,1. Observe,Duration text
+TC-254,Package Listing,Verify footer valid till date,Has valid till,1. Observe,Date shown correctly
+TC-255,Package Listing,Verify footer toggle alignment,List loaded,1. Observe,Right aligned
+TC-256,Package Listing,Verify pill count highlighted,Has products,1. Observe,Blue pill
+TC-257,Package Listing,Verify product row alignment,Has products,1. Observe,Left name right qty
+TC-258,Package Listing,Verify price compare crossed,Original higher,1. Observe,Crossed out
+TC-259,Package Listing,Verify price compare equal no crossed,Equal,1. Observe,No crossed
+TC-260,Package Listing,Verify save badge arithmetic,Save exists,1. Observe,Numbers match
+TC-261,Package Listing,Verify header icon gradient,Screen open,1. Observe,Gradient shown
+TC-262,Package Listing,Verify header icon rounded,Screen open,1. Observe,Rounded corners
+TC-263,Package Listing,Verify search box border,Screen open,1. Observe,Light border
+TC-264,Package Listing,Verify filter button border,Screen open,1. Observe,Light border
+TC-265,Package Listing,Verify filter button arrow,Screen open,1. Observe,Arrow shown on button
+TC-266,Package Listing,Verify duration label current,Menu open,1. Pick option,Label updated
+TC-267,Package Listing,Verify category label current,Menu open,1. Pick,Label updated
+TC-268,Package Listing,Verify status label current,Menu open,1. Pick,Label updated
+TC-269,Package Listing,Verify filter button active state,Filter set,1. Observe,Button highlighted
+TC-270,Package Listing,Verify filter button inactive state,No filter,1. Observe,Button default state
+TC-271,Package Listing,Verify custom duration warning,Menu open,1. Pick Custom,No reload but label changes
+TC-272,Package Listing,Verify page counter tap disabled,Multi page,1. Tap counter,No action
+TC-273,Package Listing,Verify package price green,List loaded,1. Observe,Green selling price
+TC-274,Package Listing,Verify crossed price grey,List loaded,1. Observe,Crossed in grey
+TC-275,Package Listing,Verify eye badge color,List loaded,1. Observe,Contrast visible
+TC-276,Package Listing,Verify card opacity,List loaded,1. Observe,Full opacity
+TC-277,Package Listing,Verify card background white,List loaded,1. Observe,White card
+TC-278,Package Listing,Verify page background surface,Screen open,1. Observe,Light grey background
+TC-279,Package Listing,Verify search placeholder color,Empty search,1. Observe,Grey hint
+TC-280,Package Listing,Verify list scroll physics,List loaded,1. Scroll,Natural physics
+TC-281,Package Listing,Verify list bounce,List loaded,1. Scroll to ends,Bounce
+TC-282,Package Listing,Verify empty state centre,No results,1. Observe,Centered empty state
+TC-283,Package Listing,Verify error state centre,Error,1. Observe,Centered error state
+TC-284,Package Listing,Verify Retry button color,Error,1. Observe,Primary color
+TC-285,Package Listing,Verify list padding,List loaded,1. Observe,Uniform padding
+TC-286,Package Listing,Verify card gap,List loaded,1. Observe,Consistent gap
+TC-287,Package Listing,Verify eye badge position,List loaded,1. Observe,Bottom right of icon
+TC-288,Package Listing,Verify drag NOT supported,List loaded,1. Try to drag card,No drag
+TC-289,Package Listing,Verify swipe NOT supported,List loaded,1. Try swipe,No swipe action
+TC-290,Package Listing,Verify long press,List loaded,1. Long press card,No action unless design
+TC-291,Package Listing,Verify double tap,List loaded,1. Double tap,Only one action
+TC-292,Package Listing,Verify triple tap,List loaded,1. Triple tap,No crash
+TC-293,Package Listing,Verify list item index change on filter,List loaded,1. Change filter,Indices update
+TC-294,Package Listing,Verify item state preserved,List loaded,1. Scroll and filter,Correct card opens
+TC-295,Package Listing,Verify search state preserved after details,Details open,1. Close details,Search preserved
+TC-296,Package Listing,Verify search state preserved after edit,Edit return,1. Save edit,Search preserved
+TC-297,Package Listing,Verify filter state preserved after details,Details open,1. Close,Filter preserved
+TC-298,Package Listing,Verify filter state preserved after edit,Edit return,1. Save edit,Filter preserved
+TC-299,Package Listing,Verify refresh preserves page,Page 3,1. Pull refresh,Page resets to 1
+TC-300,Package Listing,Verify refresh does not preserve scroll,Scrolled,1. Pull refresh,Scroll to top

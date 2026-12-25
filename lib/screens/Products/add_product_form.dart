@@ -1,13 +1,20 @@
 // lib/screens/add_product_form.dart
 import 'dart:typed_data';
 import 'dart:ui' show instantiateImageCodec;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import 'AllProductScreen.dart';
 import 'add_product_models.dart';
+import 'product_audio_player.dart';
+import 'png_upload_guard.dart';
+import 'product_icon_slots.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 // ─── Design tokens ──────────────────────────────────────────────────────────────
 const Color _aBg = Color(0xFFF5F6FA);
@@ -55,19 +62,25 @@ class AddProductForm extends StatefulWidget {
   final List<Area> areas;
   final VoidCallback onSuccess;
   final VoidCallback onCancel;
+
+  /// Called after a saved price is hidden or its App Listing is changed.
+  final VoidCallback? onPriceChanged;
   final String mode;
-  final bool isAdmin;
 
   // When true, this form was opened from the Banner Management screen
   // (tapping a banner card to view/edit its linked product). In this
-  // context — regardless of admin or non-admin — the user gets access to
-  // all 3 tabs (Product, Pricing, Banner), the form opens directly on the
-  // Banner tab, and the Product + Pricing tabs are shown read-only so only
-  // the Banner tab can actually be edited from here.
+  // context, the user gets access to all 3 tabs (Product, Pricing, Banner),
+  // the form opens directly on the Banner tab, and the Product + Pricing
+  // tabs are shown read-only so only the Banner tab can actually be edited.
   final bool openedFromBanner;
+
+  /// Logged-in employee, sent as staff_id / staff_name with each price.
+  final Map<String, dynamic>? employee;
 
   const AddProductForm({
     super.key,
+    this.employee,
+    this.onPriceChanged,
     this.qsProduct,
     this.existingProduct,
     required this.categories,
@@ -76,7 +89,6 @@ class AddProductForm extends StatefulWidget {
     required this.onSuccess,
     required this.onCancel,
     this.mode = 'bottomsheet',
-    this.isAdmin = false,
     this.openedFromBanner = false,
   });
 
@@ -94,45 +106,451 @@ class _AddProductFormState extends State<AddProductForm>
   bool _isEditing = false;
   ExistingProduct? _editingOriginal;
 
-  // ── Read-only mode for non-admins ───────────────────────────────────
-  // Previously this locked the ENTIRE form (icon picker, field pickers,
-  // submit button) read-only for non-admins during edit. Pricing is now
-  // shown-but-locked and skipped in validation separately for non-admins
-  // (see _isPriceReadOnly below), so there's no longer any reason to block
-  // the rest of the Product tab.
-  //
-  // Exception: when this form was opened from the Banner Management screen
-  // (widget.openedFromBanner), the Product tab (and the submit action tied
-  // to it) is locked read-only — only the Banner tab stays editable there.
+  // ── Read-only mode ──────────────────────────────────────────────────
+  // The form is only locked when opened from the Banner Management screen
+  // (widget.openedFromBanner) — there, Product + Pricing are view-only and
+  // only the Banner tab is editable. Otherwise everything is editable.
   bool get _isReadOnly => widget.openedFromBanner;
 
-  // Non-admins can VIEW the Pricing tab while editing an existing product,
-  // but every field in it is locked. Non-admins never touch pricing while
-  // creating a new product (the tab is hidden entirely in that case — see
-  // _formStepKeys), and admins can always edit pricing. When opened from
-  // the Banner Management screen, Pricing is always locked read-only too,
-  // regardless of admin status.
-  bool get _isPriceReadOnly =>
-      widget.openedFromBanner || (!widget.isAdmin && _isEditing);
+  // ── Saved price actions (update_product_listing) ──────────────────
+  final Set<String> _hiddenSpuIds = {};
+  final Set<String> _hiddenOfferIds = {};
+
+  /// Saved Deals, without the ones deleted in this session.
+  /// Saved Offer prices, with this session's hide / App Listing changes.
+  List<OfferPrice> get _savedOffers => [
+    for (final d in _editingOriginal?.allOfferPrices ?? const <OfferPrice>[])
+      if (!_hiddenOfferIds.contains(d.offerId))
+        _offerAppOverrides.containsKey(d.offerId)
+            ? d.withAppListing(_offerAppOverrides[d.offerId]!)
+            : d,
+  ];
+  final Map<String, bool> _appOverrides = {};
+  final Map<String, bool> _offerAppOverrides = {};
+  final Set<String> _busySpuIds = {};
+
+  /// Saved Regular prices, with this session's hide / App Listing changes.
+  List<SpuPrice> get _savedSpu => [
+    for (final s in _editingOriginal?.allSpuPrices ?? const <SpuPrice>[])
+      if (!_hiddenSpuIds.contains(s.spuId))
+        _appOverrides.containsKey(s.spuId)
+            ? s.withAppListing(_appOverrides[s.spuId]!)
+            : s,
+  ];
+
+  Future<bool> _updateListing(
+    String spuId,
+    Map<String, dynamic> change, {
+    bool isOffer = false, // true → [spuId] actually holds the offer_id
+  }) async {
+    setState(() => _busySpuIds.add(spuId));
+    var ok = false;
+    String message;
+    try {
+      final data = await _api.callApi(
+        requestTag: 'update_product_listing',
+        vcon: {isOffer ? 'offer_id' : 'spu_id': spuId, ...change},
+      );
+      final c = data['content'] is Map ? data['content'] : data;
+      ok = c['error'] != true;
+      message = c['message']?.toString() ?? '';
+      if (message.isEmpty) {
+        message = ok ? 'Price updated' : 'Could not update the price';
+      }
+      if (ok && mounted) {
+        // Other overlapping prices the server removed from the App.
+        final auto = c['auto_unlisted'];
+        if (auto is List) {
+          for (final a in auto.whereType<Map>()) {
+            final sid = a['spu_id']?.toString() ?? '';
+            final oid = a['offer_id']?.toString() ?? '';
+            if (sid.isNotEmpty) _setAppFlag(sid, false);
+            if (oid.isNotEmpty) _offerAppOverrides[oid] = false;
+          }
+        }
+      }
+    } catch (e) {
+      message = 'Could not update the price: $e';
+    }
+    if (!mounted) return ok;
+    setState(() => _busySpuIds.remove(spuId));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+      );
+    return ok;
+  }
+
+  void _setAppFlag(String spuId, bool value) {
+    if (spuId.isEmpty) return;
+    _appOverrides[spuId] = value;
+    for (final e in _spuEntries.where((e) => e.spuId == spuId)) {
+      e.isAppListing = value;
+      e.markSaved();
+    }
+  }
+
+  /// Re-loads the product from `get_product_details` so the saved price cards
+  /// show exactly what the server has (App Listing flags, deleted prices ...).
+  /// Only the saved-price data is replaced - fields the user is typing in the
+  /// form are left alone.
+  Future<void> _refreshProductDetails() async {
+    final id = _editingOriginal?.id ?? '';
+    if (id.isEmpty) return;
+    try {
+      final data = await _api.callApi(
+        requestTag: 'get_product_details',
+        vcon: {'product_id': id},
+      );
+      final content = data['content'];
+      if (content == null ||
+          content['error'] == true ||
+          content['product'] is! Map) {
+        return;
+      }
+      final fresh = listProductToExisting(
+        ListProduct.fromJson(
+          Map<String, dynamic>.from(content['product'] as Map),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _editingOriginal = fresh;
+        // the server data is now the truth → drop the local tick overrides
+        _appOverrides.clear();
+        _offerAppOverrides.clear();
+        for (final e in _spuEntries) {
+          if (!e.isExisting) continue;
+          for (final s in fresh.allSpuPrices) {
+            if (s.spuId == e.spuId) {
+              e.isAppListing = s.isAppListing;
+              e.markSaved();
+              break;
+            }
+          }
+        }
+      });
+    } catch (_) {
+      // keep the local state; the list screen is still refreshed below
+    }
+  }
+
+  /// After an App Listing change or a delete: reload this product's details,
+  /// then refresh the parent list.
+  Future<void> _afterPriceChange() async {
+    await _refreshProductDetails();
+    widget.onPriceChanged?.call();
+  }
+
+  /// Only one price (Regular OR Offer) is on the App. The backend un-lists
+  /// the others when one is ticked, so mirror that on screen.
+  void _unlistOthersFromApp({String? keepSpuId, String? keepOfferId}) {
+    for (final s in _savedSpu) {
+      if (s.isAppListing && s.spuId != keepSpuId) _setAppFlag(s.spuId, false);
+    }
+    for (final d in _savedOffers) {
+      if (d.isAppListing && d.offerId != keepOfferId) {
+        _offerAppOverrides[d.offerId] = false;
+      }
+    }
+  }
+
+  /// App Listing tick on a saved Offer card (no type field - Offers have none).
+  Future<void> _toggleSavedOfferAppListing(String offerId, bool value) async {
+    final ok = await _updateListing(offerId, {
+      'is_app_listing': value,
+    }, isOffer: true);
+    if (!ok || !mounted) return;
+    setState(() {
+      _offerAppOverrides[offerId] = value;
+      if (value) _unlistOthersFromApp(keepOfferId: offerId);
+    });
+    await _afterPriceChange();
+  }
+
+  /// App Listing tick on a SAVED Regular price. Only the flag is sent
+  /// (update_product_listing) - the price, dates and type are never re-sent,
+  /// so the duplicate-price check cannot fire. Type is chosen only when a
+  /// NEW Regular price is added.
+  Future<void> _toggleSavedAppListing(String spuId, bool value) async {
+    final ok = await _updateListing(spuId, {'is_app_listing': value});
+    if (!ok || !mounted) return;
+    setState(() {
+      _setAppFlag(spuId, value);
+      if (value) _unlistOthersFromApp(keepSpuId: spuId);
+    });
+    await _afterPriceChange();
+  }
+
+  Future<void> _hideSavedPrice(String spuId) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('Delete this price?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Delete', style: TextStyle(color: _aDanger)),
+              ),
+            ],
+          ),
+    );
+    if (confirm != true || !mounted) return;
+    final ok = await _updateListing(spuId, {'hide': true});
+    if (!ok || !mounted) return;
+    final removed = _spuEntries.where((e) => e.spuId == spuId).toList();
+    setState(() {
+      _hiddenSpuIds.add(spuId);
+      _appOverrides.remove(spuId);
+      _spuEntries.removeWhere((e) => e.spuId == spuId);
+      // No Regular price left → back to "No Price" (unless a new card is open).
+      if (_priceUpdateType == 'spu' &&
+          _savedSpu.isEmpty &&
+          _spuEntries.isEmpty) {
+        _priceUpdateType = _savedDealCount > 0 ? 'offer' : 'No';
+      }
+      // Still on Regular with a free slot but nothing to type into → open a
+      // fresh card, so "Add another price" / Deal / No Price are re-evaluated
+      // from the current prices (this is the "refresh").
+      _ensureSpuEntry();
+    });
+    // dispose after the frame so the removed card's text fields are gone first
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final e in removed) {
+        e.dispose();
+      }
+    });
+    await _afterPriceChange();
+  }
+
+  Future<void> _hideSavedOffer(String offerId) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('Delete this deal?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Delete', style: TextStyle(color: _aDanger)),
+              ),
+            ],
+          ),
+    );
+    if (confirm != true || !mounted) return;
+    final ok = await _updateListing(offerId, {'hide': true}, isOffer: true);
+    if (!ok || !mounted) return;
+    setState(() {
+      _hiddenOfferIds.add(offerId);
+      // The deal fields were filled from the deleted deal → clear them.
+      if (_savedOffers.isEmpty) {
+        _offerPriceCtrl.clear();
+        _mrpPriceCtrl.clear();
+        _discountPriceCtrl.clear();
+        _discountPercentageCtrl.clear();
+        final now = DateTime.now();
+        final fmt = DateFormat('yyyy-MM-dd');
+        _startDate = fmt.format(now);
+        _endDate = fmt.format(now.add(const Duration(days: 15)));
+      }
+      // No Deal left → leave the Deal type (same idea as deleting the last
+      // Regular price), so Add / Deal / No Price are re-evaluated.
+      if (_priceUpdateType == 'offer' && _savedOffers.isEmpty) {
+        _priceUpdateType = _savedSpu.isNotEmpty ? 'spu' : 'No';
+        if (_priceUpdateType == 'No') {
+          _isAppListing = false;
+          _isInternalListing = false;
+        }
+      }
+      _ensureSpuEntry();
+    });
+    await _afterPriceChange();
+  }
+
+  // Edit Product: the API only returns spu_price / offer_price when that price
+  // is active for today's date, so if either exists the pricing is locked.
+  bool get _hasActivePriceToday {
+    final o = _editingOriginal;
+    // The listing API now returns every price (spu_prices / offer_prices) and
+    // the edit form lets you add more, so the lock only applies to the old
+    // single-price response.
+    return _isEditing &&
+        o != null &&
+        o.spuPrices.isEmpty &&
+        o.offerPrices.isEmpty &&
+        (o.spuPrice != null || o.offerPrice != null);
+  }
+
+  bool get _isPriceReadOnly => widget.openedFromBanner || _hasActivePriceToday;
+
+  // Edit Product → "Regular" prices can be added as a LIST. Every price in the
+  // list carries its own App Listing / Internal Listing flags
+  // (request: vcon.spu_prices[] = {..., is_app_listing, is_internal_listing}).
+  // Add Product, Deal prices and the banner view keep the single-price form.
+  bool get _multiPriceMode =>
+      _isEditing && !widget.openedFromBanner && !_hasActivePriceToday;
+  bool get _usesPerPriceListing => _multiPriceMode && _priceUpdateType == 'spu';
+
+  // ── Price-type rules (Edit Product) ───────────────────────────────────────
+  //  • Regular: max 2 prices.   • Deal: max 1 price.
+  //  • 2 Regular prices  → Deal + No Price disabled, "Add another price" hidden.
+  //  • 1 Regular price   → Deal enabled, "Add another price" shown, No Price
+  //                        disabled.
+  //  • Any saved Regular / Deal price → No Price disabled.
+  int get _savedRegularCount => _savedSpu.where((x) => !x.isRejected).length;
+  int get _savedDealCount => _savedOffers.where((x) => !x.isRejected).length;
+
+  /// Regular prices currently on the form (or saved, when the list isn't open).
+  /// = saved prices that are still alive (deleted ones are excluded) + NEW
+  /// cards that are open on the form. Used by "Add another price" AND by the
+  /// Deal / No Price disabling, so they always agree after a delete.
+  int get _regularPriceCount =>
+      _savedRegularCount + _spuEntries.where((e) => !e.isExisting).length;
+
+  // ── App Listing rule (Edit Product) ───────────────────────────────────────
+  // Only ONE price of the product may be listed on the App - Regular OR Deal:
+  //  • a saved/new Regular price on the App  → no Deal on the App
+  //  • a Deal on the App                      → no Regular price on the App
+  //  • 2 Regular prices                       → only one of them on the App
+  // Rejected prices don't count (same as the other price rules).
+  int get _savedDealOnAppCount =>
+      _savedOffers.where((d) => !d.isRejected && d.isAppListing).length;
+
+  /// Saved Regular prices on the App. When the price list is open the cards
+  /// carry the live (editable) flags, so those are counted instead.
+  int get _savedRegularOnAppCount =>
+      _savedSpu.where((x) => !x.isRejected && x.isAppListing).length;
+
+  String get _msgOnlyOneApp => 'Only one price can be App listed.';
+
+  /// Why App Listing can't be ticked right now (null = allowed).
+  /// [entry] = the Regular price card; null = the single Deal form.
+  String? _appListingBlockReason({_SpuPriceEntry? entry}) {
+    if (!_multiPriceMode || _editingOriginal == null) return null;
+    if (entry != null) {
+      if (_savedDealOnAppCount > 0) {
+        return '$_msgOnlyOneApp A Deal price is already on the App.';
+      }
+      for (final e in _spuEntries) {
+        if (!identical(e, entry) && e.isAppListing) {
+          return '$_msgOnlyOneApp Untick it on the other Regular price first.';
+        }
+      }
+      // saved Regular prices that are not shown as cards in the list
+      final shown = _spuEntries.map((e) => e.spuId).toSet();
+      final hidden = _savedSpu.any(
+        (x) => !x.isRejected && x.isAppListing && !shown.contains(x.spuId),
+      );
+      if (hidden) {
+        return '$_msgOnlyOneApp A saved Regular price is already on the App.';
+      }
+      return null;
+    }
+    // new Deal
+    if (_savedRegularOnAppCount > 0) {
+      return '$_msgOnlyOneApp A Regular price is already on the App. '
+          'Untick it under Regular first.';
+    }
+    return null;
+  }
+
+  /// Save-time check (the checkboxes already block most cases).
+  String? _validateAppListing() {
+    if (!_multiPriceMode || _editingOriginal == null) return null;
+    if (_priceUpdateType == 'spu' && _usesPerPriceListing) {
+      final n = _spuEntries.where((e) => e.isAppListing).length;
+      if (n > 1) {
+        return 'Only one Regular price can be App listed. '
+            'Untick App Listing on the other price.';
+      }
+      if (n >= 1 && _savedDealOnAppCount > 0) {
+        return 'A Deal price is already on the App, so a Regular price '
+            'cannot be App listed.';
+      }
+    } else if (_priceUpdateType == 'offer' && !_savedDealHidesFields) {
+      if (_isAppListing && _savedRegularOnAppCount > 0) {
+        return 'A Regular price is already on the App, so the Deal '
+            'cannot be App listed.';
+      }
+    }
+    return null;
+  }
+
+  // ── Live-price lock (Edit Product) ────────────────────────────────────────
+  // A saved Regular / Deal price whose validity range covers "now" is live,
+  // so it can't be edited (price, dates, times and listing flags).
+  bool _inValidity(
+    String from,
+    String to, {
+    String fromTime = '00:00:00',
+    String toTime = '23:59:59',
+  }) {
+    final start = DateTime.tryParse('${from.trim()} ${fromTime.trim()}');
+    final end = DateTime.tryParse('${to.trim()} ${toTime.trim()}');
+    if (start == null || end == null) return false;
+    final now = DateTime.now();
+    return !now.isBefore(start) && !now.isAfter(end);
+  }
+
+  /// The saved Deal shown in the form is live right now → locked.
+  bool get _isDealLocked {
+    final o = _editingOriginal;
+    if (!_multiPriceMode || o == null) return false;
+    // the form only loads the saved deal when it is the product's price type
+    if (o.spuPrice != null || o.offerPrice == null) return false;
+    final d = o.offerPrice!;
+    if (_hiddenOfferIds.contains(d.offerId)) return false; // deleted
+    if (d.isRejected || d.isPending) return false;
+    return _inValidity(
+      d.fromDate,
+      d.toDate,
+      fromTime: d.fromTime,
+      toTime: d.toTime,
+    );
+  }
+
+  /// Price-type options that can't be picked right now (edit mode only).
+  Set<String> get _disabledPriceTypes {
+    if (!_multiPriceMode) return const {};
+    final off = <String>{};
+    if (_regularPriceCount >= 2) off.add('offer'); // Regular is full
+    // Saved prices (or a 2nd card being added) lock No Price; the empty card
+    // that opens by itself on a no-price product does not.
+    if (_savedRegularCount >= 1 ||
+        _savedDealCount >= 1 ||
+        _spuEntries.length >= 2) {
+      off.add('No');
+    }
+    return off;
+  }
 
   // ── Step navigation ──────────────────────────────────────────────────────
   int _formStep = 0;
 
-  // Step keys drive everything (labels, icons, subtitle, body) so hiding a
-  // step for non-admins never desyncs the index-based lookups below.
-  // Non-admins see the 'Pricing' step/tab only while editing an existing
-  // product (read-only there — see _isPriceReadOnly); it stays hidden for
-  // non-admins while creating a new product.
+  // Step keys drive everything (labels, icons, subtitle, body).
+  // Product + Pricing are always shown (for add and edit). Banner is only
+  // shown while editing an existing product (nothing to attach a banner to
+  // when creating a new one).
   //
   // When opened from the Banner Management screen, all 3 tabs are always
-  // shown — regardless of admin status — since Product/Pricing are simply
-  // read-only there rather than hidden.
+  // shown — Product + Pricing are read-only there, only Banner is editable.
   List<String> get _formStepKeys {
     if (widget.openedFromBanner) return const ['product', 'pricing', 'banner'];
-    final keys = <String>['product'];
-    if (widget.isAdmin || _isEditing) keys.add('pricing');
-    if (_isEditing) keys.add('banner');
-    return keys;
+    // Edit mode: Pricing first, then Product, then Media (Audio, Video and
+    // Banner are combined into ONE 'media' tab).
+    if (_isEditing) return const ['pricing', 'product', 'media'];
+    // Add mode keeps the original order.
+    return const ['product', 'pricing', 'media'];
   }
 
   List<String> get _formSteps =>
@@ -142,6 +560,8 @@ class _AddProductFormState extends State<AddProductForm>
             return 'Product';
           case 'pricing':
             return 'Pricing';
+          case 'media':
+            return _isEditing ? 'Media' : 'Audio & Video';
           case 'banner':
             return 'Banner';
           default:
@@ -162,6 +582,8 @@ class _AddProductFormState extends State<AddProductForm>
   late final TextEditingController _descriptionCtrl;
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _qsQtyCtrl;
+  late final TextEditingController _minPriceCtrl;
+  late final TextEditingController _maxPriceCtrl;
 
   late final TextEditingController _marketPriceCtrl;
   late final TextEditingController _pmnPriceCtrl;
@@ -180,9 +602,13 @@ class _AddProductFormState extends State<AddProductForm>
   String? _areaId;
   String? _areaName;
   String _type = 'Regular';
-  bool _preorder = false;
+  // 0 = none, 1 = stock dependent listing, 2 = stock independent listing
+  int _preorder = 0;
+  bool _isInternalListing = true; // ticked by default
+  bool _isAppListing = false;
 
   // Price fields
+  final List<_SpuPriceEntry> _spuEntries = []; // edit mode, Regular prices
   String _priceUpdateType = 'spu';
   String _spuFromDate = '';
   String _spuToDate = '';
@@ -199,8 +625,36 @@ class _AddProductFormState extends State<AddProductForm>
   String _discountPercentage = '';
 
   // ── Icon (frontend-only staging) ────────────────────────────────────────
-  Uint8List? _iconBytes;
-  String? _iconFileName;
+  // Up to 4 icons: index 0 = Icon 1 (PID.png), 1 = Icon 2 (PID_2.png) ...
+  // Saved icon file names of the product being edited (`product_image`).
+  // null = unknown (add mode / API did not send it).
+  List<String>? _imageFiles;
+  // Original file name of each picked icon (sent as-is; the backend decides
+  // the icon number, so no PID_2 / PID_3 naming is done in the app).
+  final List<String> _iconNames = List<String>.filled(kMaxProductIcons, '');
+  final List<Uint8List?> _iconSlots = List<Uint8List?>.filled(
+    kMaxProductIcons,
+    null,
+  );
+  bool get _hasPickedIcon => _iconSlots.any((b) => b != null);
+  Uint8List? get _firstIconBytes {
+    for (final b in _iconSlots) {
+      if (b != null) return b;
+    }
+    return null;
+  }
+
+  // ── Audio (single) + Videos (multiple URLs) — staged until Save ──────────
+  static const int _maxAudioBytes = 15 * 1024 * 1024; // 15 MB
+  Uint8List? _audioBytes; // newly picked audio (not yet uploaded)
+  String? _audioFileName;
+  String _existingAudioUrl = ''; // already saved on server (edit mode)
+  List<String> _existingAudioUrls = []; // ALL saved audios (edit mode)
+  bool _audioRemoved = false; // user removed the saved audio
+  List<String> _videoUrls = [];
+  List<String> _originalVideoUrls = [];
+  final TextEditingController _videoCtrl = TextEditingController();
+  String? _videoError;
 
   // ── Unit conversion mapping ─────────────────────────────────────────────
   static const Map<String, List<String>> _unitConversions = {
@@ -243,6 +697,8 @@ class _AddProductFormState extends State<AddProductForm>
     _descriptionCtrl = TextEditingController();
     _qtyCtrl = TextEditingController();
     _qsQtyCtrl = TextEditingController();
+    _minPriceCtrl = TextEditingController();
+    _maxPriceCtrl = TextEditingController();
 
     _marketPriceCtrl = TextEditingController(text: _marketPrice);
     _pmnPriceCtrl = TextEditingController(text: _pmnPrice);
@@ -282,11 +738,12 @@ class _AddProductFormState extends State<AddProductForm>
 
   void _initDates() {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final nextYear = DateTime.now().add(const Duration(days: 365));
+    // Default validity window: today -> 15 days from today
+    final defaultEnd = DateTime.now().add(const Duration(days: 15));
     _spuFromDate = today;
-    _spuToDate = DateFormat('yyyy-MM-dd').format(nextYear);
+    _spuToDate = DateFormat('yyyy-MM-dd').format(defaultEnd);
     _startDate = today;
-    _endDate = DateFormat('yyyy-MM-dd').format(nextYear);
+    _endDate = DateFormat('yyyy-MM-dd').format(defaultEnd);
   }
 
   void _prefillFromQSProduct(QSProduct product) {
@@ -314,6 +771,7 @@ class _AddProductFormState extends State<AddProductForm>
 
   void _loadExistingProduct(ExistingProduct p) {
     _editingOriginal = p;
+    _imageFiles = p.imageFiles == null ? null : List<String>.of(p.imageFiles!);
     _nameCtrl.text = p.name;
     _displayNameCtrl.text = p.displayName;
     _tamilNameCtrl.text = p.tamilName ?? '';
@@ -343,9 +801,14 @@ class _AddProductFormState extends State<AddProductForm>
     _areaName = p.area.isNotEmpty ? p.area : null;
     _type = p.type.isNotEmpty ? p.type : 'Regular';
     _preorder = p.preorder;
+    _isInternalListing = p.isInternalListing;
+    _isAppListing = p.isAppListing;
+    _minPriceCtrl.text = p.minPrice != null ? _trimNum(p.minPrice!) : '';
+    _maxPriceCtrl.text = p.maxPrice != null ? _trimNum(p.maxPrice!) : '';
 
     if (p.spuPrice != null) {
       _priceUpdateType = 'spu';
+      if (p.spuPrice!.type.isNotEmpty) _type = p.spuPrice!.type;
       _marketPrice = p.spuPrice!.marketPrice.toStringAsFixed(2);
       _pmnPrice = p.spuPrice!.pmnPrice.toStringAsFixed(2);
       _nativerPrice = p.spuPrice!.nativerPrice.toStringAsFixed(2);
@@ -373,8 +836,113 @@ class _AddProductFormState extends State<AddProductForm>
     _discountPriceCtrl.text = _discountPrice;
     _discountPercentageCtrl.text = _discountPercentage;
 
-    _iconBytes = null;
-    _iconFileName = null;
+    for (int i = 0; i < _iconSlots.length; i++) {
+      _iconSlots[i] = null;
+      _iconNames[i] = '';
+    }
+
+    _existingAudioUrls =
+        p.audioUrls.isNotEmpty
+            ? List<String>.from(p.audioUrls)
+            : (p.audioUrl.isNotEmpty ? [p.audioUrl] : <String>[]);
+    _existingAudioUrl =
+        _existingAudioUrls.isNotEmpty ? _existingAudioUrls.last : '';
+    _audioBytes = null;
+    _audioFileName = null;
+    _audioRemoved = false;
+    _videoUrls = List<String>.from(p.videoUrls);
+    _originalVideoUrls = List<String>.from(p.videoUrls);
+
+    _loadExistingSpuEntries(p);
+    _ensureSpuEntry();
+  }
+
+  // ─── Multiple Regular prices (edit mode) ─────────────────────────────────────
+  _SpuPriceEntry _newSpuEntry() {
+    final now = DateTime.now();
+    final fmt = DateFormat('yyyy-MM-dd');
+    return _SpuPriceEntry(
+      type: _type,
+      fromDate: fmt.format(now),
+      toDate: fmt.format(now.add(const Duration(days: 15))),
+      // the first price starts with the product's current listing flags
+      isAppListing:
+          _spuEntries.isEmpty &&
+          _isAppListing &&
+          _savedDealOnAppCount == 0 &&
+          _savedRegularOnAppCount == 0,
+      isInternalListing: true, // every new price starts with Internal ticked
+    );
+  }
+
+  // Existing prices of the product → one card each (rejected ones are skipped).
+  void _loadExistingSpuEntries(ExistingProduct p) {
+    if (!_usesPerPriceListing) return;
+    for (final e in _spuEntries) {
+      e.dispose();
+    }
+    _spuEntries.clear();
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    for (final s in p.spuPrices) {
+      if (s.isRejected) continue;
+      final e = _SpuPriceEntry(
+        type: s.type.isNotEmpty ? s.type : _type,
+        spuId: s.spuId,
+        status: s.status,
+        staffName: s.staffName,
+        fromDate: _safeDateOrDefault(s.fromDate, today),
+        toDate: _safeDateOrDefault(s.toDate, today),
+        isAppListing: s.isAppListing,
+        isInternalListing: s.isInternalListing,
+      );
+      e.nativerCtrl.text = _trimNum(s.nativerPrice);
+      e.marketCtrl.text = _trimNum(s.marketPrice);
+      e.locked = !s.isPending && _inValidity(s.fromDate, s.toDate);
+      e.markSaved();
+      _spuEntries.add(e);
+    }
+  }
+
+  void _ensureSpuEntry() {
+    if (_usesPerPriceListing && _spuEntries.isEmpty) {
+      _spuEntries.add(_newSpuEntry());
+    }
+  }
+
+  void _addSpuEntry() {
+    if (_regularPriceCount >= 2) return;
+    setState(() => _spuEntries.add(_newSpuEntry()));
+  }
+
+  void _removeSpuEntry(int index) {
+    if (_spuEntries.length <= 1) return;
+    if (_spuEntries[index].isExisting) return; // saved prices can't be deleted
+    final removed = _spuEntries[index];
+    setState(() => _spuEntries.removeAt(index));
+    // dispose after the frame so its text fields are gone from the tree first
+    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
+  }
+
+  String? _validateSpuEntries() {
+    if (_spuEntries.isEmpty) return 'Add at least one Regular price';
+    for (var i = 0; i < _spuEntries.length; i++) {
+      final e = _spuEntries[i];
+      final n = i + 1;
+      final nativer = double.tryParse(e.nativerCtrl.text.trim()) ?? 0;
+      final market = double.tryParse(e.marketCtrl.text.trim()) ?? 0;
+      if (nativer <= 0 || market <= 0) {
+        return 'Price $n: enter the Nativer price and MRP';
+      }
+      final from = DateTime.tryParse(e.fromDate);
+      final to = DateTime.tryParse(e.toDate);
+      if (from == null || to == null) {
+        return 'Price $n: select valid From / To dates';
+      }
+      if (to.isBefore(from)) {
+        return 'Price $n: Valid To cannot be before Valid From';
+      }
+    }
+    return null;
   }
 
   String _safeDateOrDefault(String apiDate, String fallback) {
@@ -396,6 +964,8 @@ class _AddProductFormState extends State<AddProductForm>
     _descriptionCtrl.dispose();
     _qtyCtrl.dispose();
     _qsQtyCtrl.dispose();
+    _minPriceCtrl.dispose();
+    _maxPriceCtrl.dispose();
     _marketPriceCtrl.dispose();
     _pmnPriceCtrl.dispose();
     _nativerPriceCtrl.dispose();
@@ -403,8 +973,12 @@ class _AddProductFormState extends State<AddProductForm>
     _mrpPriceCtrl.dispose();
     _discountPriceCtrl.dispose();
     _discountPercentageCtrl.dispose();
+    for (final e in _spuEntries) {
+      e.dispose();
+    }
     _anim.dispose();
     _scrollCtrl.dispose();
+    _videoCtrl.dispose();
     super.dispose();
   }
 
@@ -425,7 +999,13 @@ class _AddProductFormState extends State<AddProductForm>
       case 'product':
         return 'Fill in product details';
       case 'pricing':
-        return 'Set the price';
+        return _isEditing
+            ? 'Set prices and where they are listed'
+            : 'Set the price and listing';
+      case 'media':
+        return _isEditing
+            ? 'Audio, video and banner'
+            : 'Add audio and video links';
       case 'banner':
         return 'Manage the banner image';
       default:
@@ -439,6 +1019,8 @@ class _AddProductFormState extends State<AddProductForm>
         return Icons.inventory_2_outlined;
       case 'pricing':
         return Icons.payments_outlined;
+      case 'media':
+        return Icons.perm_media_outlined;
       case 'banner':
         return Icons.image_outlined;
       default:
@@ -530,13 +1112,31 @@ class _AddProductFormState extends State<AddProductForm>
     if ((_unitId ?? '') != o.unitId) return true;
     if ((_areaId ?? '') != o.areaId) return true;
     if (_preorder != o.preorder) return true;
+    // With per-price listing the flags travel inside each price instead.
+    if (!_usesPerPriceListing) {
+      if (_isInternalListing != o.isInternalListing) return true;
+      if (_isAppListing != o.isAppListing) return true;
+    }
+    if (_numChanged(_minPriceCtrl.text, o.minPrice ?? 0)) return true;
+    if (_numChanged(_maxPriceCtrl.text, o.maxPrice ?? 0)) return true;
     return false;
   }
 
   bool _priceFieldsChanged() {
     final o = _editingOriginal;
     if (o == null) return true;
-    if (_type != o.type) return true;
+    if (_hasActivePriceToday) return false; // pricing locked - nothing to save
+
+    // Every price in the list is a NEW price (the server inserts them).
+    if (_usesPerPriceListing) {
+      return _spuEntries.any((e) => !e.isExisting || e.isModified);
+    }
+
+    // Prices hidden above are already saved - nothing more to submit.
+    if ((_hiddenSpuIds.isNotEmpty || _hiddenOfferIds.isNotEmpty) &&
+        _priceUpdateType != 'spu') {
+      if (_priceUpdateType == 'No' || _savedDealCount > 0) return false;
+    }
 
     final originalType =
         o.spuPrice != null ? 'spu' : (o.offerPrice != null ? 'offer' : 'No');
@@ -544,6 +1144,11 @@ class _AddProductFormState extends State<AddProductForm>
 
     if (_priceUpdateType == 'spu') {
       final spu = o.spuPrice!;
+      final savedType =
+          spu.type.isNotEmpty
+              ? spu.type
+              : (o.type.isNotEmpty ? o.type : 'Regular');
+      if (_isAppListing && _type != savedType) return true;
       if (_numChanged(_marketPriceCtrl.text, spu.marketPrice)) return true;
       if (_numChanged(_pmnPriceCtrl.text, spu.pmnPrice)) return true;
       if (_numChanged(_nativerPriceCtrl.text, spu.nativerPrice)) return true;
@@ -565,49 +1170,208 @@ class _AddProductFormState extends State<AddProductForm>
     return false;
   }
 
+  /// Edit-modal tabs: 1 = Pricing, 2 = Product, 3 = Media.
+  ///  • Pricing only                      → 'price'
+  ///  • Pricing + Product and/or Media    → 'both'
+  ///  • Product and/or Media (no pricing) → null (plain product update)
   String? _computeUpdateType() {
-    final productChanged = _productFieldsChanged();
-    final priceChanged = _priceFieldsChanged();
-    if (productChanged && priceChanged) return 'both';
-    if (priceChanged) return 'price';
+    final pricingChanged = _priceFieldsChanged(); // tab 1
+    final productChanged = _productFieldsChanged() || _hasPickedIcon; // tab 2
+    final mediaChanged = _hasMediaToSend; // tab 3
+    final otherTabsChanged = productChanged || mediaChanged;
+    if (pricingChanged && otherTabsChanged) return 'both';
+    if (pricingChanged) return 'price';
     return null;
   }
 
   // ─── Icon picker ──────────────────────────────────────────────────────────────
-  Future<void> _pickIcon() async {
+  Future<void> _pickIcon(int slot) async {
     if (_isReadOnly) return;
     final picker = ImagePicker();
-    final XFile? file = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 90,
-    );
+    final XFile? file = await picker.pickImage(source: ImageSource.gallery);
     if (file == null) return;
     final bytes = await file.readAsBytes();
     if (!mounted) return;
+    final err = validatePngUpload(fileName: file.name, bytes: bytes);
+    if (err != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(err), behavior: SnackBarBehavior.floating),
+        );
+      return;
+    }
     setState(() {
-      _iconBytes = bytes;
-      _iconFileName = file.name.isNotEmpty ? file.name : 'icon.jpg';
+      _iconSlots[slot - 1] = bytes;
+      _iconNames[slot - 1] = file.name;
     });
   }
 
-  void _clearPickedIcon() {
+  void _clearPickedIcon(int slot) {
     if (_isReadOnly) return;
     setState(() {
-      _iconBytes = null;
-      _iconFileName = null;
+      _iconSlots[slot - 1] = null;
+      _iconNames[slot - 1] = '';
     });
   }
 
+  // Uploads every chosen icon: PID.png, PID_2.png, PID_3.png, PID_4.png
   Future<bool> _safeUploadIcon(String productId) async {
-    if (_iconBytes == null) return true;
+    if (!_hasPickedIcon) return true;
+    bool allOk = true;
+    for (int i = 0; i < _iconSlots.length; i++) {
+      final bytes = _iconSlots[i];
+      if (bytes == null) continue;
+      final slot = i + 1;
+      try {
+        await _api.uploadProductIcon(
+          productId, // plain product id only (no _2 / _3)
+          bytes,
+          _iconNames[i], // original picked file name; backend handles the number
+          // slot already has an icon -> send its current name from the list
+          productImageName: existingIconName(_imageFiles, productId, slot),
+        );
+        markProductIconsChanged(); // new URL + clear cached image
+        final updated = withUploadedIcon(_imageFiles, productId, slot);
+        if (mounted) {
+          setState(() => _imageFiles = updated);
+        } else {
+          _imageFiles = updated;
+        }
+      } catch (_) {
+        allOk = false;
+      }
+    }
+    return allOk;
+  }
+
+  // ─── Audio / Video ────────────────────────────────────────────────────────────
+  Future<void> _pickAudio() async {
+    if (_isReadOnly) return;
+    // file_picker v12+/v13 API: pickFile() returns PlatformFile? and bytes
+    // are read lazily with readAsBytes() (withData / FilePicker.platform removed).
+    final PlatformFile? f = await FilePicker.pickFile(type: FileType.audio);
+    if (f == null) return; // user cancelled
+    Uint8List bytes;
     try {
-      await _api.uploadProductIcon(
-        productId,
-        _iconBytes!,
-        _iconFileName ?? 'icon.jpg',
+      bytes = await f.readAsBytes();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _formError = 'Could not read the selected audio file');
+      return;
+    }
+    if (bytes.length > _maxAudioBytes) {
+      setState(() => _formError = 'Audio file must be under 15 MB');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _formError = null;
+      _audioBytes = bytes;
+      _audioFileName = f.name.isNotEmpty ? f.name : 'audio.mp3';
+      _audioRemoved = false;
+    });
+  }
+
+  void _removeAudio() {
+    if (_isReadOnly) return;
+    setState(() {
+      if (_audioBytes != null) {
+        _audioBytes = null;
+        _audioFileName = null;
+      } else if (_existingAudioUrls.isNotEmpty) {
+        _audioRemoved = true;
+      }
+    });
+  }
+
+  void _addVideoUrl() {
+    final url = _videoCtrl.text.trim();
+    if (url.isEmpty) return;
+    final uri = Uri.tryParse(url);
+    final valid =
+        uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+    if (!valid) {
+      setState(
+        () => _videoError = 'Enter a valid link starting with http(s)://',
+      );
+      return;
+    }
+    if (_videoUrls.contains(url)) {
+      setState(() => _videoError = 'This video link is already added');
+      return;
+    }
+    setState(() {
+      _videoUrls.add(url);
+      _videoCtrl.clear();
+      _videoError = null;
+    });
+  }
+
+  Future<void> _openVideo(String url) async {
+    HapticFeedback.selectionClick();
+    final uri = Uri.tryParse(url);
+    var ok = false;
+    if (uri != null) {
+      try {
+        ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {}
+    }
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Couldn't open this video link"),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _removeVideoUrl(int index) {
+    setState(() => _videoUrls.removeAt(index));
+  }
+
+  bool get _videosChanged {
+    if (_videoUrls.length != _originalVideoUrls.length) return true;
+    for (var i = 0; i < _videoUrls.length; i++) {
+      if (_videoUrls[i] != _originalVideoUrls[i]) return true;
+    }
+    return false;
+  }
+
+  /// Whether the media tab has anything that needs to be sent to the server.
+  bool get _hasMediaToSend {
+    if (_isEditing) {
+      return _audioBytes != null || _audioRemoved || _videosChanged;
+    }
+    return _audioBytes != null || _videoUrls.isNotEmpty;
+  }
+
+  Future<bool> _safeUploadAudioVideo(String productId) async {
+    if (!_hasMediaToSend) return true;
+    // Server mode is "append": when editing, send only the NEWLY added links
+    // so existing videos are not duplicated.
+    final videosToSend =
+        _isEditing
+            ? _videoUrls.where((u) => !_originalVideoUrls.contains(u)).toList()
+            : List<String>.from(_videoUrls);
+    if (_audioBytes == null && videosToSend.isEmpty && !_audioRemoved) {
+      return true;
+    }
+    try {
+      await _api.uploadProductAudioVideo(
+        productId: productId,
+        productName: _nameCtrl.text.trim(),
+        audioBytes: _audioBytes,
+        audioFileName: _audioFileName,
+        videoUrls: videosToSend,
+        removeAudio: _audioRemoved,
       );
       return true;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Audio/Video upload failed: $e');
       return false;
     }
   }
@@ -649,43 +1413,53 @@ class _AddProductFormState extends State<AddProductForm>
       return;
     }
 
-    // Non-admins never see the Pricing tab, so they shouldn't be blocked
-    // by price-field validation — only admins need to fill/validate pricing.
-    if (widget.isAdmin) {
-      if (_priceUpdateType == 'spu') {
-        if (_spuFromDate.isEmpty ||
-            _spuToDate.isEmpty ||
-            _marketPrice.isEmpty ||
-            _nativerPrice.isEmpty) {
-          setState(() => _formError = 'Please fill all SPU fields');
+    // Only ONE price (Regular or Deal) may be listed on the App.
+    final appErr = _validateAppListing();
+    if (appErr != null) {
+      setState(() => _formError = appErr);
+      return;
+    }
+
+    // Validate pricing based on the selected price type.
+    if (_priceUpdateType == 'spu') {
+      if (_usesPerPriceListing) {
+        final err = _validateSpuEntries();
+        if (err != null) {
+          setState(() => _formError = err);
           return;
         }
-      } else if (_priceUpdateType == 'offer') {
-        if (_startDate.isEmpty ||
-            _startTime.isEmpty ||
-            _endDate.isEmpty ||
-            _endTime.isEmpty ||
-            _mrpPrice.isEmpty ||
-            _offerPriceVal.isEmpty) {
-          setState(() => _formError = 'Please fill all Offer fields');
-          return;
-        }
-        final mrp = double.tryParse(_mrpPrice) ?? 0;
-        final offer = double.tryParse(_offerPriceVal) ?? 0;
-        if (offer >= mrp) {
-          setState(() => _formError = 'Offer price must be less than MRP');
-          return;
-        }
-        final startDT = _combineDateTime(_startDate, _startTime);
-        final endDT = _combineDateTime(_endDate, _endTime);
-        if (startDT == null || endDT == null || !endDT.isAfter(startDT)) {
-          setState(
-            () =>
-                _formError =
-                    'Offer end date/time must be after the start date/time',
-          );
-          return;
-        }
+      } else if (_spuFromDate.isEmpty ||
+          _spuToDate.isEmpty ||
+          _marketPrice.isEmpty ||
+          _nativerPrice.isEmpty) {
+        setState(() => _formError = 'Please fill all SPU fields');
+        return;
+      }
+    } else if (_priceUpdateType == 'offer') {
+      if (_startDate.isEmpty ||
+          _startTime.isEmpty ||
+          _endDate.isEmpty ||
+          _endTime.isEmpty ||
+          _mrpPrice.isEmpty ||
+          _offerPriceVal.isEmpty) {
+        setState(() => _formError = 'Please fill all Offer fields');
+        return;
+      }
+      final mrp = double.tryParse(_mrpPrice) ?? 0;
+      final offer = double.tryParse(_offerPriceVal) ?? 0;
+      if (offer >= mrp) {
+        setState(() => _formError = 'Offer price must be less than MRP');
+        return;
+      }
+      final startDT = _combineDateTime(_startDate, _startTime);
+      final endDT = _combineDateTime(_endDate, _endTime);
+      if (startDT == null || endDT == null || !endDT.isAfter(startDT)) {
+        setState(
+          () =>
+              _formError =
+                  'Offer end date/time must be after the start date/time',
+        );
+        return;
       }
     }
 
@@ -695,32 +1469,80 @@ class _AddProductFormState extends State<AddProductForm>
     });
 
     try {
-      // Non-admins never touch the Pricing tab, so no price fields should be
-      // sent at all — just mark source_type as 'No', matching what the
-      // backend expects when there's no price update.
-      final priceParams = <String, dynamic>{
-        'source_type': widget.isAdmin ? _priceUpdateType : 'No',
-        'type': _type,
+      // Build price params (always sent — everyone can edit pricing).
+      // Regular prices go inside `prices`, each with its own type.
+      // Deal / No Price send no type.
+      final priceParams = <String, dynamic>{'source_type': _priceUpdateType};
+
+      final staffId = widget.employee?['employee_id']?.toString() ?? '';
+      final staffName = widget.employee?['employee_name']?.toString() ?? '';
+
+      Map<String, dynamic> priceEntry({
+        String spuId = '',
+        String? type, // sent only when App Listing is ticked
+        required double marketPrice,
+        required double nativerPrice,
+        required String fromDate,
+        required String toDate,
+        required bool isInternal,
+        required bool isApp,
+      }) => <String, dynamic>{
+        if (spuId.isNotEmpty) 'spu_id': spuId,
+        if (isApp && type != null && type.isNotEmpty) 'type': type,
+        'market_price': marketPrice,
+        'pmn_price': 0,
+        'nativer_price': nativerPrice,
+        'spu_from_date': fromDate,
+        'spu_to_date': toDate,
+        if (staffId.isNotEmpty) 'staff_id': staffId,
+        if (staffName.isNotEmpty) 'staff_name': staffName,
+        'is_internal_listing': isInternal,
+        'is_app_listing': isApp,
+        'source': kIsWeb ? 'web' : 'app',
       };
 
-      if (widget.isAdmin) {
-        if (_priceUpdateType == 'spu') {
-          priceParams['market_price'] = double.tryParse(_marketPrice) ?? 0;
-          priceParams['pmn_price'] = 0;
-          priceParams['nativer_price'] = double.tryParse(_nativerPrice) ?? 0;
-          priceParams['spu_from_date'] = _spuFromDate;
-          priceParams['spu_to_date'] = _spuToDate;
-        } else if (_priceUpdateType == 'offer') {
-          priceParams['mrp_price'] = double.tryParse(_mrpPrice) ?? 0;
-          priceParams['offer_price'] = double.tryParse(_offerPriceVal) ?? 0;
-          priceParams['discount_price'] = double.tryParse(_discountPrice) ?? 0;
-          priceParams['discount_percentage'] =
-              double.tryParse(_discountPercentage) ?? 0;
-          priceParams['start_date'] = _startDate;
-          priceParams['start_time'] = _startTime;
-          priceParams['end_date'] = _endDate;
-          priceParams['end_time'] = _endTime;
-        }
+      if (_priceUpdateType == 'spu' && _usesPerPriceListing) {
+        // Edit mode → saved prices are re-sent only when edited (with their
+        // spu_id); new prices are sent without an id.
+        priceParams['spu_prices'] =
+            _spuEntries
+                .where((e) => !e.isExisting || e.isModified)
+                .map(
+                  (e) => priceEntry(
+                    spuId: e.spuId,
+                    type: (e.isAppListing && !e.isExisting) ? e.type : null,
+                    marketPrice: double.tryParse(e.marketCtrl.text.trim()) ?? 0,
+                    nativerPrice:
+                        double.tryParse(e.nativerCtrl.text.trim()) ?? 0,
+                    fromDate: e.fromDate,
+                    toDate: e.toDate,
+                    isInternal: e.isInternalListing,
+                    isApp: e.isAppListing,
+                  ),
+                )
+                .toList();
+      } else if (_priceUpdateType == 'spu') {
+        priceParams[_isEditing ? 'spu_prices' : 'prices'] = [
+          priceEntry(
+            type: _isAppListing ? _type : null,
+            marketPrice: double.tryParse(_marketPrice) ?? 0,
+            nativerPrice: double.tryParse(_nativerPrice) ?? 0,
+            fromDate: _spuFromDate,
+            toDate: _spuToDate,
+            isInternal: _isInternalListing,
+            isApp: _isAppListing,
+          ),
+        ];
+      } else if (_priceUpdateType == 'offer') {
+        priceParams['mrp_price'] = double.tryParse(_mrpPrice) ?? 0;
+        priceParams['offer_price'] = double.tryParse(_offerPriceVal) ?? 0;
+        priceParams['discount_price'] = double.tryParse(_discountPrice) ?? 0;
+        priceParams['discount_percentage'] =
+            double.tryParse(_discountPercentage) ?? 0;
+        priceParams['start_date'] = _startDate;
+        priceParams['start_time'] = _startTime;
+        priceParams['end_date'] = _endDate;
+        priceParams['end_time'] = _endTime;
       }
 
       final productParams = <String, dynamic>{
@@ -740,7 +1562,20 @@ class _AddProductFormState extends State<AddProductForm>
         'qs_product_name': _qsProduct!.name,
         'qs_unit': _qsProduct!.unit,
         'qs_qty': qsQty.toStringAsFixed(3),
-        'preorder': _preorder ? 1 : 0,
+        'preorder': _preorder, // 0 none, 1 stock dependent, 2 stock independent
+        if (_minPriceCtrl.text.trim().isNotEmpty ||
+            _maxPriceCtrl.text.trim().isNotEmpty)
+          'price_range': {
+            'min_price': double.tryParse(_minPriceCtrl.text.trim()) ?? 0,
+            'max_price': double.tryParse(_maxPriceCtrl.text.trim()) ?? 0,
+          },
+        // For Regular prices the flags travel inside each `prices` entry.
+        if (!_usesPerPriceListing &&
+            !(!_isEditing && _priceUpdateType == 'spu')) ...{
+          'is_internal_listing':
+              _priceUpdateType == 'No' ? false : _isInternalListing,
+          'is_app_listing': _priceUpdateType == 'No' ? false : _isAppListing,
+        },
       };
 
       final Map<String, dynamic> params;
@@ -770,48 +1605,99 @@ class _AddProductFormState extends State<AddProductForm>
 
       Map<String, dynamic> data;
       bool? iconUploadOk;
+      bool? mediaUploadOk;
 
       if (_isEditing) {
         final futures = <Future>[
           _api.callApi(requestTag: 'update_product_with_price', vcon: params),
         ];
-        if (_iconBytes != null) {
+        int? iconIdx;
+        int? mediaIdx;
+        if (_hasPickedIcon) {
+          iconIdx = futures.length;
           futures.add(_safeUploadIcon(_editingOriginal!.id));
+        }
+        if (_hasMediaToSend) {
+          mediaIdx = futures.length;
+          futures.add(_safeUploadAudioVideo(_editingOriginal!.id));
         }
         final results = await Future.wait(futures);
         data = results[0] as Map<String, dynamic>;
-        if (_iconBytes != null) iconUploadOk = results[1] as bool;
+        if (iconIdx != null) iconUploadOk = results[iconIdx] as bool;
+        if (mediaIdx != null) mediaUploadOk = results[mediaIdx] as bool;
       } else {
         data = await _api.callApi(
           requestTag: 'create_product_with_price',
           vcon: params,
         );
 
-        if (data['content'] != null &&
-            data['content']['error'] != true &&
-            _iconBytes != null) {
+        if (data['content'] != null && data['content']['error'] != true) {
+          // Product is created — now use the new product_id to attach files
           final newProductId =
               data['content']?['product']?['product_id']?.toString();
           if (newProductId != null && newProductId.isNotEmpty) {
-            iconUploadOk = await _safeUploadIcon(newProductId);
+            if (_hasPickedIcon) {
+              iconUploadOk = await _safeUploadIcon(newProductId);
+            }
+            if (_hasMediaToSend) {
+              mediaUploadOk = await _safeUploadAudioVideo(newProductId);
+            }
           }
         }
       }
 
       if (data['content'] != null && data['content']['error'] != true) {
         if (mounted) {
-          final String successMsg =
+          // Prices are approved separately: the server answers with
+          // price_approval_submitted + product.price_details[] (status pending).
+          final content = data['content'];
+          final bool priceApproval =
+              content['price_approval_submitted'] == true;
+          final details = content['product']?['price_details'];
+          final int priceCount = details is List ? details.length : 0;
+          final String base =
               _isEditing
                   ? 'Product updated successfully!'
                   : 'Product created successfully!';
+          // update_type 'both' = product details saved now + price sent for
+          // approval; 'price' = price only. Say so even if the server does not
+          // echo price_approval_submitted.
+          final bool priceSent =
+              priceApproval || updateType == 'both' || updateType == 'price';
+          final String successMsg;
+          if (updateType == 'both') {
+            successMsg =
+                priceCount > 0
+                    ? 'Product details updated. $priceCount price(s) sent for approval.'
+                    : 'Product details updated. Price sent for approval.';
+          } else if (updateType == 'price') {
+            successMsg =
+                priceCount > 0
+                    ? '$priceCount price(s) sent for approval.'
+                    : 'Price sent for approval.';
+          } else if (priceSent) {
+            successMsg =
+                priceCount > 0
+                    ? '$base $priceCount price(s) sent for approval.'
+                    : '$base Price sent for approval.';
+          } else {
+            successMsg = base;
+          }
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                iconUploadOk == false
+                (iconUploadOk == false && mediaUploadOk == false)
+                    ? '$successMsg (icon and audio/video upload failed — please retry by editing the product)'
+                    : iconUploadOk == false
                     ? '$successMsg (icon upload failed — you can retry it from the products list)'
+                    : mediaUploadOk == false
+                    ? '$successMsg (audio/video upload failed — open the product and retry from the Audio & Video tab)'
                     : successMsg,
               ),
-              backgroundColor: iconUploadOk == false ? _aWarning : _aSuccess,
+              backgroundColor:
+                  (iconUploadOk == false || mediaUploadOk == false)
+                      ? _aWarning
+                      : _aSuccess,
               behavior: SnackBarBehavior.floating,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.all(Radius.circular(12)),
@@ -847,157 +1733,6 @@ class _AddProductFormState extends State<AddProductForm>
     } catch (_) {
       return null;
     }
-  }
-
-  // ─── Picker Helpers ──────────────────────────────────────────────────────────
-  Future<void> _showPicker({
-    required String title,
-    required List<MapEntry<String, String>> items,
-    required String? selectedId,
-    required void Function(String id, String name) onSelect,
-  }) async {
-    if (_isReadOnly) return;
-    await showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder:
-          (_) => DraggableScrollableSheet(
-            initialChildSize: 0.6,
-            minChildSize: 0.3,
-            maxChildSize: 0.9,
-            expand: false,
-            builder:
-                (context, controller) => Container(
-                  decoration: const BoxDecoration(
-                    color: _aCard,
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(22),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 10),
-                      Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: _aGrayLight,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
-                        child: Row(
-                          children: [
-                            Text(
-                              title,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: _aInk,
-                              ),
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              onPressed: () => Navigator.pop(context),
-                              icon: const Icon(
-                                Icons.close_rounded,
-                                size: 20,
-                                color: _aSub,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child:
-                            items.isEmpty
-                                ? const Center(
-                                  child: Text(
-                                    'No options available',
-                                    style: TextStyle(
-                                      color: _aSub,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                )
-                                : ListView.separated(
-                                  controller: controller,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                  ),
-                                  itemCount: items.length,
-                                  separatorBuilder:
-                                      (_, __) => const Divider(
-                                        height: 1,
-                                        color: _aBorder,
-                                      ),
-                                  itemBuilder: (_, i) {
-                                    final item = items[i];
-                                    final selected = item.key == selectedId;
-                                    return ListTile(
-                                      title: Text(
-                                        item.value,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight:
-                                              selected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
-                                          color: selected ? _aPrimary : _aInk,
-                                        ),
-                                      ),
-                                      trailing:
-                                          selected
-                                              ? const Icon(
-                                                Icons.check_circle_rounded,
-                                                color: _aPrimary,
-                                                size: 20,
-                                              )
-                                              : null,
-                                      onTap: () {
-                                        onSelect(item.key, item.value);
-                                        Navigator.pop(context);
-                                      },
-                                    );
-                                  },
-                                ),
-                      ),
-                    ],
-                  ),
-                ),
-          ),
-    );
-  }
-
-  void _pickUnit() {
-    if (_isReadOnly) return;
-    _showPicker(
-      title: 'Select Unit',
-      items: widget.units.map((u) => MapEntry(u.id, u.name)).toList(),
-      selectedId: _unitId,
-      onSelect:
-          (id, name) => setState(() {
-            _unitId = id;
-            _unitName = name;
-            _calculateQsQty();
-          }),
-    );
-  }
-
-  void _pickArea() {
-    if (_isReadOnly) return;
-    _showPicker(
-      title: 'Select Area',
-      items: widget.areas.map((a) => MapEntry(a.id, a.name)).toList(),
-      selectedId: _areaId,
-      onSelect:
-          (id, name) => setState(() {
-            _areaId = id;
-            _areaName = name;
-          }),
-    );
   }
 
   // ─── Date/Time Pickers ──────────────────────────────────────────────────────
@@ -1071,10 +1806,8 @@ class _AddProductFormState extends State<AddProductForm>
   // ─── BUILD ──────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    // Determine if we're in fullscreen mode
     final bool isFullscreen = widget.mode == 'fullscreen';
 
-    // In the build method, when isFullscreen is true:
     if (isFullscreen) {
       return Scaffold(
         backgroundColor: Colors.white,
@@ -1089,7 +1822,7 @@ class _AddProductFormState extends State<AddProductForm>
             onPressed: widget.onCancel,
           ),
           title: Text(
-            _isEditing ? 'Edit Product' : 'Add New Product',
+            _isEditing ? 'Product Management' : 'Add New Product',
             style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -1104,15 +1837,14 @@ class _AddProductFormState extends State<AddProductForm>
         ),
         body: Column(
           children: [
-            // ── Add some spacing below the AppBar ──────────────────
-            const SizedBox(height: 8),
+            const SizedBox(height: 2),
             Expanded(child: _buildFormContent()),
           ],
         ),
       );
     }
 
-    // Bottom sheet mode - return the container with handle
+    // Bottom sheet mode
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xFFF8F9FC),
@@ -1122,7 +1854,6 @@ class _AddProductFormState extends State<AddProductForm>
         top: false,
         child: Column(
           children: [
-            // ── Handle ──────────────────────────────────────────────
             Padding(
               padding: const EdgeInsets.only(top: 10, bottom: 4),
               child: Center(
@@ -1136,7 +1867,6 @@ class _AddProductFormState extends State<AddProductForm>
                 ),
               ),
             ),
-            // ── Header ──────────────────────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 20, 0),
               child: Row(
@@ -1146,7 +1876,7 @@ class _AddProductFormState extends State<AddProductForm>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _isEditing ? 'Edit Product' : 'Add New Product',
+                          _isEditing ? 'Product Management' : 'Add New Product',
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
@@ -1186,8 +1916,7 @@ class _AddProductFormState extends State<AddProductForm>
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            // ── Body ──────────────────────────────────────────────
+            const SizedBox(height: 8),
             Expanded(child: _buildFormContent()),
           ],
         ),
@@ -1207,16 +1936,16 @@ class _AddProductFormState extends State<AddProductForm>
           Padding(
             padding: EdgeInsets.symmetric(
               horizontal: 24,
-              vertical: isFullscreen ? 16 : 0,
+              vertical: isFullscreen ? 6 : 0,
             ),
             child: _buildPreviewCard(),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           // ── Step tabs ────────────────────────────────────────
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Container(
-              height: 40,
+              height: 36,
               decoration: BoxDecoration(
                 color: const Color(0xFFEEF0F6),
                 borderRadius: BorderRadius.circular(12),
@@ -1275,7 +2004,7 @@ class _AddProductFormState extends State<AddProductForm>
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           // ── Body ──────────────────────────────────────────────
           Expanded(
             child: FadeTransition(
@@ -1286,9 +2015,9 @@ class _AddProductFormState extends State<AddProductForm>
                   controller: _scrollCtrl,
                   padding: EdgeInsets.fromLTRB(
                     16,
-                    isFullscreen ? 16 : 0,
+                    isFullscreen ? 2 : 0,
                     16,
-                    24,
+                    16,
                   ),
                   child: _buildStepBody(_formStepKeys[_formStep]),
                 ),
@@ -1393,6 +2122,8 @@ class _AddProductFormState extends State<AddProductForm>
         return _buildProductStep();
       case 'pricing':
         return _buildPricingStep();
+      case 'media':
+        return _buildMediaStep();
       case 'banner':
         return _buildBannerStep();
       default:
@@ -1429,7 +2160,7 @@ class _AddProductFormState extends State<AddProductForm>
     final hasPrice = price != null && price > 0;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
         color: _aPrimary.withOpacity(0.04),
         borderRadius: BorderRadius.circular(14),
@@ -1448,11 +2179,12 @@ class _AddProductFormState extends State<AddProductForm>
               border: Border.all(color: _aPrimary.withOpacity(0.16)),
             ),
             child:
-                _iconBytes != null
-                    ? Image.memory(_iconBytes!, fit: BoxFit.cover)
+                _firstIconBytes != null
+                    ? Image.memory(_firstIconBytes!, fit: BoxFit.cover)
                     : (_isEditing && _editingOriginal != null
                         ? ProductIcon(
                           productId: _editingOriginal!.id,
+                          imageFiles: _imageFiles,
                           width: 44,
                           height: 44,
                           fit: BoxFit.cover,
@@ -1539,7 +2271,7 @@ class _AddProductFormState extends State<AddProductForm>
           color: _aWarning,
           bgColor: _aWarning.withOpacity(0.08),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         AbsorbPointer(
           absorbing: true,
           child: Opacity(opacity: 0.6, child: _buildProductStepContent()),
@@ -1573,7 +2305,7 @@ class _AddProductFormState extends State<AddProductForm>
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
 
         _fCard(
           children: [
@@ -1605,22 +2337,27 @@ class _AddProductFormState extends State<AddProductForm>
                 SizedBox(width: 14),
                 Expanded(
                   flex: 2,
-                  child: GestureDetector(
-                    onTap: _pickUnit,
-                    child: AbsorbPointer(
-                      child: _sField(
-                        ctrl: TextEditingController(text: _unitName ?? ''),
-                        label: 'Product Unit',
-                        required: true,
-                        icon: Icons.straighten_rounded,
-                        suffix: const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 18,
-                          color: _aSub,
-                        ),
-                        validator: (_) => _unitId == null ? 'Select' : null,
-                      ),
-                    ),
+                  child: _AutoDropdownField(
+                    label: 'Product Unit',
+                    required: true,
+                    icon: Icons.straighten_rounded,
+                    items:
+                        widget.units
+                            .map((u) => MapEntry(u.id, u.name))
+                            .toList(),
+                    selectedId: _unitId,
+                    errorMessage: 'Select',
+                    onSelected:
+                        (id, name) => setState(() {
+                          _unitId = id;
+                          _unitName = name;
+                          _calculateQsQty();
+                        }),
+                    onCleared:
+                        () => setState(() {
+                          _unitId = null;
+                          _unitName = null;
+                        }),
                   ),
                 ),
               ],
@@ -1652,30 +2389,31 @@ class _AddProductFormState extends State<AddProductForm>
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
 
         _fCard(
           children: [
-            GestureDetector(
-              onTap: _pickArea,
-              child: AbsorbPointer(
-                child: _sField(
-                  ctrl: TextEditingController(text: _areaName ?? ''),
-                  label: 'Area',
-                  required: true,
-                  icon: Icons.place_outlined,
-                  suffix: const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: _aSub,
-                  ),
-                  validator: (_) => _areaId == null ? 'Select an area' : null,
-                ),
-              ),
+            _AutoDropdownField(
+              label: 'Area',
+              required: true,
+              icon: Icons.place_outlined,
+              items: widget.areas.map((a) => MapEntry(a.id, a.name)).toList(),
+              selectedId: _areaId,
+              errorMessage: 'Select an area',
+              onSelected:
+                  (id, name) => setState(() {
+                    _areaId = id;
+                    _areaName = name;
+                  }),
+              onCleared:
+                  () => setState(() {
+                    _areaId = null;
+                    _areaName = null;
+                  }),
             ),
             _fDiv(),
             Padding(
-              padding: const EdgeInsets.only(left: 2, bottom: 7),
+              padding: const EdgeInsets.only(left: 2, bottom: 4),
               child: Row(
                 children: [
                   const Text(
@@ -1731,30 +2469,34 @@ class _AddProductFormState extends State<AddProductForm>
               ),
             ),
             _fDiv(),
-            _toggleCard(
-              icon: Icons.timer_outlined,
-              title: 'Pre-order',
-              value: _preorder,
-              onChanged: (v) => setState(() => _preorder = v),
+            _inlineListingType(),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _sField(
+                ctrl: _tamilNameCtrl,
+                label: 'Tamil Name',
+                icon: Icons.translate_rounded,
+                hintText: 'Tamil name (optional)',
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _sField(
+                ctrl: _aliasNameCtrl,
+                label: 'Alias Name',
+                icon: Icons.short_text_rounded,
+                hintText: 'Alias name (optional)',
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 14),
-
-        _sField(
-          ctrl: _tamilNameCtrl,
-          label: 'Tamil Name',
-          icon: Icons.translate_rounded,
-          hintText: 'Enter Tamil name (optional)',
-        ),
-        const SizedBox(height: 12),
-        _sField(
-          ctrl: _aliasNameCtrl,
-          label: 'Alias Name',
-          icon: Icons.short_text_rounded,
-          hintText: 'Enter alias name (optional)',
-        ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _buildIconPicker(),
       ],
     );
@@ -1765,7 +2507,7 @@ class _AddProductFormState extends State<AddProductForm>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 7),
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
           child: Row(
             children: [
               const Text(
@@ -1789,90 +2531,1243 @@ class _AddProductFormState extends State<AddProductForm>
             ],
           ),
         ),
-        GestureDetector(
-          onTap: _pickIcon,
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE3E7EF), width: 1.2),
+        ProductIconSlotsPicker(
+          picked: _iconSlots,
+          existingProductId: _isEditing ? _editingOriginal?.id : null,
+          existingImages: _imageFiles,
+          readOnly: _isReadOnly,
+          onPick: _pickIcon,
+          onClear: _clearPickedIcon,
+        ),
+      ],
+    );
+  }
+
+  // ─── Step 1: Pricing ────────────────────────────────────────────────────────
+  String _activePriceLockMessage() {
+    final o = _editingOriginal;
+    final isDeal = o?.spuPrice == null && o?.offerPrice != null;
+    final rawEnd = isDeal ? o?.offerPrice?.toDate : o?.spuPrice?.toDate;
+    final end = DateTime.tryParse(rawEnd ?? '');
+    final till =
+        end != null ? ' till ${DateFormat('dd MMM yyyy').format(end)}' : '';
+    return 'An active ${isDeal ? 'Deal' : 'Regular'} price exists for today$till. '
+        'Pricing is locked until it ends.';
+  }
+
+  // ─── Purchase cost + recommended sales price - compact card (Edit Product) ───
+  Widget _buildPurchaseInfoCard() {
+    final o = _editingOriginal;
+    // A cost of 0 means "no usable purchase bill" (the model maps null -> 0).
+    final cost =
+        (o?.latestPurchasePrice != null && o!.latestPurchasePrice! > 0)
+            ? o.latestPurchasePrice
+            : null;
+    final recommended = o?.recommendedSalesPrice;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: _aPrimary.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _aPrimary.withOpacity(0.18)),
+      ),
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(child: _purchaseStat('Purchase Cost', cost, _aInk)),
+            Container(
+              width: 1,
+              margin: const EdgeInsets.symmetric(horizontal: 12),
+              color: _aPrimary.withOpacity(0.18),
             ),
-            child: Row(
-              children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF5F6FA),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: _aBorder),
+            Expanded(
+              child: _purchaseStat(
+                'Recommended Sales Price',
+                recommended,
+                _aSuccess,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Label on top (always one line), value below: small grey ₹, one space, value.
+  Widget _purchaseStat(String label, double? value, Color valueColor) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: _aSub,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text.rich(
+          TextSpan(
+            children: [
+              if (value != null) ...[
+                const TextSpan(
+                  text: '₹ ',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _aSub,
                   ),
-                  child:
-                      _iconBytes != null
-                          ? Image.memory(_iconBytes!, fit: BoxFit.cover)
-                          : (_isEditing && _editingOriginal != null
-                              ? ProductIcon(
-                                productId: _editingOriginal!.id,
-                                width: 64,
-                                height: 64,
-                                fit: BoxFit.cover,
-                              )
-                              : Icon(
-                                Icons.image_outlined,
-                                color: _aSub,
-                                size: 26,
-                              )),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                TextSpan(
+                  text: value.toStringAsFixed(2),
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: valueColor,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ] else
+                const TextSpan(
+                  text: '-',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: _aSub,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPricingStep() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.openedFromBanner) ...[
+          _BannerInfoBox(
+            label: 'View only',
+            text: 'Pricing can be edited from the Products screen only.',
+            color: _aWarning,
+            bgColor: _aWarning.withOpacity(0.08),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        _priceLockGuard(_buildPricingFields()),
+
+        _buildMinMaxPriceRow(),
+        const SizedBox(height: 10),
+
+        if (_isEditing) _buildPurchaseInfoCard(),
+
+        _priceLockGuard(_buildPricingPriceFields()),
+
+        // Single-price forms (Add, Deal, No price, banner view): one pair of
+        // listing flags for the product. With a price list, every price has
+        // its own flags instead.
+        // "No Price" → nothing to list, so the Listed In card is hidden.
+        if (!_usesPerPriceListing &&
+            _priceUpdateType != 'No' &&
+            !_savedDealHidesFields) ...[
+          const SizedBox(height: 10),
+          _buildListedInCard(),
+        ],
+
+        // Saved prices (read-only cards) always come LAST, whichever price
+        // type is selected - Regular, Deal or No Price.
+        if (_showSavedPrices) ...[
+          const SizedBox(height: 14),
+          _priceLockGuard(_buildSavedPricesBlock()),
+        ],
+      ],
+    );
+  }
+
+  Widget _listedInChecks({
+    required bool isApp,
+    required bool isInternal,
+    required void Function(bool) onApp,
+    required void Function(bool) onInternal,
+    String? appBlockedReason, // another price already uses the App
+  }) {
+    // Ticking is blocked; un-ticking is always allowed (to fix a clash).
+    final appDisabled = appBlockedReason != null && !isApp;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: _optionCardDecoration,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _inlineCheck(
+                  title: 'App Listing',
+                  value: isApp,
+                  onChanged: onApp,
+                  enabled: !appDisabled,
+                ),
+              ),
+              Expanded(
+                child: _inlineCheck(
+                  title: 'Internal Listing',
+                  value: isInternal,
+                  onChanged: onInternal,
+                ),
+              ),
+            ],
+          ),
+          if (appBlockedReason != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 13,
+                    color: isApp ? _aDanger : _aWarning,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      appBlockedReason,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                        color: isApp ? _aDanger : _aWarning,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _liveLockedNote() => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: _aWarning.withOpacity(0.10),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Row(
+      children: const [
+        Icon(Icons.lock_outline_rounded, size: 14, color: _aWarning),
+        SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'This deal is live now, so it cannot be edited.',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: _aWarning,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildListedInCard() {
+    final card = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _cardTitle('Listed In'),
+        _listedInChecks(
+          isApp: _isAppListing,
+          isInternal: _isInternalListing,
+          appBlockedReason: _appListingBlockReason(),
+          onApp: (v) => setState(() => _isAppListing = v),
+          onInternal: (v) => setState(() => _isInternalListing = v),
+        ),
+        // Type (Regular / Live / Nativer) only for a Regular price on the App.
+        if (_isAppListing && _priceUpdateType == 'spu') ...[
+          _fDiv(),
+          _priceTypeSelector(
+            value: _type,
+            onChanged: (v) => setState(() => _type = v),
+            disabled: _isPriceReadOnly,
+          ),
+        ],
+      ],
+    );
+    final lockListing =
+        _isReadOnly || (_priceUpdateType == 'offer' && _isDealLocked);
+    if (!lockListing) return card;
+    return AbsorbPointer(
+      absorbing: true,
+      child: Opacity(opacity: 0.6, child: card),
+    );
+  }
+
+  // ── Saved prices (Edit Product) ───────────────────────────────────────────
+  // Prices that already exist are shown as read-only cards (same look as the
+  // price cards on the Product Info screen). Only NEW prices use input fields.
+  bool get _showSavedPrices {
+    final o = _editingOriginal;
+    return _multiPriceMode &&
+        o != null &&
+        (_savedSpu.isNotEmpty || _savedOffers.isNotEmpty);
+  }
+
+  /// A saved Deal already exists (max 1) → no deal fields, just its card.
+  bool get _savedDealHidesFields =>
+      _multiPriceMode && _priceUpdateType == 'offer' && _savedDealCount >= 1;
+
+  String _fmtPriceWindow(
+    String from,
+    String to, {
+    String? fromTime,
+    String? toTime,
+  }) {
+    String one(String d, String? t) {
+      final ds = d.trim();
+      if (ds.isEmpty) return '-';
+      final hasT = t != null && t.isNotEmpty;
+      final parsed = DateTime.tryParse(hasT ? '$ds $t' : ds);
+      if (parsed == null) return ds;
+      return DateFormat(
+        hasT ? 'dd MMM yyyy, hh:mm a' : 'dd MMM yyyy',
+      ).format(parsed);
+    }
+
+    return '${one(from, fromTime)} → ${one(to, toTime)}';
+  }
+
+  Widget _buildSavedPricesBlock() {
+    final o = _editingOriginal!;
+    // numbering: Regular prices first, then Offers (1, 2, 3 …)
+    var n = 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _cardTitle('Other available prices'),
+        for (final s in _savedSpu)
+          _savedPriceCard(
+            number: ++n,
+            isDeal: false,
+            spuId: s.spuId,
+            productType: s.type.isNotEmpty ? s.type : o.type,
+            price: s.nativerPrice,
+            mrp: s.marketPrice,
+            validity: _fmtPriceWindow(s.fromDate, s.toDate),
+            toDate: s.toDate,
+            isApp: s.isAppListing,
+            isInternal: s.isInternalListing,
+            isCurrent: s.isCurrent,
+            status: s.status,
+            staffName: s.staffName,
+            createdAt: s.createdAt,
+            approvedByName: s.approvedByName,
+            approvedAt: s.approvedAt,
+            rejectionReason: s.rejectionReason,
+          ),
+        for (final d in _savedOffers)
+          _savedPriceCard(
+            number: ++n,
+            isDeal: true,
+            offerId: d.offerId,
+            productType: o.type,
+            price: d.offerPrice,
+            mrp: d.mrpPrice,
+            validity: _fmtPriceWindow(
+              d.fromDate,
+              d.toDate,
+              fromTime: d.fromTime,
+              toTime: d.toTime,
+            ),
+            toDate: d.toDate,
+            isApp: d.isAppListing,
+            isInternal: d.isInternalListing,
+            isCurrent: d.isCurrent,
+            status: d.status,
+            staffName: d.staffName,
+            createdAt: d.createdAt,
+            approvedByName: d.approvedByName,
+            approvedAt: d.approvedAt,
+            rejectionReason: d.rejectionReason,
+          ),
+      ],
+    );
+  }
+
+  /// "2026-11-20 10:30:08" / "28/02/2026 03:08:13 PM" → "20 Nov 26 · 10:30 AM"
+  String _fmtPriceStamp(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty || s == 'null') return '';
+    DateTime? d = DateTime.tryParse(s);
+    if (d == null) {
+      for (final f in const [
+        'dd/MM/yyyy hh:mm:ss a',
+        'dd/MM/yyyy HH:mm:ss',
+        'dd/MM/yyyy hh:mm a',
+      ]) {
+        try {
+          d = DateFormat(f).parse(s);
+          break;
+        } catch (_) {}
+      }
+    }
+    if (d == null) return s;
+    return DateFormat('dd MMM yy · hh:mm a').format(d);
+  }
+
+  /// Days-left badge at the end of the validity (grey "Expired" when over).
+  Widget _savedDaysLeftBadge(String toDate, {required bool isCurrent}) {
+    final end = DateTime.tryParse(toDate.trim());
+    if (end == null) return const SizedBox.shrink();
+    final now = DateTime.now();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    final endDay = DateTime.utc(end.year, end.month, end.day);
+    final days = endDay.difference(today).inDays;
+
+    final String label;
+    final Color color;
+    final IconData icon;
+    if (!isCurrent || days < 0) {
+      label = 'Expired';
+      color = _aGray;
+      icon = Icons.history_rounded;
+    } else if (days == 0) {
+      label = 'Ends today';
+      color = _aDanger;
+      icon = Icons.schedule_rounded;
+    } else {
+      label = days == 1 ? '1 day left' : '$days days left';
+      color = days <= 15 ? _aWarning : _aSuccess;
+      icon = Icons.schedule_rounded;
+    }
+    final fg = Color.alphaBlend(Colors.black.withOpacity(0.35), color);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.14),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _savedPriceCard({
+    required int number,
+    required bool isDeal,
+    String spuId = '',
+    String offerId = '',
+    required String productType,
+    required double price,
+    required double mrp,
+    required String validity,
+    required String toDate,
+    required bool isApp,
+    required bool isInternal,
+    required bool isCurrent,
+    required String status,
+    required String staffName,
+    required String createdAt,
+    required String approvedByName,
+    required String approvedAt,
+    String? rejectionReason,
+  }) {
+    const footerShade = Color(0xFFF2F5FA);
+    final typeColor = isDeal ? _aDanger : _aSuccess;
+    final isRejected = status == 'rejected';
+    final isPending = status == 'pending';
+    final sColor = isRejected ? _aDanger : (isPending ? _aWarning : _aSuccess);
+    final sShort = isRejected ? 'Rej' : (isPending ? 'Pend' : 'Appr');
+    final sIcon =
+        isRejected
+            ? Icons.close_rounded
+            : (isPending ? Icons.hourglass_top_rounded : Icons.check_rounded);
+    final listing = <String>[if (isApp) 'App', if (isInternal) 'Internal'];
+    // Only saved Regular prices can be changed (the API works on spu_id).
+    final canEdit = !isDeal && spuId.isNotEmpty;
+    // Regular and Offer cards both get the App Listing tick (no Type field
+    // on saved prices - Type is chosen only for a new Regular price).
+    final canListApp = canEdit || (isDeal && offerId.isNotEmpty);
+    final canDelete = canEdit || (isDeal && offerId.isNotEmpty);
+    final busy = _busySpuIds.contains(isDeal ? offerId : spuId);
+
+    Widget chip(IconData icon, String text, Color bg, Color fg) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: fg),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    // "Appr : name" + date-time below
+    Widget stamp({
+      required IconData icon,
+      required Color iconColor,
+      required String label,
+      required Color nameColor,
+      required String name,
+      required String when,
+    }) {
+      final who = name.trim();
+      final at = _fmtPriceStamp(when);
+      return Row(
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: iconColor.withOpacity(0.14),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 14, color: iconColor),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
                     children: [
-                      Text(
-                        _iconBytes != null
-                            ? 'New icon selected'
-                            : (_isEditing
-                                ? 'Tap to change icon'
-                                : 'Tap to add an icon'),
+                      TextSpan(
+                        text: '$label : ',
                         style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: _aInk,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: _aSub,
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        _iconBytes != null
-                            ? (_isEditing
-                                ? 'Will be updated when you save changes'
-                                : 'Will be uploaded once the product is added')
-                            : 'PNG or JPG, square image works best',
+                      TextSpan(
+                        text: who.isEmpty ? '—' : who,
                         style: TextStyle(
-                          fontSize: 11.5,
-                          color: _aSub.withOpacity(0.85),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: nameColor,
                         ),
                       ),
                     ],
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                if (_iconBytes != null)
-                  IconButton(
-                    onPressed: _clearPickedIcon,
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: 18,
+                if (at.isNotEmpty)
+                  Text(
+                    at,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
                       color: _aSub,
                     ),
-                    tooltip: 'Remove selected icon',
-                  )
-                else
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: _aSub.withOpacity(0.6),
                   ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFCBD2DF), width: 1.3),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.10),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Row 1 : number circle + price + MRP
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 22,
+                          height: 22,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _aPrimary.withOpacity(0.12),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _aPrimary.withOpacity(0.35),
+                            ),
+                          ),
+                          child: Text(
+                            '$number',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: _aPrimary,
+                              height: 1.0,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              '₹${_trimNum(price)}',
+                              style: TextStyle(
+                                fontSize: 30,
+                                fontWeight: FontWeight.w900,
+                                color: typeColor,
+                                height: 1.05,
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text.rich(
+                              TextSpan(
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: _aGray,
+                                ),
+                                children: [
+                                  const TextSpan(
+                                    text: 'MRP',
+                                    style: TextStyle(
+                                      decoration: TextDecoration.lineThrough,
+                                      decorationColor: _aGray,
+                                    ),
+                                  ),
+                                  TextSpan(text: ' ₹${_trimNum(mrp)}'),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    // Row 2 : title + product.type badge + list badge
+                    // (starts right under the ₹ symbol: 22 circle + 10 gap)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 32),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            'Nativer price',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _aSub,
+                            ),
+                          ),
+                          if (productType.trim().isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _aPrimary,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                productType.trim(),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          listing.isEmpty
+                              ? chip(
+                                Icons.inventory_2_outlined,
+                                'List: None',
+                                const Color(0xFFF0F3F3),
+                                _aSub,
+                              )
+                              : chip(
+                                Icons.inventory_2_outlined,
+                                'List: ${listing.join(', ')}',
+                                const Color(0xFFFFF0D6),
+                                const Color(0xFFB45309),
+                              ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    // Row 3 : validity badge + days-left badge next to it
+                    Padding(
+                      padding: const EdgeInsets.only(left: 32),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          chip(
+                            Icons.calendar_today_outlined,
+                            validity,
+                            const Color(0xFFF0F3F3),
+                            _aInk,
+                          ),
+                          _savedDaysLeftBadge(toDate, isCurrent: isCurrent),
+                        ],
+                      ),
+                    ),
+                    if (canListApp && !isRejected)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 24, top: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Checkbox(
+                              value: isApp,
+                              visualDensity: VisualDensity.compact,
+                              activeColor: _aPrimary,
+                              onChanged:
+                                  busy
+                                      ? null
+                                      : (v) =>
+                                          isDeal
+                                              ? _toggleSavedOfferAppListing(
+                                                offerId,
+                                                v ?? false,
+                                              )
+                                              : _toggleSavedAppListing(
+                                                spuId,
+                                                v ?? false,
+                                              ),
+                            ),
+                            const Text(
+                              'App Listing',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: _aInk,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              // corner ribbon : Regular (spu_prices) / Offer (offer_prices)
+              Positioned(
+                top: 0,
+                right: 0,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (canDelete)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3, right: 8),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap:
+                              busy
+                                  ? null
+                                  : () =>
+                                      isDeal
+                                          ? _hideSavedOffer(offerId)
+                                          : _hideSavedPrice(spuId),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _aDanger.withOpacity(0.08),
+                            ),
+                            child:
+                                busy
+                                    ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: _aDanger,
+                                      ),
+                                    )
+                                    : const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 17,
+                                      color: _aDanger,
+                                    ),
+                          ),
+                        ),
+                      ),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 14, 7),
+                      decoration: BoxDecoration(
+                        color: typeColor,
+                        borderRadius: const BorderRadius.only(
+                          bottomLeft: Radius.circular(14),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isDeal
+                                ? Icons.local_fire_department_rounded
+                                : Icons.sell_outlined,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            isDeal ? 'Offer' : 'Regular',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const _PriceDashedLine(),
+          // footer : approval | submitted (same light shade, 1 : 1)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Container(
+                    color: footerShade,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                    child: stamp(
+                      icon: sIcon,
+                      iconColor: sColor,
+                      label: sShort,
+                      nameColor: sColor,
+                      name: isPending ? '' : approvedByName,
+                      when: isPending ? '' : approvedAt,
+                    ),
+                  ),
+                ),
+                Container(width: 1.5, color: Colors.white),
+                Expanded(
+                  child: Container(
+                    color: footerShade,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
+                    child: stamp(
+                      icon: Icons.person_rounded,
+                      iconColor: _aGray,
+                      label: 'Sub',
+                      nameColor: _aInk,
+                      name: staffName,
+                      when: createdAt,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (isRejected)
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              color: _aDanger.withOpacity(0.07),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 17,
+                    color: _aDanger,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Rejection Details',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            color: _aDanger,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          (rejectionReason ?? '').trim().isEmpty
+                              ? 'No reason provided'
+                              : rejectionReason!.trim(),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            height: 1.35,
+                            color: _aInk,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // Edit Product → list of Regular prices, each with its own listing flags.
+  Widget _buildMultiSpuPrices() {
+    // Max 2 prices - hide the button once two exist.
+    final canAdd = _regularPriceCount < 2;
+    // With saved prices the button sits ABOVE "Other available prices";
+    // with none (fields as usual) it stays under the fields.
+    final buttonOnTop = _showSavedPrices;
+    final addBtn = Align(
+      alignment: Alignment.centerLeft,
+      child: _mediaChip(
+        icon: Icons.add_rounded,
+        label: 'Add another price',
+        onTap: _addSpuEntry,
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (buttonOnTop && canAdd) ...[addBtn, const SizedBox(height: 10)],
+        // Saved prices are shown as cards (see _buildSavedPricesBlock);
+        // only NEW prices get input fields.
+        for (var i = 0; i < _spuEntries.length; i++)
+          if (!_spuEntries[i].isExisting) ...[
+            KeyedSubtree(
+              key: ObjectKey(_spuEntries[i]),
+              child: _buildSpuEntryCard(i),
+            ),
+            const SizedBox(height: 10),
+          ],
+        if (!buttonOnTop && canAdd) addBtn,
+      ],
+    );
+  }
+
+  // Compact "Submitted by <staff>" text for the Price-badge row.
+  Widget _submittedByInline(String name) {
+    return Text.rich(
+      TextSpan(
+        children: [
+          const TextSpan(
+            text: 'Submitted by ',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: _aSub,
+            ),
+          ),
+          TextSpan(
+            text: name,
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: _aInk,
+            ),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.right,
+    );
+  }
+
+  // "Submitted by <staff>" line shown on the single Regular / Deal cards.
+  Widget _submittedByChip(String name) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          const Icon(Icons.person_outline_rounded, size: 14, color: _aSub),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  const TextSpan(
+                    text: 'Submitted by ',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: _aSub,
+                    ),
+                  ),
+                  TextSpan(
+                    text: name,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: _aInk,
+                    ),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSpuEntryCard(int i) {
+    final e = _spuEntries[i];
+    final card = Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _aCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _aBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: _aPrimary.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  'Price ${i + 1}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: _aPrimary,
+                  ),
+                ),
+              ),
+              // "Submitted by <staff>" at the end of the same row
+              if (e.staffName.isNotEmpty)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: _submittedByInline(e.staffName),
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
+              // leave room for the "Live · locked" badge drawn over this row
+              if (e.locked) const SizedBox(width: 92),
+              if (!e.isExisting && _spuEntries.length > 1)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _removeSpuEntry(i),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.delete_outline_rounded,
+                      size: 20,
+                      color: _aDanger,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _sField(
+                  ctrl: e.nativerCtrl,
+                  label: 'Nativer Price',
+                  required: true,
+                  icon: Icons.local_offer_outlined,
+                  emphasize: true,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  validator:
+                      (v) =>
+                          (double.tryParse(v ?? '') ?? 0) <= 0
+                              ? 'Required'
+                              : null,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: _sField(
+                  ctrl: e.marketCtrl,
+                  label: 'MRP (Strike out price)',
+                  required: true,
+                  icon: Icons.trending_up_rounded,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  validator:
+                      (v) =>
+                          (double.tryParse(v ?? '') ?? 0) <= 0
+                              ? 'Required'
+                              : null,
+                ),
+              ),
+            ],
+          ),
+          _fDiv(),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _dateField(
+                  e.fromDate,
+                  (v) => setState(() {
+                    e.fromDate = v;
+                    final from = DateTime.tryParse(v);
+                    final to = DateTime.tryParse(e.toDate);
+                    if (from != null && (to == null || to.isBefore(from))) {
+                      e.toDate = DateFormat(
+                        'yyyy-MM-dd',
+                      ).format(from.add(const Duration(days: 15)));
+                    }
+                  }),
+                  'Valid From',
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: _dateField(
+                  e.toDate,
+                  (v) => setState(() => e.toDate = v),
+                  'Valid To',
+                ),
+              ),
+            ],
+          ),
+          _fDiv(),
+          _cardTitle('Listed In'),
+          _listedInChecks(
+            isApp: e.isAppListing,
+            isInternal: e.isInternalListing,
+            appBlockedReason: _appListingBlockReason(entry: e),
+            onApp: (v) => setState(() => e.isAppListing = v),
+            onInternal: (v) => setState(() => e.isInternalListing = v),
+          ),
+          // Type (Regular / Live / Nativer): only for a NEW Regular price on
+          // the App. Saved prices never show / send it.
+          if (e.isAppListing && !e.isExisting) ...[
+            _fDiv(),
+            _priceTypeSelector(
+              value: e.type,
+              onChanged: (v) => setState(() => e.type = v),
+              disabled: e.locked,
+            ),
+          ],
+        ],
+      ),
+    );
+    if (!e.locked) return card;
+    // Live price (validity covers today) → read-only.
+    return Stack(
+      children: [
+        Opacity(opacity: 0.6, child: AbsorbPointer(child: card)),
+        Positioned(
+          top: 10,
+          right: 12,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: _aWarning.withOpacity(0.14),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Icon(Icons.lock_outline_rounded, size: 12, color: _aWarning),
+                SizedBox(width: 4),
+                Text(
+                  'Live · locked',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: _aWarning,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1881,40 +3776,39 @@ class _AddProductFormState extends State<AddProductForm>
     );
   }
 
-  // ─── Step 1: Pricing ────────────────────────────────────────────────────────
-  Widget _buildPricingStep() {
+  // While an active price exists for today, tapping any pricing control shows a
+  // toast instead of editing (the fields underneath are already read-only).
+  Widget _priceLockGuard(Widget child) {
+    if (!_hasActivePriceToday || widget.openedFromBanner) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _showPriceLockedToast,
+      child: AbsorbPointer(child: child),
+    );
+  }
+
+  void _showPriceLockedToast() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(_activePriceLockMessage()),
+          backgroundColor: _aWarning,
+          behavior: SnackBarBehavior.floating,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
+        ),
+      );
+  }
+
+  Widget _buildPricingFields() {
     final priceReadOnly = _isPriceReadOnly;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (priceReadOnly) ...[
-          _BannerInfoBox(
-            label: 'View only',
-            text:
-                widget.openedFromBanner
-                    ? 'Pricing can be edited from the Products screen only.'
-                    : 'Pricing can be edited by an admin only.',
-            color: _aWarning,
-            bgColor: _aWarning.withOpacity(0.08),
-          ),
-          const SizedBox(height: 14),
-        ],
-
-        _radioGroupLabel('Type'),
-        _radioGroupCard(
-          title: 'Type',
-          options: const [
-            MapEntry('Regular', 'Regular'),
-            MapEntry('Live', 'Live'),
-            MapEntry('Nativer', 'Nativer'),
-          ],
-          groupValue: _type,
-          onChanged: (v) => setState(() => _type = v),
-          disabled: priceReadOnly,
-        ),
-        const SizedBox(height: 16),
-
         _radioGroupLabel('Price Type'),
         _radioGroupCard(
           title: 'Price Type',
@@ -1925,14 +3819,77 @@ class _AddProductFormState extends State<AddProductForm>
           ],
           groupValue: _priceUpdateType,
           colors: const {'spu': _aPrimary, 'offer': _aSuccess, 'No': _aInk},
-          onChanged: (v) => setState(() => _priceUpdateType = v),
+          onChanged:
+              (v) => setState(() {
+                final wasNoPrice = _priceUpdateType == 'No';
+                _priceUpdateType = v;
+                // No Price → no App / Internal listing.
+                if (v == 'No') {
+                  _isAppListing = false;
+                  _isInternalListing = false;
+                } else if (wasNoPrice) {
+                  // a price is being added again → Internal ticked by default
+                  _isInternalListing = true;
+                }
+                // Regular already on the App → the new Deal starts un-ticked.
+                if (v == 'offer' && _appListingBlockReason() != null) {
+                  _isAppListing = false;
+                }
+                _ensureSpuEntry();
+              }),
           disabled: priceReadOnly,
+          disabledValues: _disabledPriceTypes,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
 
-        if (_priceUpdateType == 'spu') ...[
+  // Type (Regular / Live / Nativer) - belongs to a Regular price only.
+  Widget _priceTypeSelector({
+    required String value,
+    required void Function(String) onChanged,
+    bool disabled = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _radioGroupLabel('Type'),
+        _radioGroupCard(
+          title: 'Type',
+          options: const [
+            MapEntry('Regular', 'Regular'),
+            MapEntry('Live', 'Live'),
+            MapEntry('Nativer', 'Nativer'),
+          ],
+          groupValue: value,
+          onChanged: onChanged,
+          disabled: disabled,
+        ),
+      ],
+    );
+  }
+
+  // Price inputs (Regular / Deal) - shown below the purchase cost card.
+  Widget _buildPricingPriceFields() {
+    final priceReadOnly = _isPriceReadOnly;
+    final dealReadOnly = priceReadOnly || _isDealLocked;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_priceUpdateType == 'spu' && _usesPerPriceListing)
+          _buildMultiSpuPrices(),
+        // "Other available prices" now sits at the END of the Pricing tab
+        // (see _buildPricingStep) so the Regular / Deal fields come first.
+
+        if (_priceUpdateType == 'spu' && !_usesPerPriceListing) ...[
           _fCard(
             children: [
+              if ((_editingOriginal?.spuPrice?.staffName ?? '').isNotEmpty) ...[
+                _submittedByChip(_editingOriginal!.spuPrice!.staffName),
+                const SizedBox(height: 6),
+              ],
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1981,7 +3938,17 @@ class _AddProductFormState extends State<AddProductForm>
                   Expanded(
                     child: _dateField(
                       _spuFromDate,
-                      (v) => _spuFromDate = v,
+                      (v) => setState(() {
+                        _spuFromDate = v;
+                        // keep Valid To from falling before Valid From
+                        final from = DateTime.tryParse(v);
+                        final to = DateTime.tryParse(_spuToDate);
+                        if (from != null && (to == null || to.isBefore(from))) {
+                          _spuToDate = DateFormat(
+                            'yyyy-MM-dd',
+                          ).format(from.add(const Duration(days: 15)));
+                        }
+                      }),
                       'Valid From',
                       readOnly: priceReadOnly,
                     ),
@@ -1990,7 +3957,7 @@ class _AddProductFormState extends State<AddProductForm>
                   Expanded(
                     child: _dateField(
                       _spuToDate,
-                      (v) => _spuToDate = v,
+                      (v) => setState(() => _spuToDate = v),
                       'Valid To',
                       readOnly: priceReadOnly,
                     ),
@@ -2001,9 +3968,15 @@ class _AddProductFormState extends State<AddProductForm>
           ),
         ],
 
-        if (_priceUpdateType == 'offer') ...[
+        if (_priceUpdateType == 'offer' && !_savedDealHidesFields) ...[
+          if (_isDealLocked) _liveLockedNote(),
           _fCard(
             children: [
+              if ((_editingOriginal?.offerPrice?.staffName ?? '')
+                  .isNotEmpty) ...[
+                _submittedByChip(_editingOriginal!.offerPrice!.staffName),
+                const SizedBox(height: 6),
+              ],
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -2014,7 +3987,7 @@ class _AddProductFormState extends State<AddProductForm>
                       required: true,
                       icon: Icons.local_offer_outlined,
                       emphasize: true,
-                      readOnly: priceReadOnly,
+                      readOnly: dealReadOnly,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -2034,7 +4007,7 @@ class _AddProductFormState extends State<AddProductForm>
                       label: 'MRP (Strike put price)',
                       required: true,
                       icon: Icons.receipt_long_outlined,
-                      readOnly: priceReadOnly,
+                      readOnly: dealReadOnly,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -2072,7 +4045,7 @@ class _AddProductFormState extends State<AddProductForm>
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
 
           _fCard(
             children: [
@@ -2086,7 +4059,7 @@ class _AddProductFormState extends State<AddProductForm>
                       'Offer Start Time',
                       required: true,
                       accentColor: _aSuccess,
-                      readOnly: priceReadOnly,
+                      readOnly: dealReadOnly,
                     ),
                   ),
                   SizedBox(width: 14),
@@ -2096,7 +4069,7 @@ class _AddProductFormState extends State<AddProductForm>
                       (v) => setState(() => _startDate = v),
                       'Offer Start Date',
                       accentColor: _aSuccess,
-                      readOnly: priceReadOnly,
+                      readOnly: dealReadOnly,
                     ),
                   ),
                 ],
@@ -2112,7 +4085,7 @@ class _AddProductFormState extends State<AddProductForm>
                       'Offer End Time',
                       required: true,
                       accentColor: _aDanger,
-                      readOnly: priceReadOnly,
+                      readOnly: dealReadOnly,
                     ),
                   ),
                   SizedBox(width: 14),
@@ -2122,7 +4095,7 @@ class _AddProductFormState extends State<AddProductForm>
                       (v) => setState(() => _endDate = v),
                       'Offer End Date',
                       accentColor: _aDanger,
-                      readOnly: priceReadOnly,
+                      readOnly: dealReadOnly,
                     ),
                   ),
                 ],
@@ -2154,7 +4127,415 @@ class _AddProductFormState extends State<AddProductForm>
     );
   }
 
-  // ─── Step 2: Banner ────────────────────────────────────────────────────────
+  // ─── Step: Audio & Video ───────────────────────────────────────────────────
+  Widget _mediaCard({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _aCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _aBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: color, size: 19),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: _aInk,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(fontSize: 12, color: _aSub),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _mediaChip({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onTap,
+    Color color = _aPrimary,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withOpacity(0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _fileSizeLabel(int bytes) {
+    final kb = bytes / 1024;
+    return kb > 1024
+        ? '${(kb / 1024).toStringAsFixed(2)} MB'
+        : '${kb.toStringAsFixed(1)} KB';
+  }
+
+  String _urlTail(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null || u.pathSegments.isEmpty) return url;
+    final last = u.pathSegments.last;
+    return last.isEmpty ? url : last;
+  }
+
+  Widget _buildMediaStep() {
+    final hasNewAudio = _audioBytes != null;
+    final hasSavedAudio = _existingAudioUrls.isNotEmpty && !_audioRemoved;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ── Audio: saved files are playable, new file is staged ─────
+        _mediaCard(
+          icon: Icons.audiotrack_rounded,
+          color: _aPrimary,
+          title: 'Audio',
+          subtitle:
+              _existingAudioUrls.isEmpty
+                  ? 'Max 15 MB per file'
+                  : '${_existingAudioUrls.length} saved · tap ▶ to listen · max 15 MB per file',
+          children: [
+            // Saved audios (playable)
+            if (hasSavedAudio)
+              for (int i = 0; i < _existingAudioUrls.length; i++)
+                ProductAudioTile(
+                  url: _existingAudioUrls[i],
+                  label: 'Audio ${i + 1} · ${_urlTail(_existingAudioUrls[i])}',
+                  color: _aPrimary,
+                  background: _aBg,
+                  textColor: _aInk,
+                ),
+            if (_existingAudioUrls.isEmpty && !hasNewAudio)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                decoration: BoxDecoration(
+                  color: _aBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _aBorder),
+                ),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.audio_file_outlined,
+                      size: 28,
+                      color: _aSub.withOpacity(0.7),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'No audio selected',
+                      style: TextStyle(fontSize: 12.5, color: _aSub),
+                    ),
+                  ],
+                ),
+              ),
+            // Newly picked (not uploaded yet)
+            if (hasNewAudio)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+                decoration: BoxDecoration(
+                  color: _aBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _aBorder),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.music_note_rounded,
+                      size: 20,
+                      color: _aPrimary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _audioFileName ?? 'audio',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: _aInk,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_fileSizeLabel(_audioBytes!.length)} · will upload on save',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: _aSub,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _mediaChip(
+                  icon: Icons.upload_file_rounded,
+                  label: hasNewAudio ? 'Choose another' : 'Add audio',
+                  onTap: _pickAudio,
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // ── Videos (multiple URLs) ──────────────────────────────────
+        _mediaCard(
+          icon: Icons.smart_display_rounded,
+          color: _aDanger,
+          title: 'Videos',
+          subtitle: 'Add one or more video links (YouTube, Drive, etc.)',
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _videoCtrl,
+                    keyboardType: TextInputType.url,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _addVideoUrl(),
+                    onChanged: (_) {
+                      if (_videoError != null) {
+                        setState(() => _videoError = null);
+                      }
+                    },
+                    style: const TextStyle(fontSize: 13.5, color: _aInk),
+                    decoration: InputDecoration(
+                      hintText: 'https://…',
+                      hintStyle: TextStyle(
+                        color: _aSub.withOpacity(0.7),
+                        fontSize: 13.5,
+                      ),
+                      errorText: _videoError,
+                      isDense: true,
+                      filled: true,
+                      fillColor: _aBg,
+                      prefixIcon: const Icon(
+                        Icons.link_rounded,
+                        size: 18,
+                        color: _aSub,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _aBorder),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _aBorder),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(
+                          color: _aPrimary,
+                          width: 1.4,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: SizedBox(
+                    height: 44,
+                    child: ElevatedButton(
+                      onPressed: _addVideoUrl,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _aPrimary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: const Text('Add'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (_videoUrls.isEmpty)
+              const Text(
+                'No videos added yet',
+                style: TextStyle(fontSize: 12.5, color: _aSub),
+              )
+            else
+              ...List.generate(_videoUrls.length, (i) {
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                  decoration: BoxDecoration(
+                    color: _aBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: _aBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _aDanger.withOpacity(0.10),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '${i + 1}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: _aDanger,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => _openVideo(_videoUrls[i]),
+                          child: Text(
+                            _videoUrls[i],
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: _aPrimary,
+                              decoration: TextDecoration.underline,
+                              decorationColor: _aPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Open video',
+                        onPressed: () => _openVideo(_videoUrls[i]),
+                        icon: const Icon(
+                          Icons.play_circle_fill_rounded,
+                          size: 22,
+                          color: _aDanger,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+
+        // ── Banner (edit only — combined into this tab) ─────────────
+        if (_isEditing) ...[
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: _aPrimary.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.image_outlined,
+                    color: _aPrimary,
+                    size: 19,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'Banner',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: _aInk,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _buildBannerStep(),
+        ],
+      ],
+    );
+  }
+
+  // ─── Step 3: Banner ────────────────────────────────────────────────────────
   Widget _buildBannerStep() {
     final p = _editingOriginal;
     if (p == null) {
@@ -2182,7 +4563,7 @@ class _AddProductFormState extends State<AddProductForm>
 
   // ─── Form Helpers ────────────────────────────────────────────────────────────
   Widget _fCard({required List<Widget> children}) => Column(children: children);
-  Widget _fDiv() => const SizedBox(height: 10);
+  Widget _fDiv() => const SizedBox(height: 8);
 
   Widget _sField({
     required TextEditingController ctrl,
@@ -2212,7 +4593,7 @@ class _AddProductFormState extends State<AddProductForm>
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 7),
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
           child: Row(
             children: [
               Text(
@@ -2308,9 +4689,10 @@ class _AddProductFormState extends State<AddProductForm>
               borderSide: const BorderSide(color: _aDanger, width: 1.6),
             ),
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 16,
+              horizontal: 14,
+              vertical: 12,
             ),
+            isDense: true,
             errorStyle: const TextStyle(fontSize: 10.5, height: 0.9),
           ),
         ),
@@ -2325,11 +4707,12 @@ class _AddProductFormState extends State<AddProductForm>
     required void Function(String) onChanged,
     Map<String, Color>? colors,
     bool disabled = false,
+    Set<String> disabledValues = const {},
   }) {
     return Opacity(
       opacity: disabled ? 0.55 : 1,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
           color: disabled ? const Color(0xFFF5F6FA) : Colors.white,
           borderRadius: BorderRadius.circular(14),
@@ -2346,7 +4729,8 @@ class _AddProductFormState extends State<AddProductForm>
                         groupValue: groupValue,
                         activeColor: colors?[e.key] ?? _aPrimary,
                         onChanged: onChanged,
-                        disabled: disabled,
+                        disabled: disabled || disabledValues.contains(e.key),
+                        dimmed: disabledValues.contains(e.key) && !disabled,
                       ),
                     ),
                   )
@@ -2363,51 +4747,55 @@ class _AddProductFormState extends State<AddProductForm>
     required void Function(String) onChanged,
     Color activeColor = _aPrimary,
     bool disabled = false,
+    bool dimmed = false,
   }) {
     final selected = value == groupValue;
-    return GestureDetector(
-      onTap: disabled ? null : () => onChanged(value),
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.only(right: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 30,
-              height: 30,
-              child: Radio<String>(
-                value: value,
-                groupValue: groupValue,
-                onChanged:
-                    disabled
-                        ? null
-                        : (String? newValue) {
-                          if (newValue != null) {
-                            onChanged(newValue);
-                          }
-                        },
-                activeColor: activeColor,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
+    return Opacity(
+      opacity: dimmed ? 0.4 : 1,
+      child: GestureDetector(
+        onTap: disabled ? null : () => onChanged(value),
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.only(right: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 30,
+                height: 30,
+                child: Radio<String>(
+                  value: value,
+                  groupValue: groupValue,
+                  onChanged:
+                      disabled
+                          ? null
+                          : (String? newValue) {
+                            if (newValue != null) {
+                              onChanged(newValue);
+                            }
+                          },
+                  activeColor: activeColor,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
               ),
-            ),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? activeColor : _aInk,
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? activeColor : _aInk,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _radioGroupLabel(String title) => Padding(
-    padding: const EdgeInsets.only(left: 2, bottom: 7),
+    padding: const EdgeInsets.only(left: 2, bottom: 4),
     child: Row(
       children: [
         Text(
@@ -2431,6 +4819,189 @@ class _AddProductFormState extends State<AddProductForm>
       ],
     ),
   );
+
+  String _trimNum(double v) =>
+      v == v.truncateToDouble() ? v.toStringAsFixed(0) : v.toString();
+
+  /// Validates min/max price pair. Both optional, but if both are given
+  /// min must not exceed max, and if one is given the other is required.
+  String? _validatePriceRange(String? _) {
+    final minT = _minPriceCtrl.text.trim();
+    final maxT = _maxPriceCtrl.text.trim();
+    if (minT.isEmpty && maxT.isEmpty) return null;
+    final mn = double.tryParse(minT);
+    final mx = double.tryParse(maxT);
+    if (mn == null || mx == null) return 'Enter both min & max';
+    if (mn > mx) return 'Min must be ≤ max';
+    return null;
+  }
+
+  /// Section label shown OUTSIDE the option cards.
+  Widget _cardTitle(String title, {bool optional = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 2, bottom: 4),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: _aInk,
+              letterSpacing: -0.1,
+            ),
+          ),
+          if (optional) ...[
+            const SizedBox(width: 4),
+            Text(
+              '(optional)',
+              style: TextStyle(fontSize: 12, color: _aSub.withOpacity(0.8)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  BoxDecoration get _optionCardDecoration => BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(14),
+    border: Border.all(color: const Color(0xFFE3E7EF), width: 1.2),
+  );
+
+  /// Listing type: title outside, a card holding both radio options on one
+  /// row. Tap the selected option again to clear it (value 0).
+  Widget _inlineListingType() {
+    const options = {
+      1: 'Stock dependent listing',
+      2: 'Stock independent listing',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _cardTitle('Listing Type', optional: true),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: _optionCardDecoration,
+          child: Row(
+            children: [
+              for (final e in options.entries)
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap:
+                        () => setState(
+                          () => _preorder = _preorder == e.key ? 0 : e.key,
+                        ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _preorder == e.key
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            size: 20,
+                            color: _preorder == e.key ? _aPrimary : _aSub,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              e.value,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: _aInk,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Plain checkbox + title (no outer card) — two sit side by side in a row.
+  Widget _inlineCheck({
+    required String title,
+    required bool value,
+    required void Function(bool) onChanged,
+    bool enabled = true,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: enabled ? () => onChanged(!value) : null,
+      child: Row(
+        children: [
+          Checkbox(
+            value: value,
+            activeColor: _aPrimary,
+            visualDensity: VisualDensity.compact,
+            onChanged: enabled ? (v) => onChanged(v ?? false) : null,
+          ),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: _aInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Min / Max price row — lives on the Pricing tab, under Price Type.
+  Widget _buildMinMaxPriceRow() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: _sField(
+            ctrl: _minPriceCtrl,
+            label: 'Min Price',
+            icon: Icons.currency_rupee_rounded,
+            hintText: '0.00',
+            readOnly: _isReadOnly,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+            ],
+            validator: _validatePriceRange,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: _sField(
+            ctrl: _maxPriceCtrl,
+            label: 'Max Price',
+            icon: Icons.currency_rupee_rounded,
+            hintText: '0.00',
+            readOnly: _isReadOnly,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+            ],
+            validator: _validatePriceRange,
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _toggleCard({
     required IconData icon,
@@ -2633,6 +5204,114 @@ class _PBtn extends StatelessWidget {
   );
 }
 
+// ─── BANNER FILENAME RESOLVER ──────────────────────────────────────────────
+// Banner Management screen gets its images from GetBanner.php (the full list)
+// and builds the URL from  (path ?? name).split('/').last  →  proxy.
+// The Banner tab used to depend ONLY on GetBannerById.php's "filename" field,
+// which can come back empty / in a different shape — so the image never
+// showed. This resolver uses the SAME source as Banner Management first, and
+// only falls back to GetBannerById.php.
+Future<String?> _resolveBannerFilename({
+  required String type, // 'spu' | 'offer'
+  required String id,
+}) async {
+  final cleanId = id.replaceAll(RegExp(r'^(SPU_|OFR_)'), '').trim();
+  if (cleanId.isEmpty) return null;
+  final wantPrefix = type == 'spu' ? 'SPU' : 'OFR';
+
+  bool sameId(String a, String b) {
+    final ai = int.tryParse(a), bi = int.tryParse(b);
+    return (ai != null && bi != null) ? ai == bi : a == b;
+  }
+
+  // 1) Same call + same filename logic as Banner Management.
+  try {
+    final response = await ApiService().getBannersDirect();
+    final data = response['content'] as Map<String, dynamic>? ?? response;
+    final list = data['banners'] as List? ?? const [];
+
+    String? best;
+    int bestPriority = 1 << 30;
+    for (final e in list) {
+      if (e is! Map) continue;
+      final name = e['name']?.toString() ?? '';
+      final path = e['path']?.toString();
+      final file =
+          ((path != null && path.isNotEmpty) ? path : name).split('/').last;
+      final m = RegExp(
+        r'^(SPU|OFR)_(\d+)',
+        caseSensitive: false,
+      ).firstMatch(file);
+      if (m == null) continue;
+      if (m.group(1)!.toUpperCase() != wantPrefix) continue;
+      if (!sameId(m.group(2)!, cleanId)) continue;
+
+      final pr =
+          int.tryParse(e['priority']?.toString() ?? '') ??
+          int.tryParse(
+            RegExp(r'_(\d+)\.\w+$').firstMatch(file)?.group(1) ?? '',
+          ) ??
+          (1 << 29);
+      if (best == null || pr < bestPriority) {
+        best = file;
+        bestPriority = pr;
+      }
+    }
+    print(
+      '🖼 resolve[$wantPrefix $cleanId] GetBanner.php → ${list.length} banners, match: $best',
+    );
+    if (best != null) return best;
+  } catch (e) {
+    print('🖼 resolve GetBanner.php error: $e');
+  }
+
+  // 2) Fallback: GetBannerById.php (strip any folder / URL part).
+  try {
+    final result = await ApiService().getBannerById(type: type, id: id);
+    var fn = (result?['filename'] as String? ?? '').trim();
+    if (fn.isEmpty) fn = (result?['url'] as String? ?? '').trim();
+    print('🖼 resolve[$wantPrefix $cleanId] GetBannerById → filename: "$fn"');
+    if (fn.isNotEmpty) return fn.split('?').first.split('/').last;
+  } catch (e) {
+    print('🖼 resolve GetBannerById error: $e');
+  }
+
+  // 3) Last resort: the PHP lists don't know the file, but it may still be in
+  // the banner folder. Ask banner_image_proxy.php directly for the usual names
+  // (SPU_<id>.png / .jpg …) and accept the first one that returns a real image.
+  final ids = <String>{cleanId};
+  final asInt = int.tryParse(cleanId);
+  if (asInt != null) {
+    ids.add(asInt.toString());
+    ids.add(asInt.toString().padLeft(5, '0'));
+    ids.add(asInt.toString().padLeft(6, '0'));
+  }
+  for (final i in ids) {
+    for (final ext in const ['png', 'jpg', 'jpeg', 'webp']) {
+      final file = '${wantPrefix}_$i.$ext';
+      final url = ApiService.bannerImageProxyUrl(file);
+      try {
+        final r = await http.get(Uri.parse(url));
+        final b = r.bodyBytes;
+        final isImage =
+            r.statusCode == 200 &&
+            b.length > 100 &&
+            ((b[0] == 0x89 && b[1] == 0x50) || // PNG
+                (b[0] == 0xFF && b[1] == 0xD8) || // JPEG
+                (b[0] == 0x52 && b[1] == 0x49)); // WEBP (RIFF)
+        print(
+          '🖼 probe $file → HTTP ${r.statusCode}, ${b.length} bytes, image: $isImage',
+        );
+        if (isImage) return file;
+      } catch (e) {
+        print('🖼 probe $file error: $e');
+      }
+    }
+  }
+  print('🖼 resolve[$wantPrefix $cleanId] → no banner found anywhere');
+  return null;
+}
+
 // ─── BANNER MANAGEMENT ─────────────────────────────────────────────────────
 class _BannerManageTab extends StatefulWidget {
   final ExistingProduct product;
@@ -2655,17 +5334,15 @@ class _BannerManageTabState extends State<_BannerManageTab> {
   bool _uploading = false;
   String? _feedbackError;
   String? _feedbackSuccess;
-  // null = checking, true = an existing banner was found, false = none yet.
   bool? _hasExistingBanner;
   int _bannerRefreshTick = 0;
 
   @override
   void initState() {
     super.initState();
-    final hasSpu =
-        widget.product.spuPrice != null &&
-        widget.product.spuPrice!.spuId.isNotEmpty;
-    _bannerType = hasSpu ? 'spu' : 'offer';
+    // No manual selection: if an Offer exists it always wins (even when a
+    // Regular price exists too); otherwise use whichever one exists.
+    _bannerType = _hasOffer ? 'offer' : (_hasSpu ? 'spu' : 'offer');
     _checkExistingBanner();
   }
 
@@ -2707,13 +5384,15 @@ class _BannerManageTabState extends State<_BannerManageTab> {
     });
 
     final picker = ImagePicker();
-    final XFile? file = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 90,
-    );
+    final XFile? file = await picker.pickImage(source: ImageSource.gallery);
     if (file == null) return;
 
     final bytes = await file.readAsBytes();
+    final pngErr = validatePngUpload(fileName: file.name, bytes: bytes);
+    if (pngErr != null) {
+      if (mounted) setState(() => _feedbackError = pngErr);
+      return;
+    }
     final kb = bytes.length / 1024;
     final size =
         kb > 1024
@@ -2757,12 +5436,10 @@ class _BannerManageTabState extends State<_BannerManageTab> {
     }
     if (mounted) setState(() => _hasExistingBanner = null);
     try {
-      final result = await ApiService().getBannerById(
-        type: _bannerType,
-        id: id,
-      );
-      final fn = (result?['filename'] as String? ?? '').trim();
-      if (mounted) setState(() => _hasExistingBanner = fn.isNotEmpty);
+      final fn = await _resolveBannerFilename(type: _bannerType, id: id);
+      if (mounted) {
+        setState(() => _hasExistingBanner = fn != null && fn.isNotEmpty);
+      }
     } catch (_) {
       if (mounted) setState(() => _hasExistingBanner = false);
     }
@@ -2798,6 +5475,7 @@ class _BannerManageTabState extends State<_BannerManageTab> {
         id: _activeId,
         imageBytes: _pickedBytes!,
         fileName: fileName,
+        businessType: widget.product.businessType,
       );
 
       setState(() {
@@ -2825,40 +5503,6 @@ class _BannerManageTabState extends State<_BannerManageTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Select Banner Type',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: _aInk,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            _TypeRadio(
-              label: 'Regular',
-              icon: Icons.local_offer_outlined,
-              iconColor: _aPrimary,
-              value: 'spu',
-              groupValue: _bannerType,
-              enabled: _hasSpu,
-              onChanged: _uploading ? null : (v) => _switchBannerType(v),
-            ),
-            const SizedBox(width: 10),
-            _TypeRadio(
-              label: 'Offer',
-              icon: Icons.local_fire_department_outlined,
-              iconColor: _aDanger,
-              value: 'offer',
-              groupValue: _bannerType,
-              enabled: _hasOffer,
-              onChanged: _uploading ? null : (v) => _switchBannerType(v),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
         ClipRect(
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 280),
@@ -3016,6 +5660,7 @@ class _BannerManageTabState extends State<_BannerManageTab> {
                       key: ValueKey('$_bannerType-$_bannerRefreshTick'),
                       type: _bannerType,
                       rawId: _activeId,
+                      businessType: widget.product.businessType,
                     ),
                   ),
                 ] else ...[
@@ -3314,10 +5959,12 @@ class _BannerFeedbackBanner extends StatelessWidget {
 class _BannerPage extends StatefulWidget {
   final String type;
   final String rawId;
+  final String businessType; // 'hyviun' | 'velon' | ''
 
   const _BannerPage({
     required this.type,
     required this.rawId,
+    this.businessType = '',
     required ValueKey<String> key,
   }) : super(key: key);
 
@@ -3342,12 +5989,13 @@ class _BannerPageState extends State<_BannerPage> {
       return;
     }
     try {
-      final result = await ApiService().getBannerById(
-        type: widget.type,
-        id: widget.rawId,
-      );
+      final fn =
+          (await _resolveBannerFilename(
+            type: widget.type,
+            id: widget.rawId,
+          ))?.trim() ??
+          '';
       if (mounted) {
-        final fn = (result?['filename'] as String? ?? '').trim();
         setState(() {
           _found = fn.isNotEmpty;
           _filename = fn.isNotEmpty ? fn : null;
@@ -3420,6 +6068,7 @@ class _BannerPageState extends State<_BannerPage> {
       borderRadius: BorderRadius.circular(12),
       child: _BannerImage(
         filename: _filename!,
+        businessType: widget.businessType,
         height: 220,
         fit: BoxFit.contain,
       ),
@@ -3429,12 +6078,14 @@ class _BannerPageState extends State<_BannerPage> {
 
 class _BannerImage extends StatefulWidget {
   final String filename;
+  final String businessType;
   final double? width;
   final double? height;
   final BoxFit fit;
 
   const _BannerImage({
     required this.filename,
+    this.businessType = '',
     this.width,
     this.height = 180,
     this.fit = BoxFit.contain,
@@ -3446,26 +6097,62 @@ class _BannerImage extends StatefulWidget {
 
 class _BannerImageState extends State<_BannerImage> {
   bool _failed = false;
+  bool _triedBytes = false;
+  Uint8List? _bytes;
   late String _url;
 
   @override
   void initState() {
     super.initState();
-    _url = ApiService.bannerImageProxyUrl(widget.filename);
+    _url = _buildUrl();
   }
+
+  /// Same idea as Banner Management's _primeByteCache: if Image.network can't
+  /// decode the proxy response directly, fetch it with http.get and show the
+  /// raw bytes instead.
+  Future<void> _loadBytesFallback() async {
+    if (_triedBytes) return;
+    _triedBytes = true;
+    try {
+      final r = await http.get(Uri.parse(_url));
+      if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+        if (mounted) setState(() => _bytes = r.bodyBytes);
+        return;
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _failed = true);
+  }
+
+  /// Same as the Banner Management screen: strip any folder path and ALWAYS
+  /// load through banner_image_proxy.php (no direct velon folder URL).
+  String _buildUrl() =>
+      ApiService.bannerImageProxyUrl(widget.filename.split('/').last);
 
   @override
   void didUpdateWidget(_BannerImage old) {
     super.didUpdateWidget(old);
-    if (old.filename != widget.filename) {
+    if (old.filename != widget.filename ||
+        old.businessType != widget.businessType) {
       _failed = false;
-      _url = ApiService.bannerImageProxyUrl(widget.filename);
+      _triedBytes = false;
+      _bytes = null;
+      _url = _buildUrl();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     if (_failed) return _placeholder('Failed to load banner');
+
+    if (_bytes != null) {
+      return Image.memory(
+        _bytes!,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        errorBuilder: (_, __, ___) => _placeholder('Failed to load banner'),
+      );
+    }
 
     return Image.network(
       _url,
@@ -3476,9 +6163,18 @@ class _BannerImageState extends State<_BannerImage> {
       gaplessPlayback: true,
       errorBuilder: (_, __, ___) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() => _failed = true);
+          _loadBytesFallback();
         });
-        return _placeholder('Failed to load banner');
+        return SizedBox(
+          width: widget.width,
+          height: widget.height,
+          child: const Center(
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: _aPrimary,
+            ),
+          ),
+        );
       },
       loadingBuilder: (_, child, event) {
         if (event == null) return child;
@@ -3513,4 +6209,346 @@ class _BannerImageState extends State<_BannerImage> {
       ],
     ),
   );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Autocomplete dropdown: tap → shows ALL options, type → filters by "contains".
+// ─────────────────────────────────────────────────────────────────────────────
+class _AutoDropdownField extends StatefulWidget {
+  final String label;
+  final bool required;
+  final IconData icon;
+  final List<MapEntry<String, String>> items; // key = id, value = name
+  final String? selectedId;
+  final String errorMessage;
+  final void Function(String id, String name) onSelected;
+  final VoidCallback onCleared;
+
+  const _AutoDropdownField({
+    required this.label,
+    required this.icon,
+    required this.items,
+    required this.selectedId,
+    required this.onSelected,
+    required this.onCleared,
+    this.required = false,
+    this.errorMessage = 'Select',
+  });
+
+  @override
+  State<_AutoDropdownField> createState() => _AutoDropdownFieldState();
+}
+
+class _AutoDropdownFieldState extends State<_AutoDropdownField> {
+  late final TextEditingController _ctrl;
+  late final FocusNode _focus;
+
+  String get _selectedName {
+    for (final e in widget.items) {
+      if (e.key == widget.selectedId) return e.value;
+    }
+    return '';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: _selectedName);
+    _focus = FocusNode()..addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AutoDropdownField old) {
+    super.didUpdateWidget(old);
+    // Keep the text in sync when the value is set from outside
+    // (edit mode prefill, items loaded late, etc.).
+    if (!_focus.hasFocus &&
+        widget.selectedId != null &&
+        _ctrl.text != _selectedName) {
+      _ctrl.text = _selectedName;
+    }
+  }
+
+  void _onFocusChange() {
+    if (_focus.hasFocus) {
+      // Select everything so a new keystroke replaces the old value.
+      _ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _ctrl.text.length,
+      );
+      return;
+    }
+    // Lost focus: accept an exact typed match, otherwise revert.
+    final typed = _ctrl.text.trim().toLowerCase();
+    MapEntry<String, String>? match;
+    for (final e in widget.items) {
+      if (e.value.toLowerCase() == typed) {
+        match = e;
+        break;
+      }
+    }
+    if (match != null) {
+      if (match.key != widget.selectedId) {
+        widget.onSelected(match.key, match.value);
+      }
+      _ctrl.text = match.value;
+    } else {
+      _ctrl.text = _selectedName; // '' when nothing is selected
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChange);
+    _focus.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  OutlineInputBorder _border(Color c, double w) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide(color: c, width: w),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
+          child: Row(
+            children: [
+              Text(
+                widget.label,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: _aInk,
+                  letterSpacing: -0.1,
+                ),
+              ),
+              if (widget.required) ...[
+                const SizedBox(width: 2),
+                const Text(
+                  '*',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _aDanger,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final fieldWidth = constraints.maxWidth;
+            return RawAutocomplete<MapEntry<String, String>>(
+              textEditingController: _ctrl,
+              focusNode: _focus,
+              displayStringForOption: (o) => o.value,
+              optionsBuilder: (TextEditingValue v) {
+                final q = v.text.trim().toLowerCase();
+                // Empty, or just the already-selected name → show everything.
+                if (q.isEmpty || v.text == _selectedName) return widget.items;
+                return widget.items.where(
+                  (e) => e.value.toLowerCase().contains(q),
+                );
+              },
+              onSelected: (o) => widget.onSelected(o.key, o.value),
+              fieldViewBuilder: (context, ctrl, focusNode, onSubmit) {
+                return TextFormField(
+                  controller: ctrl,
+                  focusNode: focusNode,
+                  onChanged: (_) {
+                    if (widget.selectedId != null) widget.onCleared();
+                  },
+                  onFieldSubmitted: (_) => onSubmit(),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    color: _aInk,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  validator:
+                      (_) =>
+                          widget.selectedId == null
+                              ? widget.errorMessage
+                              : null,
+                  decoration: InputDecoration(
+                    hintText: 'Select ${widget.label.toLowerCase()}',
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      color: _aSub.withOpacity(0.6),
+                      fontWeight: FontWeight.w500,
+                    ),
+                    suffixIcon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: _aSub,
+                    ),
+                    filled: true,
+                    fillColor: Colors.white,
+                    border: _border(const Color(0xFFE3E7EF), 1.2),
+                    enabledBorder: _border(const Color(0xFFE3E7EF), 1.2),
+                    focusedBorder: _border(_aPrimary, 1.6),
+                    errorBorder: _border(_aDanger, 1.4),
+                    focusedErrorBorder: _border(_aDanger, 1.6),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                  ),
+                );
+              },
+              optionsViewBuilder: (context, onSelected, options) {
+                final list = options.toList();
+                return Align(
+                  alignment: Alignment.topLeft,
+                  child: Material(
+                    elevation: 6,
+                    color: _aCard,
+                    borderRadius: BorderRadius.circular(12),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: 240,
+                        minWidth: fieldWidth,
+                        maxWidth: fieldWidth < 220 ? 220 : fieldWidth,
+                      ),
+                      child: ListView.separated(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        shrinkWrap: true,
+                        itemCount: list.length,
+                        separatorBuilder:
+                            (_, __) =>
+                                const Divider(height: 1, color: _aBorder),
+                        itemBuilder: (_, i) {
+                          final o = list[i];
+                          final selected = o.key == widget.selectedId;
+                          return InkWell(
+                            onTap: () => onSelected(o),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      o.value,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight:
+                                            selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                        color: selected ? _aPrimary : _aInk,
+                                      ),
+                                    ),
+                                  ),
+                                  if (selected)
+                                    const Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 18,
+                                      color: _aPrimary,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+// ─── One Regular price in the Edit Product price list ────────────────────────
+class _SpuPriceEntry {
+  final TextEditingController nativerCtrl = TextEditingController();
+  final TextEditingController marketCtrl = TextEditingController();
+  String type; // Regular | Live | Nativer
+  String fromDate;
+  String toDate;
+  bool isAppListing;
+  bool isInternalListing;
+
+  /// Saved price whose validity window covers today → shown read-only.
+  bool locked = false;
+
+  /// Set for prices that already exist on the server (populated from the
+  /// listing response); empty for prices added in this session.
+  final String spuId;
+  final String status;
+
+  /// Staff who submitted this price (empty for prices added in this session).
+  final String staffName;
+  String _savedSig = '';
+
+  _SpuPriceEntry({
+    this.type = 'Regular',
+    required this.fromDate,
+    required this.toDate,
+    this.isAppListing = false,
+    this.isInternalListing = true,
+    this.spuId = '',
+    this.status = '',
+    this.staffName = '',
+  });
+
+  bool get isExisting => spuId.isNotEmpty;
+
+  String get _sig {
+    final n = double.tryParse(nativerCtrl.text.trim()) ?? 0;
+    final m = double.tryParse(marketCtrl.text.trim()) ?? 0;
+    return '$type|$n|$m|$fromDate|$toDate|$isAppListing|$isInternalListing';
+  }
+
+  /// Remember the current values as "as saved on the server".
+  void markSaved() => _savedSig = _sig;
+
+  bool get isModified => _sig != _savedSig;
+
+  void dispose() {
+    nativerCtrl.dispose();
+    marketCtrl.dispose();
+  }
+}
+
+/// Thin dashed separator used inside the saved price cards.
+class _PriceDashedLine extends StatelessWidget {
+  const _PriceDashedLine();
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 1,
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final n = (c.maxWidth / 7).floor();
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: List.generate(
+              n,
+              (_) => Container(
+                width: 4,
+                height: 1,
+                color: const Color(0xFFD5DBE6),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }

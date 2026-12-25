@@ -1,4 +1,4 @@
-// lib/screens/smart_reach/smart_reach_report_screen.dart
+// lib/screens/OfferSmartReach/smart_reach_report_screen.dart
 //
 // Offer Smart Reach Report screen
 // ─────────────────────────────────────────────────────────────────────────
@@ -82,7 +82,10 @@ String fmtApiDateString(String raw) {
 }
 
 class SmartReachReportScreen extends StatefulWidget {
-  const SmartReachReportScreen({super.key});
+  /// true when shown inside a tab (e.g. the Notifications & Campaigns
+  /// dashboard): hides this screen's own back/title bar and Scaffold.
+  final bool embedded;
+  const SmartReachReportScreen({super.key, this.embedded = false});
 
   @override
   State<SmartReachReportScreen> createState() => _SmartReachReportScreenState();
@@ -463,6 +466,21 @@ class _SmartReachReportScreenState extends State<SmartReachReportScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) {
+      return Material(
+        color: _surface,
+        child: Column(
+          children: [
+            Container(
+              color: _white,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: _buildFilterPanel(),
+            ),
+            Expanded(child: _buildBody()),
+          ],
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: _surface,
       body: SafeArea(
@@ -1139,6 +1157,35 @@ class _SmartReachReportScreenState extends State<SmartReachReportScreen> {
     }
     final summary = _summary;
     if (summary == null || summary.total == 0) {
+      // A campaign is picked in the dropdown but it has no entries yet →
+      // instead of a dead end, offer a button that opens the Smart Reach
+      // screen (customers list) for that campaign.
+      final picked = _selectedCampaign;
+      if (picked != null) {
+        return _buildEmptyState(
+          icon: Icons.campaign_outlined,
+          title: 'No communications yet',
+          subtitle: '"${picked.campaignName}" has no entries in this range.',
+          action: ElevatedButton.icon(
+            onPressed: () => _openCampaignById(picked.campaignId),
+            icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+            label: const Text('Move to campaign'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _accent,
+              foregroundColor: _white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        );
+      }
       return _buildEmptyState(
         icon: Icons.insights_outlined,
         title: 'No communications found',
@@ -1409,12 +1456,14 @@ class _SmartReachReportScreenState extends State<SmartReachReportScreen> {
   // Smart Reach screen. Passed in "admin" mode with the campaign_id so
   // that screen loads locked to this campaign — no switching campaigns
   // from there. ────────────────────────────────────────────────────────
-  void _openCampaignDetail(_CampaignRow row) {
+  void _openCampaignDetail(_CampaignRow row) =>
+      _openCampaignById(row.campaignId);
+
+  void _openCampaignById(String campaignId) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder:
-            (_) => SmartReachScreen(isAdmin: true, campaignId: row.campaignId),
+        builder: (_) => SmartReachScreen(campaignId: campaignId),
       ),
     );
   }
@@ -1661,6 +1710,7 @@ class _SmartReachReportScreenState extends State<SmartReachReportScreen> {
     required IconData icon,
     required String title,
     required String subtitle,
+    Widget? action,
   }) {
     return Center(
       child: Column(
@@ -1689,6 +1739,7 @@ class _SmartReachReportScreenState extends State<SmartReachReportScreen> {
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 13, color: _inkLight),
           ),
+          if (action != null) ...[const SizedBox(height: 18), action],
         ],
       ),
     );
@@ -1940,7 +1991,12 @@ class _ChannelMeta {
 
 const List<_ChannelMeta> _channelMeta = [
   _ChannelMeta('push', 'Push', FontAwesomeIcons.bell, Color(0xFF8B5CF6)),
-  _ChannelMeta('whatsapp', 'WhatsApp', FontAwesomeIcons.whatsapp, Color(0xFF25D366)),
+  _ChannelMeta(
+    'whatsapp',
+    'WhatsApp',
+    FontAwesomeIcons.whatsapp,
+    Color(0xFF25D366),
+  ),
   _ChannelMeta('sms', 'SMS', FontAwesomeIcons.commentSms, Color(0xFF10B981)),
   _ChannelMeta('email', 'Email', FontAwesomeIcons.envelope, Color(0xFFF59E0B)),
   _ChannelMeta('call', 'Call', FontAwesomeIcons.phone, Color(0xFF3B82F6)),

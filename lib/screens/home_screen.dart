@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../config/department_config.dart';
 import '../providers/active_modules_notifier.dart';
 import '../services/api_service.dart';
+import '../widgets/business_type_toggle.dart';
 import 'customers_screen.dart';
 import 'daily_report_screen.dart';
 import 'my_sop/my_sop_screen.dart';
@@ -354,14 +355,36 @@ class _GlassSidebarState extends State<_GlassSidebar> {
   static const Color _ink = Color(0xFF111318);
   static const Color _inkLight = Color(0xFF6B7280);
 
+  // Header band colours per business: Hyviun → slate blue, Velon → amber.
+  static const Map<String, List<Color>> _headerColors = {
+    'hyviun': [Color(0xFF2F52C8), Color(0xFF5C80F0)],
+    'velon': [Color(0xFFD9801A), Color(0xFFF2A93B)],
+  };
+
+  List<Color> get _brand =>
+      _headerColors[BusinessTypeController.instance.current] ??
+      _headerColors['hyviun']!;
+
+  void _onBusinessChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    BusinessTypeController.instance.addListener(_onBusinessChanged);
     _loadProfile();
+  }
+
+  @override
+  void dispose() {
+    BusinessTypeController.instance.removeListener(_onBusinessChanged);
+    super.dispose();
   }
 
   Future<void> _loadProfile() async {
     final profile = await _apiService.getEmployeeProfile();
+    BusinessTypeController.instance.seedFromProfile(profile);
     if (mounted) {
       setState(() {
         _profile = profile;
@@ -489,13 +512,13 @@ class _GlassSidebarState extends State<_GlassSidebar> {
                 ),
                 border: Border(
                   right: BorderSide(
-                    color: const Color(0xFF3B6FFF).withOpacity(0.15),
+                    color: _brand[0].withOpacity(0.15),
                     width: 1,
                   ),
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: const Color(0xFF3B6FFF).withOpacity(0.10),
+                    color: _brand[0].withOpacity(0.10),
                     blurRadius: 40,
                     offset: const Offset(8, 0),
                   ),
@@ -507,11 +530,11 @@ class _GlassSidebarState extends State<_GlassSidebar> {
                   Container(
                     width: double.infinity,
                     padding: EdgeInsets.fromLTRB(20, topPad + 20, 20, 28),
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+                        colors: _brand,
                       ),
                     ),
                     child: Column(
@@ -615,23 +638,8 @@ class _GlassSidebarState extends State<_GlassSidebar> {
                                       ),
                                     ],
                                   ),
-                                  child: Center(
-                                    child:
-                                        name.isNotEmpty
-                                            ? Text(
-                                              _getInitials(name),
-                                              style: const TextStyle(
-                                                fontSize: 26,
-                                                fontWeight: FontWeight.w800,
-                                                color: Colors.white,
-                                                letterSpacing: 1,
-                                              ),
-                                            )
-                                            : const Icon(
-                                              Icons.person_rounded,
-                                              color: Colors.white,
-                                              size: 36,
-                                            ),
+                                  child: const Center(
+                                    child: BusinessTypeLogo(size: 70),
                                   ),
                                 ),
                                 Positioned(
@@ -738,6 +746,12 @@ class _GlassSidebarState extends State<_GlassSidebar> {
                     ),
                   ),
                   const SizedBox(height: 16),
+
+                  // ── Business type toggle (Hyviun / Velon) ──
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: BusinessTypeToggle(title: 'Business'),
+                  ),
 
                   // ── Logout button ──
                   Padding(
@@ -995,18 +1009,34 @@ class _CristaBottomNavState extends State<_CristaBottomNav>
     super.dispose();
   }
 
+  // Per-business tint: Hyviun → slate blue, Velon → amber.
+  static const Map<String, List<Color>> _brandColors = {
+    'hyviun': [Color(0xFF3F63D8), Color(0xFF5C80F0)],
+    'velon': [Color(0xFFE08A1E), Color(0xFFF2A93B)],
+  };
+
   @override
   Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: BusinessTypeController.instance,
+      builder: (context, _) => _buildNav(context),
+    );
+  }
+
+  Widget _buildNav(BuildContext context) {
+    final brand =
+        _brandColors[BusinessTypeController.instance.current] ??
+        _brandColors['hyviun']!;
     final bottomPad = MediaQuery.of(context).padding.bottom;
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFFFF),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         boxShadow: [
           BoxShadow(
-            color: Color(0x143B6FFF),
+            color: brand[0].withOpacity(0.08),
             blurRadius: 20,
-            offset: Offset(0, -4),
+            offset: const Offset(0, -4),
           ),
         ],
       ),
@@ -1037,8 +1067,8 @@ class _CristaBottomNavState extends State<_CristaBottomNav>
                           width: isActive ? 56 : 0,
                           height: 32,
                           decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+                            gradient: LinearGradient(
+                              colors: brand,
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
                             ),
@@ -1062,10 +1092,7 @@ class _CristaBottomNavState extends State<_CristaBottomNav>
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                      color:
-                          isActive
-                              ? const Color(0xFF3B6FFF)
-                              : const Color(0xFF9CA3AF),
+                      color: isActive ? brand[0] : const Color(0xFF9CA3AF),
                     ),
                     child: Text(_items[i].label),
                   ),
@@ -1255,15 +1282,10 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
     _loadRevenueData();
     _loadTaskSnapshot();
     _fadeController.forward();
-    // ── Start session watchdog ──────────────────────────────────────────────
-    // Pings the server every 30 s. If another device has logged in and
-    // invalidated this session, the redirect to /login happens automatically.
-    SessionWatchdog.instance.start(_apiService);
   }
 
   @override
   void dispose() {
-    SessionWatchdog.instance.stop(); // ← stop timer to avoid leaks
     _fadeController.dispose();
     super.dispose();
   }
@@ -1952,8 +1974,6 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
   }
 
   Widget _buildAppBar() {
-    final name = widget.employeeName;
-    final initials = _getInitials(name);
     return Container(
       height: 68,
       padding: const EdgeInsets.fromLTRB(16, 14, 20, 14),
@@ -1990,17 +2010,7 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
                   ),
                 ],
               ),
-              child: Center(
-                child: Text(
-                  initials,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
+              child: const Center(child: BusinessTypeLogo(size: 36)),
             ),
           ),
           const SizedBox(width: 12),
@@ -3139,6 +3149,7 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
 
   Future<void> _loadEmployee() async {
     final profile = await _deptApi.getEmployeeProfile();
+    BusinessTypeController.instance.seedFromProfile(profile);
     if (mounted) setState(() => _employee = profile);
   }
 
@@ -3230,8 +3241,8 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
         children: [
           // App bar
           Container(
-            height: 68,
-            padding: const EdgeInsets.fromLTRB(16, 14, 20, 14),
+            height: 80,
+            padding: const EdgeInsets.fromLTRB(16, 10, 20, 10),
             decoration: BoxDecoration(
               color: _white,
               border: Border(bottom: BorderSide(color: _border, width: 1)),
@@ -3263,26 +3274,21 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Text(
-                  'Departments',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                    color: _ink,
+                const Expanded(
+                  child: Text(
+                    'Departments',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: _ink,
+                    ),
                   ),
                 ),
-                const Spacer(),
-                RotationTransition(
-                  turns: _spinCtrl,
-                  child: IconButton(
-                    icon: const Icon(Icons.refresh_rounded),
-                    color: _accent,
-                    iconSize: 22,
-                    tooltip: 'Refresh departments',
-                    onPressed: notifier.loading ? null : _handleRefresh,
-                  ),
-                ),
+                const SizedBox(width: 16),
+                // Hyviun / Velon toggle — logos only
+                const BusinessTypeToggle(iconOnly: true),
               ],
             ),
           ),
@@ -3297,27 +3303,34 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
                         style: TextStyle(color: Color(0xFF6B7280)),
                       ),
                     )
-                    : SingleChildScrollView(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (int i = 0; i < visibleDepts.length; i++) ...[
-                            if (i > 0) const SizedBox(height: 14),
-                            _DepartmentCard(
-                              icon: visibleDepts[i].icon,
-                              label: visibleDepts[i].label,
-                              gradientColors: visibleDepts[i].gradientColors,
-                              badgeColor: visibleDepts[i].badgeColor,
-                              pageCount:
-                                  visibleDepts[i]
-                                      .visiblePages(notifier.modules)
-                                      .length,
-                              onTap: () => _openDept(context, visibleDepts[i]),
-                            ),
+                    : RefreshIndicator(
+                      color: _accent,
+                      onRefresh: _handleRefresh,
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(
+                          parent: BouncingScrollPhysics(),
+                        ),
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (int i = 0; i < visibleDepts.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 14),
+                              _DepartmentCard(
+                                icon: visibleDepts[i].icon,
+                                label: visibleDepts[i].label,
+                                gradientColors: visibleDepts[i].gradientColors,
+                                badgeColor: visibleDepts[i].badgeColor,
+                                pageCount:
+                                    visibleDepts[i]
+                                        .visiblePages(notifier.modules)
+                                        .length,
+                                onTap:
+                                    () => _openDept(context, visibleDepts[i]),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
           ),

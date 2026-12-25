@@ -8,7 +8,7 @@
 //   • get_product_category_list       → category dropdown
 //   • get_units_list                  → unit dropdown
 //   • get_areas_list                  → area dropdown
-//   • enable_disable_product          → toggle active/inactive (admin)
+//   • enable_disable_product          → toggle active/inactive (admin-only UI)
 //
 // Navigation: push from UniversalProductCreationScreen with:
 //   Navigator.push(context, MaterialPageRoute(builder: (_) =>
@@ -38,7 +38,8 @@ import '../../services/api_service.dart';
 // ─── Import the Add/Edit Form and Models ──────────────────────────────────
 import '../Products/add_product_form.dart';
 import '../Products/add_product_models.dart';
-import '../Products/AllProductScreen.dart'; // For Cat, Unit, Area
+// For Cat, Unit, Area AND the shared public ProductIcon widget.
+import '../Products/AllProductScreen.dart';
 
 // ─── Design tokens (same palette as parent screen) ────────────────────────────
 const Color _sBg = Color(0xFFF5F6FA);
@@ -154,7 +155,12 @@ class _SubProduct {
   final double productQty, qsQty;
   final String qsProductId, qsProductName, qsUnit;
   final String type;
-  final bool isActive, isHidden, preorder;
+  final bool isActive, isHidden;
+
+  /// 0 = none, 1 = stock dependent listing, 2 = stock independent listing
+  final int preorder;
+  final double? minPrice, maxPrice;
+  final bool isInternalListing, isAppListing;
   final String createdAt, updatedAt;
   final _SpuPrice? spuPrice;
   final _OfferPrice? offerPrice;
@@ -181,7 +187,11 @@ class _SubProduct {
     required this.type,
     required this.isActive,
     required this.isHidden,
-    required this.preorder,
+    this.preorder = 0,
+    this.minPrice,
+    this.maxPrice,
+    this.isInternalListing = false,
+    this.isAppListing = false,
     this.createdAt = '',
     this.updatedAt = '',
     this.spuPrice,
@@ -232,7 +242,23 @@ class _SubProduct {
       type: j['type']?.toString() ?? '',
       isActive: b(j['active']),
       isHidden: b(j['hide']),
-      preorder: b(j['preorder']),
+      preorder:
+          int.tryParse(j['preorder']?.toString() ?? '') ??
+          (b(j['preorder']) ? 1 : 0),
+      minPrice:
+          j['price_range'] is Map
+              ? double.tryParse(
+                (j['price_range'] as Map)['min_price']?.toString() ?? '',
+              )
+              : null,
+      maxPrice:
+          j['price_range'] is Map
+              ? double.tryParse(
+                (j['price_range'] as Map)['max_price']?.toString() ?? '',
+              )
+              : null,
+      isInternalListing: b(j['is_internal_listing']),
+      isAppListing: b(j['is_app_listing']),
       createdAt: j['created_at']?.toString().trim() ?? '',
       updatedAt: j['updated_at']?.toString().trim() ?? '',
       spuPrice: spu,
@@ -509,12 +535,6 @@ class _SubProductsScreenState extends State<SubProductsScreen> {
   // ─────────────────────────────────────────────────────────────────────────
   // OPEN ADD/EDIT USING THE SHARED AddProductForm
   // ─────────────────────────────────────────────────────────────────────────
-  // ─────────────────────────────────────────────────────────────────────────
-  // OPEN ADD/EDIT USING THE SHARED AddProductForm
-  // ─────────────────────────────────────────────────────────────────────────
-  // ─────────────────────────────────────────────────────────────────────────
-  // OPEN ADD/EDIT USING THE SHARED AddProductForm
-  // ─────────────────────────────────────────────────────────────────────────
 
   /// Converts internal _SubProduct to ExistingProduct for the form
   ExistingProduct _convertToExistingProduct(_SubProduct p) {
@@ -539,6 +559,10 @@ class _SubProductsScreenState extends State<SubProductsScreen> {
       isActive: p.isActive,
       isHidden: p.isHidden,
       preorder: p.preorder,
+      minPrice: p.minPrice,
+      maxPrice: p.maxPrice,
+      isInternalListing: p.isInternalListing,
+      isAppListing: p.isAppListing,
       description: p.description ?? '',
       spuPrice:
           p.spuPrice != null
@@ -609,7 +633,6 @@ class _SubProductsScreenState extends State<SubProductsScreen> {
               units: units,
               areas: areas,
               mode: 'bottomsheet',
-              isAdmin: widget.isAdmin,
               onSuccess: () {
                 _loadProducts(silent: true);
                 Navigator.of(ctx).pop();
@@ -647,7 +670,6 @@ class _SubProductsScreenState extends State<SubProductsScreen> {
                 units: units,
                 areas: areas,
                 mode: 'fullscreen',
-                isAdmin: widget.isAdmin,
                 onSuccess: () {
                   _loadProducts(silent: true);
                   Navigator.pop(context);
@@ -1110,7 +1132,7 @@ class _SubProductsScreenState extends State<SubProductsScreen> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SUB PRODUCT CARD  (unchanged from original)
+// SUB PRODUCT CARD
 // ─────────────────────────────────────────────────────────────────────────────
 class _SubProductCard extends StatelessWidget {
   final _SubProduct product;
@@ -1158,7 +1180,7 @@ class _SubProductCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Header: avatar + name/active row + qty/category row ──────
+              // ── Header ──────────────────────────────────────────────────
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
                 child: Row(
@@ -1187,7 +1209,7 @@ class _SubProductCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Row 1: scrollable product name + edit icon + toggle
+                          // Row 1: name + edit icon + toggle
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
@@ -1228,10 +1250,10 @@ class _SubProductCard extends StatelessWidget {
                               if (onToggle != null) ...[
                                 const SizedBox(width: 6),
                                 // Non-admins still see the normal
-                                // enabled/disabled colors — just can't tap
-                                // it. IgnorePointer (not onChanged: null)
-                                // so the switch never falls back to its
-                                // faded "disabled" color scheme.
+                                // enabled/disabled colors — just can't tap it.
+                                // IgnorePointer (not onChanged: null) so the
+                                // switch never falls back to its faded
+                                // "disabled" color scheme.
                                 IgnorePointer(
                                   ignoring: !isAdmin,
                                   child: _EnableToggle(
@@ -1244,7 +1266,7 @@ class _SubProductCard extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 8),
-                          // Row 2: qty/unit, category, preorder, hidden badges
+                          // Row 2: badges
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
@@ -1259,8 +1281,14 @@ class _SubProductCard extends StatelessWidget {
                                   text: product.categoryName,
                                   color: _sPrimary,
                                 ),
-                              if (product.preorder)
-                                _Badge(text: 'Pre-order', color: _sWarning),
+                              if (product.preorder != 0)
+                                _Badge(
+                                  text:
+                                      product.preorder == 1
+                                          ? 'Stock dependent'
+                                          : 'Stock independent',
+                                  color: _sWarning,
+                                ),
                               if (product.isHidden)
                                 _Badge(text: 'Hidden', color: _sGray),
                             ],
@@ -1473,7 +1501,7 @@ class _EnableToggle extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SUB PRODUCT — FULL DETAILS MODAL  (unchanged)
+// SUB PRODUCT — FULL DETAILS MODAL
 // ─────────────────────────────────────────────────────────────────────────────
 class _SubProductDetailsModal extends StatelessWidget {
   final _SubProduct product;
@@ -1612,8 +1640,14 @@ class _SubProductDetailsModal extends StatelessWidget {
                                             ? _sPrimary
                                             : _sInfo,
                                   ),
-                                  if (product.preorder)
-                                    _Badge(text: 'Pre-order', color: _sWarning),
+                                  if (product.preorder != 0)
+                                    _Badge(
+                                      text:
+                                          product.preorder == 1
+                                              ? 'Stock dependent'
+                                              : 'Stock independent',
+                                      color: _sWarning,
+                                    ),
                                   if (product.isHidden)
                                     _Badge(text: 'Hidden', color: _sGray),
                                 ],
@@ -1751,7 +1785,6 @@ class _SubProductDetailsModal extends StatelessWidget {
 
                     const SizedBox(height: 18),
 
-                    // ── Names section ───────────────────────────────────────
                     _SectionTitle('Names'),
                     const SizedBox(height: 8),
                     _DetailRow('Product name', product.productName),
@@ -1762,7 +1795,6 @@ class _SubProductDetailsModal extends StatelessWidget {
 
                     const SizedBox(height: 18),
 
-                    // ── Classification section ──────────────────────────────
                     _SectionTitle('Classification'),
                     const SizedBox(height: 8),
                     _DetailRow('Category', product.categoryName),
@@ -1771,7 +1803,6 @@ class _SubProductDetailsModal extends StatelessWidget {
 
                     const SizedBox(height: 18),
 
-                    // ── Quantity & unit section ─────────────────────────────
                     _SectionTitle('Quantity & Unit'),
                     const SizedBox(height: 8),
                     _DetailRow(
@@ -1786,7 +1817,6 @@ class _SubProductDetailsModal extends StatelessWidget {
 
                     const SizedBox(height: 18),
 
-                    // ── Identity & metadata section ─────────────────────────
                     _SectionTitle('Identity & Metadata'),
                     const SizedBox(height: 8),
                     _DetailRow(
@@ -1794,7 +1824,27 @@ class _SubProductDetailsModal extends StatelessWidget {
                       product.isActive ? 'Active' : 'Inactive',
                     ),
                     _DetailRow('Hidden', product.isHidden ? 'Yes' : 'No'),
-                    _DetailRow('Pre-order', product.preorder ? 'Yes' : 'No'),
+                    _DetailRow(
+                      'Listing Mode',
+                      product.preorder == 1
+                          ? 'Stock dependent'
+                          : product.preorder == 2
+                          ? 'Stock independent'
+                          : 'None',
+                    ),
+                    if (product.minPrice != null || product.maxPrice != null)
+                      _DetailRow(
+                        'Price Range',
+                        '₹${(product.minPrice ?? 0).toStringAsFixed(2)} - ₹${(product.maxPrice ?? 0).toStringAsFixed(2)}',
+                      ),
+                    _DetailRow(
+                      'Internal Listing',
+                      product.isInternalListing ? 'Yes' : 'No',
+                    ),
+                    _DetailRow(
+                      'App Listing',
+                      product.isAppListing ? 'Yes' : 'No',
+                    ),
                     _DetailRow('Created at', product.createdAt),
                     _DetailRow('Updated at', product.updatedAt),
                   ],
@@ -1900,7 +1950,7 @@ class _DetailRow extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PRODUCT ICON PREVIEW DIALOG  (unchanged)
+// PRODUCT ICON PREVIEW DIALOG
 // ─────────────────────────────────────────────────────────────────────────────
 class _ProductIconPreviewDialog extends StatefulWidget {
   final String productId;
@@ -2186,7 +2236,7 @@ class _ProductIconPreviewDialogState extends State<_ProductIconPreviewDialog> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FILTER SHEET  (unchanged)
+// FILTER SHEET
 // ─────────────────────────────────────────────────────────────────────────────
 class _FilterSheet extends StatefulWidget {
   final String typeFilter;
@@ -2414,7 +2464,7 @@ class _FilterPillGroup extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BANNER UPLOAD DIALOG (unchanged - kept from original)
+// BANNER UPLOAD DIALOG
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _BannerUploadDialog extends StatefulWidget {
@@ -3363,93 +3413,6 @@ class _BannerImageState extends State<_BannerImage> {
         const SizedBox(height: 6),
         Text(msg, style: const TextStyle(fontSize: 12, color: _sSub)),
       ],
-    ),
-  );
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PRODUCT ICON  (unchanged)
-// ─────────────────────────────────────────────────────────────────────────────
-
-class ProductIcon extends StatefulWidget {
-  final String productId;
-  final double width;
-  final double height;
-  final BoxFit fit;
-
-  const ProductIcon({
-    super.key,
-    required this.productId,
-    this.width = 44,
-    this.height = 44,
-    this.fit = BoxFit.cover,
-  });
-
-  @override
-  State<ProductIcon> createState() => _ProductIconState();
-}
-
-class _ProductIconState extends State<ProductIcon> {
-  int _stage = 0;
-
-  String get _currentUrl {
-    if (_stage == 0) {
-      return ApiService.productIconProxyUrl(widget.productId, extension: 'png');
-    }
-    return ApiService.productIconProxyUrl(widget.productId, extension: 'jpg');
-  }
-
-  void _onError() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _stage++);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_stage >= 2) return _placeholder();
-
-    return Image.network(
-      _currentUrl,
-      key: ValueKey(_currentUrl),
-      width: widget.width,
-      height: widget.height,
-      fit: widget.fit,
-      errorBuilder: (context, error, stackTrace) {
-        _onError();
-        return _placeholder();
-      },
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
-        return SizedBox(
-          width: widget.width,
-          height: widget.height,
-          child: Center(
-            child: SizedBox(
-              width: widget.width * 0.35,
-              height: widget.height * 0.35,
-              child: const CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: Color(0xFF7C3AED),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _placeholder() => Container(
-    width: widget.width,
-    height: widget.height,
-    decoration: BoxDecoration(
-      color: const Color(0xFFF0F2F7),
-      borderRadius: BorderRadius.circular(6),
-    ),
-    child: Icon(
-      Icons.image_not_supported_outlined,
-      size: widget.width * 0.45,
-      color: const Color(0xFF9CA3AF),
     ),
   );
 }

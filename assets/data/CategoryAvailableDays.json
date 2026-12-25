@@ -1,0 +1,278 @@
+[
+    {
+        "category_id": "PCID_00001",
+        "category_name": "Milk",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00002",
+        "category_name": "Vegetables",
+        "available_days": ["Wednesday","Saturday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00003",
+        "category_name": "Pulses and Spices",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00004",
+        "category_name": "Oils",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00005",
+        "category_name": "Dry Fruits and Nuts",
+        "available_days": ["Tuesday", "Thursday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00006",
+        "category_name": "Fruits",
+        "available_days": ["Monday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00007",
+        "category_name": "Rice and Millets",
+        "available_days": ["Friday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00008",
+        "category_name": "Non Veg",
+        "available_days": ["Wednesday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00009",
+        "category_name": "Micro Greens",
+        "available_days": ["Thursday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00010",
+        "category_name": "Millets",
+        "available_days": ["Friday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00011",
+        "category_name": "Traditional Rice",
+        "available_days": ["Wednesday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00013",
+        "category_name": "Homemade Thokku",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00014",
+        "category_name": "Homemade",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00015",
+        "category_name": "Batter",
+        "available_days": ["Monday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00016",
+        "category_name": "Greens",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00017",
+        "category_name": "Instant Food",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00018",
+        "category_name": "Feed",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00019",
+        "category_name": "Flours",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00020",
+        "category_name": "Dairy",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00021",
+        "category_name": "Spice",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00022",
+        "category_name": "Packaged Essentials",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00023",
+        "category_name": "Chocolate",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    },
+    {
+        "category_id": "PCID_00024",
+        "category_name": "Sample Milk",
+        "available_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        "available_slots": [
+            {"slot_id": "SLT_0001", "slot_name": "Early Morning"},
+            {"slot_id": "SLT_0002", "slot_name": "Morning"},
+            {"slot_id": "SLT_0003", "slot_name": "Noon"},
+            {"slot_id": "SLT_0004", "slot_name": "Afternoon"},
+            {"slot_id": "SLT_0005", "slot_name": "Evening"}
+        ]
+    }
+]

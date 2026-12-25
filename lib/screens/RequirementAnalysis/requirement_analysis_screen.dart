@@ -7,6 +7,7 @@ import '../../mixins/page_analytics_mixin.dart';
 import '../PreOrders/preorders_list_screen.dart'
     show PreOrderCustomerGroup, PreOrderProductGroup;
 import '../PreOrders/preorder_customer_detail_screen.dart';
+import 'purchase_requirement_tracking_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MODELS
@@ -623,6 +624,7 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
   void initState() {
     super.initState();
     _apiService = ApiService();
+    _getBusinessType(); // warm the cache; product lookups reuse it
     _load();
     widget.onRefreshReady?.call(() => _load(resetPage: true));
   }
@@ -632,6 +634,24 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
     _productSearchDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  // Employee's current business type ('hyviun' | 'velon' | ''), from the
+  // profile (saved at login / updated by the Hyviun-Velon toggle). Used to
+  // scope the quick-store product lookups, as in the Purchase Entry screen.
+  // get_low_stock_analysis scopes itself server-side from the logged-in
+  // employee, so it doesn't need this. Fetched once and cached.
+  Future<String>? _businessTypeFuture;
+
+  Future<String> _getBusinessType() {
+    return _businessTypeFuture ??= () async {
+      try {
+        final profile = await _apiService.getEmployeeProfile();
+        return (profile['current_business_type'] ?? '').toString().trim();
+      } catch (_) {
+        return '';
+      }
+    }();
   }
 
   Future<void> _load({bool resetPage = true}) async {
@@ -749,9 +769,11 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
           catContent['data'] ??
           [];
 
+      final businessType = await _getBusinessType();
       final prodRes = await _apiService.callApi(
         requestTag: 'get_quick_store_product_list_pagination',
         vcon: {
+          'business_type': businessType,
           'page': 1,
           'per_page': 100, // Fetch enough products for autocomplete
           'search_term': '', // Empty for initial load, will be filtered later
@@ -1991,17 +2013,67 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
       appBar: AppBar(
         backgroundColor: _white,
         elevation: 0,
-        leading: GestureDetector(
-          onTap: () => Navigator.pop(context),
-          child: const Icon(Icons.arrow_back_rounded, color: _ink),
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            Navigator.pop(context);
+          },
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
         ),
-        title: const Text(
-          'Requirement Analysis',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: _ink,
-          ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [_accent, _accentDeep],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.insights_rounded,
+                size: 18,
+                color: _white,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Requirement Analysis',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: _ink,
+                  letterSpacing: -0.3,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Purchase requirements',
+              icon: const Icon(
+                Icons.info_outline_rounded,
+                color: _accent,
+                size: 22,
+              ),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const PurchaseRequirementTrackingScreen(),
+                  ),
+                );
+              },
+            ),
+          ],
         ),
         centerTitle: false,
         actions: [
@@ -4013,11 +4085,15 @@ class _RequirementAnalysisScreenState extends State<RequirementAnalysisScreen>
                                             const Duration(milliseconds: 300),
                                             () async {
                                               try {
+                                                final businessType =
+                                                    await _getBusinessType();
                                                 final result = await _apiService
                                                     .callApi(
                                                       requestTag:
                                                           'get_quick_store_product_list_pagination',
                                                       vcon: {
+                                                        'business_type':
+                                                            businessType,
                                                         'page': 1,
                                                         'per_page': 50,
                                                         'search_term': text,

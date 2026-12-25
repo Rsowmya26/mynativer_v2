@@ -3,27 +3,25 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // BANNER MANAGEMENT SCREEN
 //
-// Flutter port of Banners.php — gives the same functionality:
-//   • Live preview slider (auto-plays sorted by priority, pauses on hover)
-//   • Banner cards grid showing all banners
-//   • Drag-and-drop reorder
-//   • View / preview full-size banner with download
-//   • Tap a card to edit the linked product (opens AddProductForm directly,
-//     landing on its Banner tab)
-//   • Delete banner with confirmation
-//   • Save order → calls ReorderBanner.php directly
-//   • Download banner image
+// Two sources, selectable via the toggle at the top:
+//   • HYVIUN  → existing path. GetBanner.php / ReorderBanner.php /
+//               DeleteBanner.php / RenameBanner.php + banner_image_proxy.php
+//   • VELON   → mirrors velon_banner_management_ui.php. All CRUD routed
+//               through WEB_API.php (velon_list_banners / velon_rename_banner
+//               / velon_delete_banner) + dedicated velon_banner_upload.php.
+//               Images served straight from the velon_banner folder (no proxy).
 //
-// APIs used (Direct calls - matching Banners.php):
-//   • GetBanner.php          → load banners list (direct call)
-//   • ReorderBanner.php      → save drag-drop order (direct call)
-//   • DeleteBanner.php       → delete a banner (direct call)
-//   • banner_image_proxy.php → display banner images (direct proxy)
+// Shared features across both sources:
+//   • Live auto-play preview slider
+//   • Banner cards, tap to preview, download, delete, rename
+//   • Hyviun: drag-to-reorder + Save Order FAB
+//   • Velon : Upload card (PNG only, max 350 KB)
 // ─────────────────────────────────────────────────────────────────────────────
 
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -51,18 +49,24 @@ const Color _kInfo = Color(0xFF3B82F6);
 // Holds the raw bytes for each banner once its thumbnail has loaded, so that
 // "Download" can save the file straight from what's already on screen —
 // no second network call to a separate download endpoint.
+// Key is "<type>|<name>" so Hyviun and Velon banners never collide.
 final Map<String, Uint8List> _bannerByteCache = {};
+
+String _cacheKeyFor(BannerItem b) => '${b.type.toUpperCase()}|${b.name}';
+
+// ─── Source selector ──────────────────────────────────────────────────────────
+enum _BannerSource { hyviun, velon }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA MODEL
 // ─────────────────────────────────────────────────────────────────────────────
 
 class BannerItem {
-  final String name; // e.g. "SPU_00012_3.jpg"
-  final String type; // "SPU" | "OFR"
+  final String name; // e.g. "SPU_00012_3.jpg" (Hyviun) or "promo.png" (Velon)
+  final String type; // "SPU" | "OFR" | "VELON"
   final String? baseId; // optional — server may return this
   final String? path; // relative path from API
-  int? priority; // parsed from name suffix (_1, _2 …)
+  int? priority; // parsed from name suffix (_1, _2 …) for Hyviun only
   final Map<String, dynamic>?
   product; // product details attached by GetBanner.php
 
@@ -98,9 +102,23 @@ class BannerItem {
     );
   }
 
+  /// Velon banners carry no product/pricing metadata — just a filename.
+  factory BannerItem.velon(String fileName) => BannerItem(
+    name: fileName,
+    type: 'VELON',
+    baseId: null,
+    path: null,
+    priority: null,
+    product: null,
+  );
+
+  bool get isVelon => type.toUpperCase() == 'VELON';
+  bool get isSpu => type.toUpperCase() == 'SPU';
+
   /// Prefers the linked product's display name, falling back to the product
   /// name, then the raw filename if no product record was matched.
   String get displayLabel {
+    if (isVelon) return name;
     final display = product?['display_name']?.toString().trim();
     if (display != null && display.isNotEmpty) return display;
     final productName = product?['product_name']?.toString().trim();
@@ -116,8 +134,10 @@ class BannerItem {
   }
 
   String get priorityLabel => priority != null ? '#$priority' : 'No Priority';
-  bool get isSpu => type.toUpperCase() == 'SPU';
-  String get typeLabel => isSpu ? 'Regular' : 'Deal';
+  String get typeLabel {
+    if (isVelon) return 'Velon';
+    return isSpu ? 'Regular' : 'Deal';
+  }
 
   /// Pricing pulled from the linked product's spu_price block, if present.
   Map<String, dynamic>? get _spuPrice =>
@@ -139,19 +159,11 @@ class BannerItem {
 
   bool get hasPricing => nativerPrice != null;
 
-  /// Returns the proxy URL for the banner image.
-  /// Uses the proxy to avoid CORS issues and to keep the image path consistent.
+  /// Proxy for Hyviun; direct static URL for Velon.
   String get imageUrl {
-    // Extract just the filename from path if available, otherwise use name
     final filename = (path ?? name).split('/').last;
-    // Use the proxy URL with cache-busting
+    if (isVelon) return ApiService.velonBannerImageUrl(filename);
     return ApiService.bannerImageProxyUrl(filename);
-  }
-
-  /// Returns the direct URL for downloading the image
-  String get downloadUrl {
-    final filename = (path ?? name).split('/').last;
-    return 'https://ni.nativer.in/hc/mobility/banner/$filename';
   }
 }
 
@@ -168,25 +180,23 @@ class BannerManagementScreen extends StatefulWidget {
 
 class _BannerManagementScreenState extends State<BannerManagementScreen>
     with PageAnalyticsMixin {
-  // ✅ ADD THIS
-
-  // ✅ ADD THESE TWO OVERRIDES
   @override
   String getAnalyticsDepartment() => 'Admin';
 
   @override
   String getAnalyticsPageName() => 'BannerManagement';
+
   final _api = ApiService();
 
-  List<BannerItem> _banners = []; // flat list in current display order
+  _BannerSource _source = _BannerSource.hyviun;
+
+  List<BannerItem> _banners = [];
   bool _loading = false;
   String? _loadError;
   bool _hasChanges = false;
   bool _saving = false;
 
-  // When false: plain scrollable list, nothing draggable (default).
-  // When true: drag handles appear on each card and the list becomes
-  // reorderable. Toggled from the small button next to "ALL BANNERS".
+  // Hyviun-only drag-to-reorder mode.
   bool _reorderMode = false;
 
   @override
@@ -201,7 +211,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // API — LOAD (Direct GetBanner.php call)
+  // API — LOAD (routes by source)
   // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _loadBanners() async {
@@ -211,31 +221,38 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
     });
 
     try {
-      // Call GetBanner.php directly
-      final response = await _api.getBannersDirect();
+      if (_source == _BannerSource.hyviun) {
+        final response = await _api.getBannersDirect();
+        final data = response['content'] as Map<String, dynamic>? ?? response;
+        final items =
+            (data['banners'] as List? ?? [])
+                .map((e) => BannerItem.fromJson(e as Map<String, dynamic>))
+                .toList();
 
-      // The response from GetBanner.php already has the correct structure:
-      // { "success": true, "banners": [...] }
-      final data = response['content'] as Map<String, dynamic>? ?? response;
-      final items =
-          (data['banners'] as List? ?? [])
-              .map((e) => BannerItem.fromJson(e as Map<String, dynamic>))
-              .toList();
+        items.sort((a, b) {
+          if (a.priority == null && b.priority == null) return 0;
+          if (a.priority == null) return 1;
+          if (b.priority == null) return -1;
+          return a.priority!.compareTo(b.priority!);
+        });
 
-      // Sort by priority ascending (null = last)
-      items.sort((a, b) {
-        if (a.priority == null && b.priority == null) return 0;
-        if (a.priority == null) return 1;
-        if (b.priority == null) return -1;
-        return a.priority!.compareTo(b.priority!);
-      });
-
-      if (!mounted) return;
-      setState(() {
-        _banners = items;
-        _hasChanges = items.any((b) => b.priority == null);
-        _loading = false;
-      });
+        if (!mounted) return;
+        setState(() {
+          _banners = items;
+          _hasChanges = items.any((b) => b.priority == null);
+          _loading = false;
+        });
+      } else {
+        final names = await _api.getVelonBannersList();
+        final items = names.map(BannerItem.velon).toList();
+        if (!mounted) return;
+        setState(() {
+          _banners = items;
+          _hasChanges = false;
+          _loading = false;
+          _reorderMode = false; // reorder is Hyviun-only
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -246,7 +263,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // API — SAVE ORDER (Direct ReorderBanner.php call)
+  // API — SAVE ORDER (Hyviun only)
   // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _saveOrder() async {
@@ -272,7 +289,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
         await _loadBanners();
         setState(() {
           _hasChanges = false;
-          _reorderMode = false; // back to plain scroll + "Enable" button
+          _reorderMode = false;
         });
       } else {
         throw Exception(data['message'] ?? 'Save failed');
@@ -286,22 +303,28 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // API — DELETE (Direct DeleteBanner.php call)
+  // API — DELETE (routes by source)
   // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _deleteBanner(BannerItem banner) async {
     final confirmed = await _confirmDialog(
       title: 'Delete Banner?',
       content:
-          'Are you sure you want to delete "${banner.name}"? This cannot be undone.',
+          'Are you sure you want to delete "${banner.name}"? '
+          'This cannot be undone.',
       confirmLabel: 'Delete',
       confirmColor: _kDanger,
     );
     if (confirmed != true) return;
 
     try {
-      final response = await _api.deleteBannerDirect(banner.name);
-      final data = response['content'] as Map<String, dynamic>? ?? response;
+      Map<String, dynamic> data;
+      if (banner.isVelon) {
+        data = await _api.deleteVelonBanner(banner.name);
+      } else {
+        final response = await _api.deleteBannerDirect(banner.name);
+        data = response['content'] as Map<String, dynamic>? ?? response;
+      }
       if (data['success'] == true || data['error'] == false) {
         _showSnack(data['message']?.toString() ?? 'Banner deleted');
         await _loadBanners();
@@ -314,20 +337,279 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // DOWNLOAD FUNCTIONALITY
+  // API — RENAME (routes by source)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  Future<void> _renameBanner(BannerItem banner) async {
+    final controller = TextEditingController(
+      text: banner.name.replaceAll(RegExp(r'\.\w+$'), ''),
+    );
+
+    final newName = await showDialog<String>(
+      context: context,
+      builder:
+          (_) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: const Text('Rename Banner'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'New name (without extension)',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _kPrimary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(context, controller.text.trim()),
+                child: const Text('Rename'),
+              ),
+            ],
+          ),
+    );
+    if (newName == null || newName.isEmpty) return;
+
+    final ext = banner.isVelon ? '.png' : '.jpg';
+    final newNameWithExt =
+        newName.toLowerCase().endsWith(ext) ? newName : '$newName$ext';
+    if (newNameWithExt == banner.name) return;
+
+    if (_banners.any((b) => b.name == newNameWithExt && b != banner)) {
+      _showSnack(
+        'A banner named "$newNameWithExt" already exists',
+        isError: true,
+      );
+      return;
+    }
+
+    try {
+      Map<String, dynamic> data;
+      if (banner.isVelon) {
+        data = await _api.renameVelonBanner(
+          oldName: banner.name,
+          newName: newNameWithExt,
+        );
+      } else {
+        final response = await _api.renameBannerDirect(
+          banner.name,
+          newNameWithExt,
+        );
+        data = response['content'] as Map<String, dynamic>? ?? response;
+      }
+      if (data['success'] == true || data['error'] == false) {
+        _showSnack('Renamed successfully');
+        await _loadBanners();
+      } else {
+        throw Exception(data['message'] ?? 'Rename failed');
+      }
+    } catch (e) {
+      _showSnack('Rename failed: $e', isError: true);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // API — UPLOAD (Velon only)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  Future<void> _openVelonUploadSheet() async {
+    Uint8List? picked;
+    String? fileName;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _kWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        bool uploading = false;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                16 + MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.cloud_upload_rounded, color: _kPrimary),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Upload Velon Banner',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: _kInk,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: uploading ? null : () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const Text(
+                    'PNG only · max 350 KB',
+                    style: TextStyle(fontSize: 12, color: _kSubtext),
+                  ),
+                  const SizedBox(height: 16),
+                  InkWell(
+                    onTap:
+                        uploading
+                            ? null
+                            : () async {
+                              final f = await FilePicker.pickFile(
+                                type: FileType.custom,
+                                allowedExtensions: ['png'],
+                              );
+                              if (f == null) return;
+                              if (!f.name.toLowerCase().endsWith('.png')) {
+                                _showSnack(
+                                  'Only PNG files are allowed',
+                                  isError: true,
+                                );
+                                return;
+                              }
+                              final bytes = await f.readAsBytes();
+                              if (bytes.isEmpty) return;
+                              if (bytes.length > 350 * 1024) {
+                                _showSnack(
+                                  'File exceeds 350 KB limit '
+                                  '(${(bytes.length / 1024).toStringAsFixed(1)} KB)',
+                                  isError: true,
+                                );
+                                return;
+                              }
+                              setSheetState(() {
+                                picked = bytes;
+                                fileName = f.name;
+                              });
+                            },
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 22,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _kPrimarySoft.withOpacity(0.5),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _kPrimary.withOpacity(0.4),
+                          width: 1.4,
+                          style: BorderStyle.solid,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          const Icon(
+                            Icons.add_photo_alternate_rounded,
+                            size: 32,
+                            color: _kPrimary,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            picked == null
+                                ? 'Tap to choose a PNG file'
+                                : '$fileName\n'
+                                    '(${(picked!.length / 1024).toStringAsFixed(1)} KB)',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: _kInk,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _kPrimary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed:
+                        (picked == null || uploading)
+                            ? null
+                            : () async {
+                              setSheetState(() => uploading = true);
+                              try {
+                                await _api.uploadVelonBanner(
+                                  imageBytes: picked!,
+                                  fileName: fileName!,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                _showSnack('Banner uploaded successfully');
+                                await _loadBanners();
+                              } catch (e) {
+                                setSheetState(() => uploading = false);
+                                _showSnack('Upload failed: $e', isError: true);
+                              }
+                            },
+                    icon:
+                        uploading
+                            ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                            : const Icon(Icons.upload_rounded, size: 18),
+                    label: Text(
+                      uploading ? 'Uploading…' : 'Upload Banner',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // DOWNLOAD
   // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _downloadBanner(BannerItem banner) async {
     try {
       _showSnack('Downloading ${banner.name}...');
 
-      // Reuse the bytes already loaded for the on-screen thumbnail/preview —
-      // no separate "download" API call to the server.
-      Uint8List? bytes = _bannerByteCache[banner.name];
-
-      // Rare fallback: thumbnail hasn't finished loading yet (e.g. user taps
-      // download the instant the card appears). Load it once via the same
-      // image proxy the UI already uses, then cache it like normal.
+      Uint8List? bytes = _bannerByteCache[_cacheKeyFor(banner)];
       bytes ??= await _loadAndCacheBannerBytes(banner);
 
       if (bytes == null) {
@@ -336,25 +618,20 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
         );
       }
 
-      // Get the save directory
       String savePath;
       if (Platform.isAndroid || Platform.isIOS) {
-        // For mobile, save to documents folder
         final directory = await getApplicationDocumentsDirectory();
         savePath = '${directory.path}/${banner.name}';
       } else if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
-        // For desktop, save to downloads folder
         final directory = await getDownloadsDirectory();
         savePath =
             directory != null
                 ? '${directory.path}/${banner.name}'
                 : './${banner.name}';
       } else {
-        // For web, use a different approach
         savePath = './${banner.name}';
       }
 
-      // Save the file
       final file = File(savePath);
       await file.writeAsBytes(bytes);
 
@@ -364,14 +641,11 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
     }
   }
 
-  /// Fallback used only if a thumbnail's bytes weren't cached yet.
-  /// Still goes through the same image proxy URL the UI displays —
-  /// not a separate download endpoint — and caches the result.
   Future<Uint8List?> _loadAndCacheBannerBytes(BannerItem banner) async {
     try {
       final response = await http.get(Uri.parse(banner.imageUrl));
       if (response.statusCode == 200) {
-        _bannerByteCache[banner.name] = response.bodyBytes;
+        _bannerByteCache[_cacheKeyFor(banner)] = response.bodyBytes;
         return response.bodyBytes;
       }
     } catch (_) {
@@ -381,7 +655,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  // DRAG-AND-DROP REORDER
+  // DRAG-AND-DROP REORDER (Hyviun only)
   // ─────────────────────────────────────────────────────────────────────────
 
   void _onReorder(int oldIndex, int newIndex) {
@@ -432,10 +706,15 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
   );
 
   // ─────────────────────────────────────────────────────────────────────────
-  // NAVIGATE — EDIT LINKED PRODUCT (tapping anywhere on a banner card)
+  // NAVIGATE — EDIT LINKED PRODUCT (Hyviun cards only)
   // ─────────────────────────────────────────────────────────────────────────
 
   void _openEditProduct(BannerItem banner) {
+    if (banner.isVelon) {
+      // Velon banners aren't linked to products — preview instead.
+      _openPreview(banner);
+      return;
+    }
     final product = banner.product;
     if (product == null) {
       _showSnack('No product is linked to this banner', isError: true);
@@ -470,7 +749,6 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
                     width: double.infinity,
                   ),
                 ),
-                // Download button
                 Positioned(
                   bottom: 10,
                   right: 10,
@@ -500,7 +778,6 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
                     ),
                   ),
                 ),
-                // Close button
                 GestureDetector(
                   onTap: () => Navigator.pop(context),
                   child: Container(
@@ -548,17 +825,79 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
     return Scaffold(
       backgroundColor: _kBg,
       appBar: _buildAppBar(),
-      body:
-          _loading
-              ? const Center(child: CircularProgressIndicator(color: _kPrimary))
-              : _loadError != null && _banners.isEmpty
-              ? _buildError()
-              : _banners.isEmpty
-              ? _buildEmpty()
-              : _buildContent(),
-      // Save Order only shows up once "Enable" has been tapped and the
-      // cards are actually draggable — not floating around all the time.
+      body: Column(
+        children: [_buildSourceToggle(), Expanded(child: _buildBody())],
+      ),
+      // Save Order only shows up once "Enable" has been tapped (Hyviun only).
       floatingActionButton: _reorderMode ? _buildSaveFab() : null,
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _kPrimary));
+    }
+    if (_loadError != null && _banners.isEmpty) {
+      return _buildError();
+    }
+    if (_banners.isEmpty) {
+      return _buildEmpty();
+    }
+    return _buildContent();
+  }
+
+  // ── Source toggle ─────────────────────────────────────────────────────────
+
+  Widget _buildSourceToggle() => Container(
+    margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+    padding: const EdgeInsets.all(4),
+    decoration: BoxDecoration(
+      color: _kWhite,
+      borderRadius: BorderRadius.circular(30),
+      border: Border.all(color: _kBorder),
+    ),
+    child: Row(
+      children: [
+        _sourceTab('Hyviun', _BannerSource.hyviun),
+        _sourceTab('Velon', _BannerSource.velon),
+      ],
+    ),
+  );
+
+  Widget _sourceTab(String label, _BannerSource value) {
+    final active = _source == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          if (_source == value) return;
+          setState(() {
+            _source = value;
+            _banners = [];
+            _reorderMode = false;
+            _hasChanges = false;
+            _loadError = null;
+          });
+          _loadBanners();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: active ? _kPrimary : Colors.transparent,
+            borderRadius: BorderRadius.circular(26),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: active ? Colors.white : _kSubtext,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -680,20 +1019,40 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
             color: _kSubtext.withOpacity(0.5),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'No Banners Found',
-            style: TextStyle(
+          Text(
+            _source == _BannerSource.velon
+                ? 'No Velon Banners'
+                : 'No Banners Found',
+            style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w700,
               color: _kInk,
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Upload banners from product pages\nto see them here',
+          Text(
+            _source == _BannerSource.velon
+                ? 'Upload your first Velon banner\nusing the Upload button'
+                : 'Upload banners from product pages\nto see them here',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: _kSubtext),
+            style: const TextStyle(fontSize: 13, color: _kSubtext),
           ),
+          if (_source == _BannerSource.velon) ...[
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: _openVelonUploadSheet,
+              icon: const Icon(Icons.upload_rounded, size: 16),
+              label: const Text('Upload Banner'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _kPrimary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                elevation: 0,
+              ),
+            ),
+          ],
         ],
       ),
     ),
@@ -703,7 +1062,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
 
   Widget _buildContent() => Column(
     children: [
-      // ── Slider Preview (inside a card container) ───────────────────────
+      // ── Slider Preview ─────────────────────────────────────────────────
       Container(
         margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
         decoration: BoxDecoration(
@@ -723,7 +1082,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
         ),
       ),
 
-      // ── Count Badge + Section Label ───────────────────────────────────────
+      // ── Count + section label + per-source actions ─────────────────────
       Container(
         color: _kWhite,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -731,9 +1090,9 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
           children: [
             const Icon(Icons.grid_view_rounded, size: 14, color: _kSubtext),
             const SizedBox(width: 6),
-            const Text(
-              'ALL BANNERS',
-              style: TextStyle(
+            Text(
+              _source == _BannerSource.velon ? 'VELON BANNERS' : 'ALL BANNERS',
+              style: const TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 0.12,
@@ -757,52 +1116,90 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
               ),
             ),
             const Spacer(),
-            // ── "Enable" — turns on drag-to-swap; Save Order FAB (bottom
-            // right) then takes over until the order is saved ────────────
-            if (!_reorderMode)
+
+            // Velon-only "Upload" pill
+            if (_source == _BannerSource.velon)
               GestureDetector(
-                onTap: () => setState(() => _reorderMode = true),
+                onTap: _openVelonUploadSheet,
                 child: Container(
+                  margin: const EdgeInsets.only(left: 6),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: _kPrimarySoft,
+                    color: _kPrimary,
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.swap_vert_rounded, size: 15, color: _kPrimary),
+                      Icon(Icons.upload_rounded, size: 14, color: Colors.white),
                       SizedBox(width: 4),
                       Text(
-                        'Enable',
+                        'Upload',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
-                          color: _kPrimary,
+                          color: Colors.white,
                         ),
                       ),
                     ],
                   ),
                 ),
-              )
-            else
-              const Text(
-                'Touch & drag a card to reorder',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: _kPrimary,
-                ),
               ),
+
+            // Hyviun-only "Enable" toggle for reorder
+            if (_source == _BannerSource.hyviun) ...[
+              if (!_reorderMode)
+                GestureDetector(
+                  onTap: () => setState(() => _reorderMode = true),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _kPrimarySoft,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.swap_vert_rounded,
+                          size: 15,
+                          color: _kPrimary,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          'Enable',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: _kPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                const Text(
+                  'Touch & drag a card to reorder',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: _kPrimary,
+                  ),
+                ),
+            ],
           ],
         ),
       ),
       Container(height: 1, color: _kBorder),
 
-      // ── Banner Cards — plain scroll by default, reorderable when toggled ──
+      // ── Banner Cards ───────────────────────────────────────────────────
       Expanded(
         child:
             _reorderMode
@@ -828,6 +1225,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
                         onPreview: () => _openPreview(_banners[index]),
                         onDelete: () => _deleteBanner(_banners[index]),
                         onDownload: () => _downloadBanner(_banners[index]),
+                        onRename: () => _renameBanner(_banners[index]),
                       ),
                 )
                 : ListView.builder(
@@ -843,6 +1241,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
                         onPreview: () => _openPreview(_banners[index]),
                         onDelete: () => _deleteBanner(_banners[index]),
                         onDownload: () => _downloadBanner(_banners[index]),
+                        onRename: () => _renameBanner(_banners[index]),
                       ),
                 ),
       ),
@@ -851,7 +1250,7 @@ class _BannerManagementScreenState extends State<BannerManagementScreen>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BANNER SLIDER  (auto-play, same behaviour as Banners.php slider)
+// BANNER SLIDER  (auto-play, same behaviour across sources)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _BannerSlider extends StatefulWidget {
@@ -910,7 +1309,6 @@ class _BannerSliderState extends State<_BannerSlider> {
         color: const Color(0xFF0F172A),
         child: Stack(
           children: [
-            // Pages
             PageView.builder(
               controller: _ctrl,
               itemCount: widget.banners.length,
@@ -922,19 +1320,14 @@ class _BannerSliderState extends State<_BannerSlider> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      // Blurred zoomed copy fills the frame (no flat bars)
                       ClipRect(
                         child: ImageFiltered(
                           imageFilter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
                           child: _BannerImage(item: b, fit: BoxFit.cover),
                         ),
                       ),
-                      // Soft dark scrim so the blurred backdrop doesn't compete
-                      // with the sharp banner on top
                       Container(color: Colors.black.withOpacity(0.18)),
-                      // Sharp banner, never cropped
                       _BannerImage(item: b, fit: BoxFit.contain),
-                      // Gradient overlay (matches PHP slide-overlay)
                       Container(
                         decoration: const BoxDecoration(
                           gradient: LinearGradient(
@@ -944,7 +1337,6 @@ class _BannerSliderState extends State<_BannerSlider> {
                           ),
                         ),
                       ),
-                      // Info
                       Positioned(
                         left: 14,
                         bottom: 14,
@@ -977,11 +1369,15 @@ class _BannerSliderState extends State<_BannerSlider> {
                                 _SliderBadge(
                                   label: b.typeLabel,
                                   color:
-                                      b.isSpu
+                                      b.isVelon
+                                          ? const Color(0xE6FEF3C7)
+                                          : b.isSpu
                                           ? const Color(0xE6DBEAFE)
                                           : const Color(0xE6FCE7F3),
                                   textColor:
-                                      b.isSpu
+                                      b.isVelon
+                                          ? const Color(0xFF92400E)
+                                          : b.isSpu
                                           ? const Color(0xFF1D4ED8)
                                           : const Color(0xFFBE185D),
                                 ),
@@ -991,12 +1387,11 @@ class _BannerSliderState extends State<_BannerSlider> {
                         ),
                       ),
                     ],
-                  ), // Stack
-                ); // GestureDetector
+                  ),
+                );
               },
             ),
 
-            // Prev / Next
             _SliderButton(
               icon: Icons.chevron_left_rounded,
               alignment: Alignment.centerLeft,
@@ -1024,7 +1419,6 @@ class _BannerSliderState extends State<_BannerSlider> {
               },
             ),
 
-            // Counter
             Positioned(
               top: 12,
               right: 16,
@@ -1048,7 +1442,6 @@ class _BannerSliderState extends State<_BannerSlider> {
               ),
             ),
 
-            // Dot indicators
             Positioned(
               bottom: 10,
               right: 14,
@@ -1145,6 +1538,7 @@ class _BannerCard extends StatelessWidget {
   final VoidCallback onPreview;
   final VoidCallback onDelete;
   final VoidCallback onDownload;
+  final VoidCallback onRename;
 
   const _BannerCard({
     super.key,
@@ -1155,6 +1549,7 @@ class _BannerCard extends StatelessWidget {
     required this.onPreview,
     required this.onDelete,
     required this.onDownload,
+    required this.onRename,
   });
 
   @override
@@ -1182,7 +1577,7 @@ class _BannerCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // ── Thumbnail — tap to preview + download ────────────────
+              // ── Thumbnail — tap to preview ────────────────────────────
               InkWell(
                 onTap: onPreview,
                 borderRadius: BorderRadius.circular(10),
@@ -1195,7 +1590,6 @@ class _BannerCard extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         _BannerImage(item: banner, fit: BoxFit.cover),
-                        // Priority badge (top-left, small)
                         Positioned(
                           top: 3,
                           left: 3,
@@ -1206,13 +1600,15 @@ class _BannerCard extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color:
-                                  banner.priority != null
+                                  banner.isVelon
+                                      ? const Color(0xD9F59E0B)
+                                      : banner.priority != null
                                       ? Colors.black54
                                       : const Color(0xD9F59E0B),
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Text(
-                              banner.priorityLabel,
+                              banner.isVelon ? 'VELON' : banner.priorityLabel,
                               style: const TextStyle(
                                 fontSize: 8,
                                 fontWeight: FontWeight.w700,
@@ -1229,7 +1625,7 @@ class _BannerCard extends StatelessWidget {
 
               const SizedBox(width: 10),
 
-              // ── Name + type badge — tap anywhere here to edit ───────
+              // ── Name + badges — tap to edit (Hyviun) / preview (Velon) ──
               Expanded(
                 child: InkWell(
                   onTap: onTap,
@@ -1286,7 +1682,9 @@ class _BannerCard extends StatelessWidget {
                               ),
                               decoration: BoxDecoration(
                                 color:
-                                    banner.isSpu
+                                    banner.isVelon
+                                        ? const Color(0xE6FEF3C7)
+                                        : banner.isSpu
                                         ? const Color(0xE6DBEAFE)
                                         : const Color(0xE6FCE7F3),
                                 borderRadius: BorderRadius.circular(20),
@@ -1297,7 +1695,9 @@ class _BannerCard extends StatelessWidget {
                                   fontSize: 9,
                                   fontWeight: FontWeight.w700,
                                   color:
-                                      banner.isSpu
+                                      banner.isVelon
+                                          ? const Color(0xFF92400E)
+                                          : banner.isSpu
                                           ? const Color(0xFF1D4ED8)
                                           : const Color(0xFFBE185D),
                                 ),
@@ -1311,7 +1711,13 @@ class _BannerCard extends StatelessWidget {
                 ),
               ),
 
-              // ── Actions (right next to the name, no dead space) ─────
+              // ── Actions ────────────────────────────────────────────────
+              _IconActionButton(
+                icon: Icons.edit_rounded,
+                color: _kWarning,
+                tooltip: 'Rename',
+                onTap: onRename,
+              ),
               _IconActionButton(
                 icon: Icons.delete_rounded,
                 color: _kDanger,
@@ -1330,9 +1736,6 @@ class _BannerCard extends StatelessWidget {
       ),
     );
 
-    // While reorder mode is on, touching anywhere on the card starts a
-    // drag/swap. Outside reorder mode the card is just a plain, scrollable
-    // list item — no listener attached at all.
     return reorderable
         ? ReorderableDragStartListener(index: index, child: card)
         : card;
@@ -1370,7 +1773,7 @@ class _IconActionButton extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BANNER IMAGE WIDGET (proxy URL → graceful fallback on error)
+// BANNER IMAGE WIDGET (source-aware URL, graceful fallback on error)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _BannerImage extends StatefulWidget {
@@ -1393,38 +1796,37 @@ class _BannerImage extends StatefulWidget {
 class _BannerImageState extends State<_BannerImage> {
   bool _failed = false;
   late String _url;
+  late String _cacheKey;
 
   @override
   void initState() {
     super.initState();
-    _buildUrl();
+    _rebuild();
     _primeByteCache();
   }
 
   @override
   void didUpdateWidget(_BannerImage old) {
     super.didUpdateWidget(old);
-    if (old.item.name != widget.item.name) {
+    if (old.item.name != widget.item.name ||
+        old.item.type != widget.item.type) {
       _failed = false;
-      _buildUrl();
+      _rebuild();
       _primeByteCache();
     }
   }
 
-  void _buildUrl() {
-    // Use the imageUrl getter which now returns the proxy URL
+  void _rebuild() {
     _url = widget.item.imageUrl;
+    _cacheKey = _cacheKeyFor(widget.item);
   }
 
-  /// Loads the banner's bytes once (via the same proxy URL used for display)
-  /// and stashes them in the shared cache, so "Download" can reuse exactly
-  /// what's on screen instead of making a separate server call later.
   Future<void> _primeByteCache() async {
-    if (_bannerByteCache.containsKey(widget.item.name)) return;
+    if (_bannerByteCache.containsKey(_cacheKey)) return;
     try {
       final response = await http.get(Uri.parse(_url));
       if (response.statusCode == 200) {
-        _bannerByteCache[widget.item.name] = response.bodyBytes;
+        _bannerByteCache[_cacheKey] = response.bodyBytes;
       }
     } catch (_) {
       // Ignore — download will fall back to fetching on demand.
@@ -1435,12 +1837,15 @@ class _BannerImageState extends State<_BannerImage> {
   Widget build(BuildContext context) {
     if (_failed) return _placeholder();
 
+    debugPrint('🖼️ Banner image → $_url');
+
     return Image.network(
       _url,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
-      errorBuilder: (_, __, ___) {
+      errorBuilder: (_, error, stack) {
+        debugPrint('❌ Banner image failed → $_url | $error');
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) setState(() => _failed = true);
         });
@@ -1474,22 +1879,11 @@ class _BannerImageState extends State<_BannerImage> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BANNER PRODUCT EDITOR (inline replacement for EditProductFromBannerScreen)
-//
-// Takes the `product` JSON block that GetBanner.php already attaches to each
-// banner (same shape as GetProductWithPrice.php's per-product object), loads
-// the supporting category/unit/area lists, then hands off directly to
-// AddProductForm — the exact same UI used everywhere else in the app — with
-// openedFromBanner: true so it opens on the Banner tab with Product/Pricing
-// shown read-only. No separate screen file or UI is involved.
+// BANNER PRODUCT EDITOR (Hyviun only — untouched from before)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _BannerProductEditor extends StatefulWidget {
-  /// The `product` map exactly as returned inside GetBanner.php's
-  /// `banners[].product` (product_id, display_name, spu_price / offer_price, …).
   final Map<String, dynamic> product;
-
-  /// Called after a successful save so the caller (banner list) can refresh.
   final VoidCallback? onSuccess;
 
   const _BannerProductEditor({required this.product, this.onSuccess});
@@ -1514,9 +1908,6 @@ class _BannerProductEditorState extends State<_BannerProductEditor> {
     _loadSupportData();
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Load categories / units / areas (same requestTags used elsewhere)
-  // ─────────────────────────────────────────────────────────────────────────
   Future<void> _loadSupportData() async {
     setState(() {
       _loading = true;
@@ -1580,10 +1971,6 @@ class _BannerProductEditorState extends State<_BannerProductEditor> {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Build the models AddProductForm expects, straight from the banner's
-  // product JSON — its field names already line up with ExistingProduct.fromJson.
-  // ─────────────────────────────────────────────────────────────────────────
   QSProduct _buildQsProduct(Map<String, dynamic> p) {
     final qsId = p['qs_product_id']?.toString() ?? '';
     final qsName = p['qs_product_name']?.toString() ?? '';
@@ -1601,9 +1988,6 @@ class _BannerProductEditorState extends State<_BannerProductEditor> {
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // BUILD
-  // ─────────────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -1665,8 +2049,6 @@ class _BannerProductEditorState extends State<_BannerProductEditor> {
       );
     }
 
-    // Everything loaded — hand off directly to AddProductForm, opened on its
-    // Banner tab with Product/Pricing shown read-only.
     return AddProductForm(
       qsProduct: _buildQsProduct(widget.product),
       existingProduct: ExistingProduct.fromJson(widget.product),

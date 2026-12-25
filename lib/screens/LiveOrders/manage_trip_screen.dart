@@ -10,7 +10,7 @@
 // directly — see operations_department_screen.dart.
 //
 // Tapping a cluster card here opens the employee picker so you can
-// assign/change the delivery employee for that cluster. Tapping the info
+// assign a delivery employee (once assigned, it is locked). Tapping the info
 // icon opens a details modal instead of navigating anywhere.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -195,16 +195,30 @@ class RoutineCluster {
 // ─────────────────────────────────────────────────────────────────────────────
 // AUTO NAME GENERATION (Manual cluster names)
 //
-// Format: <prefix>_<employee name>_<last 3 chars of employee id>_dd_mm_yyyy_hh_mm_ss_am/pm
-// Delivery -> D_...   e.g. D_Ravi_Kumar_042_04_09_2026_12_02_45_am
-// Purchase -> P_...   e.g. P_Ravi_Kumar_042_04_09_2026_12_02_45_am
+// Format: <Department>-<employee first letter><last 3 chars of employee id>-<DD><MON3>-<HHMM 24hr>-<SS>
+// Delivery -> Delivery-...   e.g. Delivery-S067-19SEP-1153-59
+// Purchase -> Purchase-...   e.g. Purchase-S067-19SEP-1153-59
 // ─────────────────────────────────────────────────────────────────────────────
-String _autoClusterName(Map<String, dynamic> employee, String prefix) {
+const _monthAbbr = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC',
+];
+
+String _autoClusterName(Map<String, dynamic> employee, String department) {
   final now = DateTime.now();
 
   final rawName = (employee['employee_name']?.toString() ?? '').trim();
-  final safeName =
-      rawName.isEmpty ? 'Employee' : rawName.replaceAll(RegExp(r'\s+'), '_');
+  final firstLetter = rawName.isEmpty ? 'E' : rawName[0].toUpperCase();
 
   final empId = (employee['employee_id']?.toString() ?? '').trim();
   final last3 =
@@ -213,24 +227,20 @@ String _autoClusterName(Map<String, dynamic> employee, String prefix) {
           : empId.padLeft(3, '0');
 
   final dd = now.day.toString().padLeft(2, '0');
-  final mm = now.month.toString().padLeft(2, '0');
-  final yyyy = now.year.toString();
+  final mon = _monthAbbr[now.month - 1];
 
-  int hour12 = now.hour % 12;
-  if (hour12 == 0) hour12 = 12;
-  final hh = hour12.toString().padLeft(2, '0');
+  final hh = now.hour.toString().padLeft(2, '0');
   final min = now.minute.toString().padLeft(2, '0');
   final sec = now.second.toString().padLeft(2, '0');
-  final ampm = now.hour >= 12 ? 'pm' : 'am';
 
-  return '${prefix}_${safeName}_${last3}_${dd}_${mm}_${yyyy}_${hh}_${min}_${sec}_$ampm';
+  return '$department-$firstLetter$last3-$dd$mon-$hh$min-$sec';
 }
 
 String _autoDeliveryClusterName(Map<String, dynamic> employee) =>
-    _autoClusterName(employee, 'D');
+    _autoClusterName(employee, 'Delivery');
 
 String _autoPurchaseClusterName(Map<String, dynamic> employee) =>
-    _autoClusterName(employee, 'P');
+    _autoClusterName(employee, 'Purchase');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SCREEN
@@ -1156,7 +1166,7 @@ class _ManageClustersScreenState extends State<ManageClustersScreen>
 
                           // Cluster name — auto-generated for both
                           // departments, shown as plain text (not editable).
-                          // D_ prefix for Delivery, P_ prefix for Purchase.
+                          // "Delivery-" prefix for Delivery, "Purchase-" prefix for Purchase.
                           Container(
                             width: double.infinity,
                             padding: const EdgeInsets.symmetric(
@@ -1704,113 +1714,98 @@ class _ManageClustersScreenState extends State<ManageClustersScreen>
   }
 
   // ── Tab Bar: Manual Clusters | Routine Clusters ──────────────────────
+  // Same underline-style TabBar as PreOrdersListScreen (white strip, accent
+  // label + 2.5px indicator) — replaces the old pill/segmented control.
   Widget _buildClusterTypeTabBar() {
     return Container(
       color: _white,
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Container(
-        height: 42,
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(12),
+      child: TabBar(
+        controller: _tabController,
+        labelColor: _accent,
+        unselectedLabelColor: _inkLight,
+        indicatorColor: _accent,
+        indicatorWeight: 2.5,
+        labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
         ),
-        padding: const EdgeInsets.all(3),
-        child: TabBar(
-          controller: _tabController,
-          indicator: BoxDecoration(
-            color: _white,
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.06),
-                blurRadius: 6,
-                offset: const Offset(0, 1),
-              ),
-            ],
-          ),
-          indicatorSize: TabBarIndicatorSize.tab,
-          dividerColor: Colors.transparent,
-          labelColor: _ink,
-          unselectedLabelColor: _inkLight,
-          labelStyle: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-          ),
-          unselectedLabelStyle: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
-          splashBorderRadius: BorderRadius.circular(10),
-          tabs: const [
-            Tab(text: 'Manual Clusters'),
-            Tab(text: 'Routine Clusters'),
-          ],
-        ),
+        tabs: const [
+          Tab(text: 'Manual Clusters'),
+          Tab(text: 'Routine Clusters'),
+        ],
       ),
     );
   }
 
   // ── AppBar ────────────────────────────────────────────────────────────
+  // Same layout as PreOrdersListScreen's shared AppBar: back arrow →
+  // gradient icon tile → title → 34×34 action button on the right.
   Widget _buildAppBar() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: const BoxDecoration(
         color: _white,
-        border: Border(bottom: BorderSide(color: _border, width: 1)),
+        border: Border(bottom: BorderSide(color: _border)),
       ),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: () {
+          IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+            onPressed: () {
               HapticFeedback.lightImpact();
               Navigator.pop(context);
             },
-            child: const Icon(Icons.arrow_back_rounded, color: _ink, size: 22),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [_accent, _accentDeep],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(Icons.alt_route_rounded, color: _white, size: 18),
+          ),
+          const SizedBox(width: 10),
           const Expanded(
             child: Text(
               'Manage Clusters',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 19,
+                fontSize: 16,
                 fontWeight: FontWeight.w800,
                 color: _ink,
-                letterSpacing: -0.4,
+                letterSpacing: -0.3,
               ),
             ),
           ),
+          const SizedBox(width: 8),
           // Create Cluster button — Manual Clusters tab only.
           // Routine Clusters is a display-only tab (no creation from app).
           // A fixed-size slot is always reserved here (even when empty) so
           // the app bar height stays the same across both tabs.
           SizedBox(
-            width: 36,
-            height: 36,
+            width: 34,
+            height: 34,
             child:
                 _tabController.index == 0
                     ? GestureDetector(
                       onTap: _openCreateManualClusterDialog,
                       child: Container(
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [_accent, _accentDeep],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _accent.withOpacity(0.28),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
+                          color: _accentSoft,
+                          borderRadius: BorderRadius.circular(10),
                         ),
                         child: const Icon(
                           Icons.add_rounded,
-                          color: _white,
+                          color: _accent,
                           size: 20,
                         ),
                       ),
@@ -2112,11 +2107,11 @@ class _ManageClustersScreenState extends State<ManageClustersScreen>
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap:
-              isProcessing
+              isProcessing || cluster.hasEmployee
                   ? null
                   : () async {
                     HapticFeedback.lightImpact();
-                    // Tapping the card lets you assign/change the
+                    // Tapping the card lets you assign the
                     // delivery employee — it no longer opens the
                     // assignment/orders screen.
                     final picked = await _showEmployeePicker(
@@ -2240,7 +2235,7 @@ class _ManageClustersScreenState extends State<ManageClustersScreen>
                 const SizedBox(height: 10),
                 GestureDetector(
                   onTap:
-                      isProcessing
+                      isProcessing || cluster.hasEmployee
                           ? null
                           : () async {
                             HapticFeedback.lightImpact();
@@ -2298,13 +2293,13 @@ class _ManageClustersScreenState extends State<ManageClustersScreen>
                               color: _inkLight,
                             ),
                           )
-                        else
+                        else if (!cluster.hasEmployee)
                           Text(
-                            cluster.hasEmployee ? 'Change' : 'Assign',
+                            'Assign',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w800,
-                              color: cluster.hasEmployee ? _success : _warning,
+                              color: _warning,
                             ),
                           ),
                       ],

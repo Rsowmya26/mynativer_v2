@@ -10,20 +10,161 @@ import '../Packing/PackingScreen.dart' show Slot;
 import '../../shared/stage_orders_tab.dart' show StageOrdersTab;
 
 // ─── Design tokens ────────────────────────────────────────────────────────────
-const Color _kBg = Color(0xFFF9FAFB);
-const Color _kWhite = Color(0xFFFFFFFF);
-const Color _kInk = Color(0xFF1F2937);
-const Color _kSubtext = Color(0xFF6B7280);
-const Color _kBorder = Color(0xFFE5E7EB);
-const Color _kPrimary = Color(0xFF4F46E5);
+// Aligned with payment_approver.dart's palette so both approval screens share
+// one visual theme by default.
+const Color _kBg = Color(0xFFF5F7FB); // payment_approver: _surface
+const Color _kWhite = Color(0xFFFFFFFF); // payment_approver: _white
+const Color _kInk = Color(0xFF111318); // payment_approver: _ink
+const Color _kSubtext = Color(0xFF6B7280); // payment_approver: _inkLight
+const Color _kSubtextLighter = Color(
+  0xFFB0B8C8,
+); // payment_approver: _inkLighter
+const Color _kBorder = Color(0xFFE4E8F0); // payment_approver: _border
+const Color _kPrimary = Color(0xFF3B6FFF); // payment_approver: _accent
+const Color _kPrimaryDeep = Color(0xFF6C4EFF); // payment_approver: _accentDeep
+const Color _kPrimarySoft = Color(0xFFEAEEFF); // payment_approver: _accentSoft
 const Color _kSuccess = Color(0xFF10B981);
 const Color _kDanger = Color(0xFFEF4444);
 const Color _kWarning = Color(0xFFF59E0B);
-const Color _kInfo = Color(0xFF3B82F6);
+const Color _kInfo = Color(0xFF6366F1); // payment_approver: _indigo
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CURRENCY TEXT HELPER — identical to payment_approver.dart's _currencyText:
+// renders the ₹ symbol in a lighter grey with a space before the amount,
+// while the amount keeps whatever color/weight the caller passes in.
+// ─────────────────────────────────────────────────────────────────────────────
+Widget _currencyText(
+  String formatted,
+  TextStyle valueStyle, {
+  TextAlign? textAlign,
+  TextOverflow? overflow,
+}) {
+  final spaceIdx = formatted.indexOf(' ');
+  final symbol = spaceIdx == -1 ? '' : formatted.substring(0, spaceIdx);
+  final value = spaceIdx == -1 ? formatted : formatted.substring(spaceIdx + 1);
+  return Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: '$symbol ',
+          style: valueStyle.copyWith(color: _kSubtextLighter),
+        ),
+        TextSpan(text: value, style: valueStyle),
+      ],
+    ),
+    textAlign: textAlign,
+    overflow: overflow,
+  );
+}
+
+// Same Indian-comma currency formatting as payment_approver.dart's
+// _formatIndianCurrency, e.g. 1234.5 -> "₹ 1,234.50".
+String _formatIndianCurrency(double amount) {
+  final formatted = amount.toStringAsFixed(2);
+  final parts = formatted.split('.');
+  final integerPart = parts[0];
+  final decimalPart = parts.length > 1 ? '.${parts[1]}' : '';
+  final length = integerPart.length;
+  if (length <= 3) return '₹ $integerPart$decimalPart';
+  final lastThree = integerPart.substring(length - 3);
+  final remaining = integerPart.substring(0, length - 3);
+  final remainingWithCommas = remaining.replaceAllMapped(
+    RegExp(r'(\d{1,2})(?=(\d{2})+(?!\d))'),
+    (match) => '${match[1]},',
+  );
+  return '₹ $remainingWithCommas,$lastThree$decimalPart';
+}
+
+// Formats the API's "dd/MM/yyyy hh:mm:ss a" timestamp (e.g.
+// "19/09/2026 01:19:50 PM", as returned by created_at) into
+// "19 Sep 2026, 1:19 PM". Falls back to the raw text if it doesn't parse.
+String _formatDdMmYyyy(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return trimmed;
+  final match = RegExp(
+    r'^(\d{1,2})/(\d{1,2})/(\d{4})\s+(\d{1,2}):(\d{2}):(\d{2})\s*(AM|PM)$',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  if (match == null) return trimmed;
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final day = int.parse(match.group(1)!);
+  final month = int.parse(match.group(2)!);
+  final year = match.group(3)!;
+  final hour = match.group(4)!;
+  final minute = match.group(5)!;
+  final ampm = match.group(7)!.toUpperCase();
+  if (month < 1 || month > 12) return trimmed;
+  return '$day ${months[month - 1]} $year, $hour:$minute $ampm';
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA MODELS
 // ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DISPLAY QUANTITY HELPERS
+//   Non Milk (grocery): packed_qty × qs_qty   (before packing → requested_qty × qs_qty)
+//   Milk / Sample     : qty × qs_qty, shown with qs_unit
+// Qty rule: unit "Count" -> whole number (no decimals);
+// any other unit -> rounded to 3 decimals (1.5 -> "1.500", 0.2506 -> "0.251");
+// no unit -> rounded to 3 decimals with trailing zeros dropped (old behaviour).
+// ─────────────────────────────────────────────────────────────────────────────
+String _fmtDisplayQty(double n, [String unit = '']) {
+  final u = unit.trim();
+  if (u.toLowerCase() == 'count') return n.toStringAsFixed(0);
+  var s = n.toStringAsFixed(3);
+  if (u.isEmpty && s.contains('.')) {
+    s = s.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  }
+  return s;
+}
+
+extension ChangeLogItemQty on ChangeLogItem {
+  double get _qsFactor {
+    final q = double.tryParse(qsQty) ?? 0;
+    return q > 0 ? q : 1;
+  }
+
+  /// Non Milk: packed_qty × qs_qty. Falls back to requested_qty until the
+  /// item has been packed so unpacked rows don't show "0".
+  String get groceryDisplayQty {
+    final packed = double.tryParse(packedQty) ?? 0;
+    final base =
+        packed > 0
+            ? packed
+            : (double.tryParse(requestedQty.isNotEmpty ? requestedQty : qty) ??
+                0);
+    return _fmtDisplayQty(
+      base * _qsFactor,
+      qsUnit.isNotEmpty ? qsUnit : unitName,
+    );
+  }
+
+  /// Milk / Sample: qty × qs_qty (e.g. 1 packet × 0.5 = 0.5 Ltr).
+  String get milkDisplayQty {
+    final base = double.tryParse(qty.isNotEmpty ? qty : requestedQty) ?? 0;
+    return _fmtDisplayQty(base * _qsFactor, qsUnit.isNotEmpty ? qsUnit : 'Ltr');
+  }
+
+  /// "0.5 Ltr" — quantity plus qs_unit. Some responses (e.g. the Pending
+  /// list) come back with qs_unit empty; milk/sample quantities are always
+  /// litres (the packet badges are ¼/½/1 Ltr), so fall back to "Ltr".
+  String get milkDisplayLabel =>
+      '$milkDisplayQty ${qsUnit.isNotEmpty ? qsUnit : 'Ltr'}'.trim();
+}
 
 class ChangeLogItem {
   final String changeLogId;
@@ -44,6 +185,7 @@ class ChangeLogItem {
   final String packedQty;
   final String price;
   final String qty;
+  final double totalAmount;
   final String packetQuarter;
   final String packetHalf;
   final String packetFull;
@@ -61,6 +203,7 @@ class ChangeLogItem {
   final String modifyDate;
   final String modifyNoon;
   final String createdAt;
+  final String slot;
   final bool amountReceivedPackage;
   final bool eligibleForApproval;
 
@@ -83,6 +226,7 @@ class ChangeLogItem {
     required this.packedQty,
     required this.price,
     required this.qty,
+    this.totalAmount = 0,
     required this.packetQuarter,
     required this.packetHalf,
     required this.packetFull,
@@ -100,6 +244,7 @@ class ChangeLogItem {
     required this.modifyDate,
     required this.modifyNoon,
     required this.createdAt,
+    this.slot = '',
     this.amountReceivedPackage = false,
     this.eligibleForApproval = false,
   });
@@ -126,6 +271,9 @@ class ChangeLogItem {
     packedQty: j['packed_qty']?.toString() ?? '0',
     price: j['price']?.toString() ?? '0',
     qty: j['qty']?.toString() ?? '0',
+    // total_amount comes straight from the backend — don't recompute
+    // price × qty client-side.
+    totalAmount: double.tryParse(j['total_amount']?.toString() ?? '') ?? 0,
     packetQuarter: j['packet_quarter']?.toString() ?? '0',
     packetHalf: j['packet_half']?.toString() ?? '0',
     packetFull: j['packet_full']?.toString() ?? '0',
@@ -143,6 +291,7 @@ class ChangeLogItem {
     modifyDate: j['modify_date']?.toString() ?? '',
     modifyNoon: j['modify_noon']?.toString() ?? '',
     createdAt: j['created_at']?.toString() ?? '',
+    slot: j['slot']?.toString() ?? '',
     amountReceivedPackage: j['amount_received_package'] == true,
     eligibleForApproval: eligibleForApproval,
   );
@@ -155,12 +304,24 @@ class ChangeLogGroup {
   final List<ChangeLogItem> items;
   final double? totalOrderValue;
 
+  // Order-level payment info (payment_status / partial payment amounts)
+  final String paymentStatus; // 'paid' | 'partially_paid' | 'unpaid'
+  final String paymentStatusLabel; // e.g. 'Partially Paid'
+  final bool isPartialPayment;
+  final double amountPaid;
+  final double balanceAmount;
+
   const ChangeLogGroup({
     required this.guoruId,
     required this.userName,
     required this.userId,
     required this.items,
     this.totalOrderValue,
+    this.paymentStatus = '',
+    this.paymentStatusLabel = '',
+    this.isPartialPayment = false,
+    this.amountPaid = 0,
+    this.balanceAmount = 0,
   });
 }
 
@@ -202,6 +363,11 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
 
   // Approval-status quick filter: all | approved | pending
   String _approvalStatus = 'pending';
+  // Last-known record count per status — like payment_approver's status
+  // counters, so all three summary cards keep showing a number (not just
+  // whichever filter is currently active) once that filter has been loaded
+  // at least once this session.
+  final Map<String, int> _statusCounts = {};
 
   // Pagination
   int _currentPage = 1;
@@ -215,6 +381,13 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   bool _loaded = false;
   bool _refreshing =
       false; // true when silently refreshing after approve/cancel
+  // Which tab (0 Milk / 1 Grocery / 2 Sample) _rawChangeLogList belongs to.
+  // Pages of any other tab show a loader instead of this list, so the
+  // previous tab's data is never flashed while the new tab is loading.
+  int _dataTabIndex = 1; // matches TabController initialIndex
+  // Incremented per request so a slow, stale response (e.g. from the tab the
+  // user just left) can never overwrite the current tab's data.
+  int _requestSeq = 0;
   String? _error;
 
   // Scroll controllers — one per tab, so position is preserved on silent refresh
@@ -278,6 +451,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
 
   @override
   void dispose() {
+    _removeToast();
     _tabController.removeListener(_onTabIndexChanged);
     _tabController.dispose();
     _outerTabController.dispose();
@@ -297,8 +471,10 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   }
 
   // ── Slots (dropdown replacing the old AM/PM toggle) ────────────────────────
-  // Mirrors PackingScreen._loadSlots exactly: get_slots → auto-pick the slot
-  // that "now" falls into → then load the change-log list.
+  // Matches payment_approver's default view: loads every slot into the
+  // dropdown but leaves the filter on "All Slots" (_selectedSlotId stays ''),
+  // with the Pending quick-filter selected by default (see _approvalStatus
+  // above), instead of auto-picking whichever slot "now" falls into.
   Future<void> _loadSlots() async {
     if (!mounted) return;
     setState(() => _slotsLoading = true);
@@ -315,7 +491,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
       if (mounted) {
         setState(() {
           _slots = slots;
-          _selectedSlotId = _resolveCurrentSlotId(slots);
+          // Default stays "All Slots" — _selectedSlotId is already ''.
           _slotsLoading = false;
         });
       }
@@ -326,39 +502,12 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
     _loadChangeLog();
   }
 
-  /// Picks the slot that "now" falls inside; if now is between slots, picks
-  /// the most recently started one; if before every slot, picks the earliest.
-  String _resolveCurrentSlotId(List<Slot> slots) {
-    if (slots.isEmpty) return '';
-    final now = DateTime.now();
-    final nowMinutes = now.hour * 60 + now.minute;
-
-    for (final s in slots) {
-      if (nowMinutes >= s.startMinutes && nowMinutes < s.endMinutes) {
-        return s.slotId;
-      }
-    }
-
-    Slot? mostRecentlyStarted;
-    for (final s in slots) {
-      if (s.startMinutes <= nowMinutes) {
-        if (mostRecentlyStarted == null ||
-            s.startMinutes > mostRecentlyStarted.startMinutes) {
-          mostRecentlyStarted = s;
-        }
-      }
-    }
-    if (mostRecentlyStarted != null) return mostRecentlyStarted.slotId;
-
-    final sorted = [...slots]
-      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
-    return sorted.first.slotId;
-  }
-
   // ── API 1: get_change_log_approver_history ────────────────────────────────
   // vcon: { change_log_date, slot_id, approval_status, page, per_page }
   Future<void> _loadChangeLog({int? page, bool silent = false}) async {
     final targetPage = page ?? _currentPage;
+    final reqSeq = ++_requestSeq;
+    final reqTab = _tabController.index;
     if (silent) {
       // Silent refresh after approve/cancel — keep list visible, no spinner
       setState(() {
@@ -390,6 +539,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
         vcon: vcon,
         requireAuth: true,
       );
+      if (!mounted || reqSeq != _requestSeq) return; // stale response
       final content = data['content'] as Map<String, dynamic>? ?? {};
 
       if (content['error'] == true) {
@@ -418,11 +568,21 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
         _totalPages = totalPages;
         _totalRecords = totalRecords;
         _currentPage = currentPage;
+        _statusCounts[_approvalStatus] = totalRecords;
+        _dataTabIndex = reqTab;
         _loading = false;
         _refreshing = false;
         _loaded = true;
       });
+      // The API only ever returns total_records for whichever
+      // approval_status was requested, so the other two summary chips
+      // (e.g. "Total"/"Approved" while viewing "Pending") were left
+      // showing a stale/zero count until the user tapped them directly.
+      // Refresh them in the background here so all three chips always
+      // reflect the current date/slot/category/search filters.
+      _refreshOtherStatusCounts();
     } catch (e) {
+      if (!mounted || reqSeq != _requestSeq) return; // stale response
       final msg = e.toString().toLowerCase();
       if (msg.contains('no record') ||
           msg.contains('not found') ||
@@ -432,6 +592,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
           _rawChangeLogList = [];
           _totalPages = 1;
           _totalRecords = 0;
+          _dataTabIndex = reqTab;
           _loading = false;
           _refreshing = false;
           _loaded = true;
@@ -443,6 +604,69 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
         _loading = false;
         _refreshing = false;
       });
+    }
+  }
+
+  // ── Keeps the two non-active summary chips accurate ─────────────────────────
+  // Fired after every successful _loadChangeLog so "Total" / "Pending" /
+  // "Approved" all show real, current numbers instead of only whichever one
+  // is currently selected.
+  Future<void> _refreshOtherStatusCounts() async {
+    final others = [
+      'all',
+      'pending',
+      'approved',
+    ].where((s) => s != _approvalStatus);
+    for (final status in others) {
+      // Fire-and-forget; each call updates its own entry in _statusCounts
+      // independently and silently, so one slow/failed request never
+      // blocks or corrupts the others.
+      unawaited(_fetchStatusCount(status));
+    }
+  }
+
+  Future<void> _fetchStatusCount(String status) async {
+    try {
+      final vcon = <String, dynamic>{
+        'change_log_date': _formatDate(_selectedDate),
+        'approval_status': status,
+        'page': 1,
+        // We only need pagination.total_records here, not the actual
+        // list, so keep this lightweight.
+        'per_page': 1,
+        'category_type': _currentCategoryType,
+      };
+      if (_selectedSlotId.isNotEmpty) vcon['slot_id'] = _selectedSlotId;
+      final search = _searchCtrl.text.trim();
+      if (search.isNotEmpty) vcon['search'] = search;
+
+      final data = await _api.callApi(
+        requestTag: 'get_change_log_approver_history',
+        vcon: vcon,
+        requireAuth: true,
+      );
+      final content = data['content'] as Map<String, dynamic>? ?? {};
+      if (content['error'] == true) return;
+
+      final pag = content['pagination'] as Map<String, dynamic>? ?? {};
+      final totalRecords =
+          int.tryParse(pag['total_records']?.toString() ?? '0') ?? 0;
+
+      // Guard against a stale response landing after the user has since
+      // switched date/slot/category/search — only trust it if the filter
+      // context hasn't changed underneath us.
+      if (!mounted) return;
+      if (_formatDate(_selectedDate) != vcon['change_log_date'] ||
+          _currentCategoryType != vcon['category_type'] ||
+          _selectedSlotId != (vcon['slot_id'] ?? '') ||
+          _searchCtrl.text.trim() != (vcon['search'] ?? '')) {
+        return;
+      }
+      setState(() => _statusCounts[status] = totalRecords);
+    } catch (_) {
+      // Best-effort only — leave the previous count in place on failure
+      // rather than blanking it out or surfacing an error for a
+      // background refresh.
     }
   }
 
@@ -478,7 +702,9 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
 
   // ── API 2: update_change_log_approver (Approve) ───────────────────────────
   // Matches PHP exactly — full vcon as PHP's approveChangeLog()
-  Future<void> _approve(
+  // Returns true ONLY when the server approved the item, so callers (e.g. the
+  // image popup) can decide whether to close / advance after the success toast.
+  Future<bool> _approve(
     ChangeLogItem item, {
     bool isSample = false,
     bool isMilk = false,
@@ -490,12 +716,26 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
         isMilk: isMilk,
         isSample: isSample,
       );
-      if (!confirm) return;
+      if (!confirm) return false;
     }
 
     setState(() => _loading = true);
 
     try {
+      // 'hyviun' | 'velon' — picks the brand of the "Packing Approved" email.
+      // A failure here must never block approval, so fall back to '' (server -> hyviun).
+      var businessType = '';
+      try {
+        final profile = await _api.getEmployeeProfile();
+        businessType = (profile['current_business_type'] ?? '').toString();
+        debugPrint(
+          '[PackingApproval] profile keys=${profile.keys.toList()} '
+          'current_business_type="$businessType"',
+        );
+      } catch (e) {
+        debugPrint('[PackingApproval] getEmployeeProfile failed: $e');
+      }
+
       final content = await _api.updateChangeLogApprover(
         vcon: {
           'change_log_id': item.changeLogId,
@@ -522,10 +762,12 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
           'referral_id': item.referralId,
           'referral_from':
               item.referralFrom.isNotEmpty ? item.referralFrom : 'spu',
-          'status': 'Start',
+          // Milk keeps its own status (e.g. "Skip"); others go to "Start".
+          'status': (isMilk && item.status.isNotEmpty) ? item.status : 'Start',
           'is_approved': '1',
           'approved_staff_id': _employeeId,
           'approved_staff_name': _employeeName,
+          'business_type': businessType,
           'canceled': '0',
           'canceled_by_role': '',
           'canceled_by_id': '',
@@ -541,13 +783,16 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
           content['message']?.toString() ?? 'Approval failed',
           _kDanger,
         );
+        return false;
       } else {
-        _showSnack('Product approved successfully', _kSuccess);
+        _showSnack('Packing approved successfully', _kSuccess);
         _loadChangeLog(silent: true);
+        return true;
       }
     } catch (e) {
       setState(() => _loading = false);
       _showSnack(e.toString().replaceFirst('Exception: ', ''), _kDanger);
+      return false;
     }
   }
 
@@ -594,7 +839,120 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   }
 
   // ── Dialog: Edit milk item ────────────────────────────────────────────────
+  // ── API: edit_package_order (Skip a package delivery) ────────────────────
+  // Request vcon: { changelog_id, status: "Skip" }. The backend reschedules
+  // the delivery to the next day and extends the package end date.
+  Future<bool> _skipPackageOrder(ChangeLogItem item) async {
+    try {
+      final data = await _api.callApi(
+        requestTag: 'edit_package_order',
+        vcon: {'changelog_id': item.changeLogId, 'status': 'Skip'},
+        requireAuth: true,
+      );
+      final content = data['content'] as Map<String, dynamic>? ?? {};
+      if (content['error'] == true) {
+        _showSnack(content['message']?.toString() ?? 'Skip failed', _kDanger);
+        return false;
+      }
+      _showSnack(
+        content['message']?.toString() ?? 'Delivery skipped',
+        _kSuccess,
+      );
+      _loadChangeLog(silent: true);
+      return true;
+    } catch (e) {
+      _showSnack(e.toString().replaceFirst('Exception: ', ''), _kDanger);
+      return false;
+    }
+  }
+
+  // ── Dialog: Package product -> small popup with only a Skip button ───────
+  Future<void> _showPackageSkipDialog(ChangeLogItem item) async {
+    bool skipping = false;
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            return Dialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              backgroundColor: _kWhite,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Skipping will move this delivery to the next day and extend the package end date.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _kInk,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed:
+                            skipping
+                                ? null
+                                : () async {
+                                  setDlgState(() => skipping = true);
+                                  final ok = await _skipPackageOrder(item);
+                                  if (ok && ctx.mounted) {
+                                    Navigator.pop(ctx);
+                                  } else if (ctx.mounted) {
+                                    setDlgState(() => skipping = false);
+                                  }
+                                },
+                        icon:
+                            skipping
+                                ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: _kWhite,
+                                  ),
+                                )
+                                : const Icon(Icons.skip_next_rounded, size: 16),
+                        label: Text(skipping ? 'Skipping…' : 'Skip'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _kWarning,
+                          foregroundColor: _kWhite,
+                          disabledBackgroundColor: _kWarning.withOpacity(0.6),
+                          disabledForegroundColor: _kWhite,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _showMilkEditSheet(ChangeLogItem item) async {
+    // Package products can't have their quantity edited — they get a small
+    // popup with a Skip option instead.
+    if (item.type.toLowerCase().contains('package')) {
+      await _showPackageSkipDialog(item);
+      return;
+    }
     // Use double values for steppers; qty is derived and readonly.
     double packetQ = double.tryParse(item.packetQuarter) ?? 0;
     double packetH = double.tryParse(item.packetHalf) ?? 0;
@@ -714,7 +1072,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                _fmtVal(computedQty),
+                                computedQty.toStringAsFixed(3),
                                 style: const TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w800,
@@ -900,9 +1258,23 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
           userName: rawItems.first.userName,
           userId: rawItems.first.userId,
           items: rawItems,
+          // The API returns this per group as "order_value" (not
+          // "total_order_value" — that key is only the page-wide grand
+          // total at the content root). Use it straight from the backend
+          // rather than recomputing it from items client-side.
           totalOrderValue: double.tryParse(
-            raw['total_order_value']?.toString() ?? '',
+            raw['order_value']?.toString() ?? '',
           ),
+          paymentStatus: raw['payment_status']?.toString() ?? '',
+          paymentStatusLabel: raw['payment_status_label']?.toString() ?? '',
+          isPartialPayment:
+              raw['is_partial_payment'] == true ||
+              raw['is_partial_payment']?.toString() == '1' ||
+              raw['is_partial_payment']?.toString().toLowerCase() == 'true',
+          amountPaid:
+              double.tryParse(raw['amount_paid']?.toString() ?? '') ?? 0,
+          balanceAmount:
+              double.tryParse(raw['balance_amount']?.toString() ?? '') ?? 0,
         ),
       );
     }
@@ -932,8 +1304,13 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   /// This does NOT depend on eligible_for_approval — the Approve/Cancel row
   /// stays visible either way; eligibility only gates whether the Approve
   /// button itself is enabled (see _ItemCard's Grocery-tab button below).
+  /// "Combo" (the parent combo line) never needs its own approval — its
+  /// price/value is already carried by the combo's sub (Combo_Product)
+  /// items, so it's excluded here even though it still shows in the list.
   bool _canApprove(ChangeLogItem item) =>
-      item.status == 'Start' && item.isApproved == '0';
+      item.status == 'Start' &&
+      item.isApproved == '0' &&
+      item.type.toLowerCase() != 'combo';
 
   bool _hasPackingInfo(ChangeLogItem item) =>
       item.packedStaffId.isNotEmpty && item.packedStaffName.isNotEmpty;
@@ -952,10 +1329,8 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
     final packetH = int.tryParse(item.packetHalf) ?? 0;
     final packetF = int.tryParse(item.packetFull) ?? 0;
     final totalQty = (packetQ * 0.25) + (packetH * 0.5) + (packetF * 1.0);
-    final totalQtyStr =
-        totalQty == totalQty.truncateToDouble()
-            ? totalQty.toInt().toString()
-            : totalQty.toStringAsFixed(2);
+    // Milk / Sample total is in litres -> always 3 decimals.
+    final totalQtyStr = totalQty.toStringAsFixed(3);
 
     final requestedQtyStr = () {
       final n =
@@ -963,9 +1338,10 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
             item.requestedQty.isNotEmpty ? item.requestedQty : item.qty,
           ) ??
           0;
-      return n == n.truncateToDouble()
-          ? n.toInt().toString()
-          : n.toStringAsFixed(2);
+      return _fmtDisplayQty(
+        n,
+        item.qsUnit.isNotEmpty ? item.qsUnit : item.unitName,
+      );
     }();
 
     final result = await showDialog<bool>(
@@ -1252,25 +1628,33 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
     return result ?? false;
   }
 
+  // Toast is inserted into the ROOT overlay, so it renders above any open
+  // modal (review sheet / viewer / dialog) at the top of the screen and keeps
+  // showing after that modal closes. It never covers the bottom buttons.
+  OverlayEntry? _toastEntry;
+  Timer? _toastTimer;
+
   void _showSnack(String msg, Color color) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            msg,
-            style: const TextStyle(fontWeight: FontWeight.w600, color: _kWhite),
-          ),
-          backgroundColor: color,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+    _removeToast();
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final entry = OverlayEntry(
+      builder:
+          (ctx) =>
+              _TopToast(message: msg, color: color, onDismiss: _removeToast),
+    );
+    _toastEntry = entry;
+    overlay.insert(entry);
+    _toastTimer = Timer(const Duration(seconds: 2), () {
+      if (identical(_toastEntry, entry)) _removeToast();
+    });
+  }
+
+  void _removeToast() {
+    _toastTimer?.cancel();
+    _toastTimer = null;
+    _toastEntry?.remove();
+    _toastEntry = null;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1281,13 +1665,22 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: _buildAppBar(),
-      body: TabBarView(
-        controller: _outerTabController,
-        children: [
-          _buildAllOrdersTab(),
-          const StageOrdersTab(stageName: 'Packing Approval'),
-        ],
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildAppBar(),
+            Expanded(
+              child: TabBarView(
+                controller: _outerTabController,
+                children: [
+                  _buildAllOrdersTab(),
+                  const StageOrdersTab(stageName: 'Packing Approval'),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1303,96 +1696,126 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
     );
   }
 
-  AppBar _buildAppBar() {
+  // ── Header: back arrow → gradient icon tile → title → actions, with the
+  // tab bar underneath. Same layout as PreOrdersListScreen's shared AppBar.
+  Widget _buildAppBar() {
     final onAllOrdersTab = _outerTabController.index == 0;
 
-    return AppBar(
-      backgroundColor: _kWhite,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      leading: IconButton(
-        icon: const Icon(Icons.arrow_back_rounded, color: _kInk),
-        onPressed: () => Navigator.pop(context),
-      ),
-      title: const Text(
-        'Packing Approval',
-        style: TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
-          color: _kInk,
-          letterSpacing: -0.3,
-        ),
-      ),
-      actions: [
-        // ── Pagination (All Orders tab only) ──
-        if (onAllOrdersTab && _loaded && _totalPages > 1) ...[
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32),
-            icon: Icon(
-              Icons.chevron_left_rounded,
-              size: 28,
-              color: _currentPage > 1 ? _kPrimary : _kSubtext,
-            ),
-            onPressed:
-                _currentPage > 1 && !_loading
-                    ? () => _loadChangeLog(page: _currentPage - 1)
-                    : null,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          decoration: const BoxDecoration(
+            color: _kWhite,
+            border: Border(bottom: BorderSide(color: _kBorder)),
           ),
-          Text(
-            '$_currentPage/$_totalPages',
-            style: const TextStyle(
+          child: Row(
+            children: [
+              IconButton(
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: _kInk,
+                  size: 24,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  Navigator.pop(context);
+                },
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [_kPrimary, _kPrimaryDeep],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.fact_check_rounded,
+                  size: 18,
+                  color: _kWhite,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Packing Approval',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: _kInk,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ),
+              // ── Pagination (All Orders tab only) ──
+              if (onAllOrdersTab && _loaded && _totalPages > 1) ...[
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32),
+                  icon: Icon(
+                    Icons.chevron_left_rounded,
+                    size: 28,
+                    color: _currentPage > 1 ? _kPrimary : _kSubtext,
+                  ),
+                  onPressed:
+                      _currentPage > 1 && !_loading
+                          ? () => _loadChangeLog(page: _currentPage - 1)
+                          : null,
+                ),
+                Text(
+                  '$_currentPage/$_totalPages',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _kInk,
+                  ),
+                ),
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32),
+                  icon: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 28,
+                    color: _currentPage < _totalPages ? _kPrimary : _kSubtext,
+                  ),
+                  onPressed:
+                      _currentPage < _totalPages && !_loading
+                          ? () => _loadChangeLog(page: _currentPage + 1)
+                          : null,
+                ),
+              ],
+            ],
+          ),
+        ),
+        Container(
+          color: _kWhite,
+          child: TabBar(
+            controller: _outerTabController,
+            labelColor: _kPrimary,
+            unselectedLabelColor: _kSubtext,
+            indicatorColor: _kPrimary,
+            indicatorWeight: 2.5,
+            labelStyle: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: _kInk,
             ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+            tabs: const [Tab(text: 'All Orders'), Tab(text: 'Approved Orders')],
           ),
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32),
-            icon: Icon(
-              Icons.chevron_right_rounded,
-              size: 28,
-              color: _currentPage < _totalPages ? _kPrimary : _kSubtext,
-            ),
-            onPressed:
-                _currentPage < _totalPages && !_loading
-                    ? () => _loadChangeLog(page: _currentPage + 1)
-                    : null,
-          ),
-          const SizedBox(width: 4),
-        ],
-      ],
-      bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(45),
-        child: Column(
-          children: [
-            Container(
-              color: _kWhite,
-              child: TabBar(
-                controller: _outerTabController,
-                labelColor: _kPrimary,
-                unselectedLabelColor: _kSubtext,
-                indicatorColor: _kPrimary,
-                indicatorWeight: 3,
-                labelStyle: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-                unselectedLabelStyle: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-                tabs: const [
-                  Tab(text: 'All Orders'),
-                  Tab(text: 'Approved Orders'),
-                ],
-              ),
-            ),
-            Container(height: 1, color: _kBorder),
-          ],
         ),
-      ),
+      ],
     );
   }
 
@@ -1474,27 +1897,34 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
                             ),
                           ),
                         ),
-                        // → next day
+                        // → next day (disabled once today is reached, same
+                        // as the date picker's lastDate)
                         GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _selectedDate = _selectedDate.add(
-                                const Duration(days: 1),
-                              );
-                              _currentPage = 1;
-                            });
-                            _loadChangeLog();
-                          },
+                          onTap:
+                              _canGoNextDay
+                                  ? () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _selectedDate = _selectedDate.add(
+                                        const Duration(days: 1),
+                                      );
+                                      _currentPage = 1;
+                                    });
+                                    _loadChangeLog();
+                                  }
+                                  : null,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 10,
                             ),
-                            child: const Icon(
+                            child: Icon(
                               Icons.chevron_right_rounded,
                               size: 20,
-                              color: _kPrimary,
+                              color:
+                                  _canGoNextDay
+                                      ? _kPrimary
+                                      : _kPrimary.withOpacity(0.3),
                             ),
                           ),
                         ),
@@ -1715,20 +2145,21 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
                     : const SizedBox(width: double.infinity, height: 0),
           ),
           const SizedBox(height: 8),
-          // ── Row 3: Approval-status quick filter — equal-width rectangle
-          // cards filling the row ────────────────────────────────────────
+          // ── Row 3: Summary cards — colourful counter chips, styled like
+          // payment_approver.dart's status tabs (Total / Requested /
+          // Approved). Each keeps showing its last-known count even while
+          // another filter is active, instead of blanking out. ───────────
           Row(
             children: [
               Expanded(
                 child: _ApprovalStatusChip(
-                  label: 'All',
+                  label: 'Total',
                   value: 'all',
+                  icon: Icons.grid_view_rounded,
                   selected: _approvalStatus == 'all',
                   onTap: _onApprovalStatusChange,
-                  count:
-                      _approvalStatus == 'all' && _loaded
-                          ? _totalRecords
-                          : null,
+                  color: _kPrimary,
+                  count: _statusCounts['all'],
                 ),
               ),
               const SizedBox(width: 8),
@@ -1736,13 +2167,11 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
                 child: _ApprovalStatusChip(
                   label: 'Pending',
                   value: 'pending',
+                  icon: Icons.assignment_return_rounded,
                   selected: _approvalStatus == 'pending',
                   onTap: _onApprovalStatusChange,
                   color: _kWarning,
-                  count:
-                      _approvalStatus == 'pending' && _loaded
-                          ? _totalRecords
-                          : null,
+                  count: _statusCounts['pending'],
                 ),
               ),
               const SizedBox(width: 8),
@@ -1750,13 +2179,11 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
                 child: _ApprovalStatusChip(
                   label: 'Approved',
                   value: 'approved',
+                  icon: Icons.task_alt_rounded,
                   selected: _approvalStatus == 'approved',
                   onTap: _onApprovalStatusChange,
                   color: _kSuccess,
-                  count:
-                      _approvalStatus == 'approved' && _loaded
-                          ? _totalRecords
-                          : null,
+                  count: _statusCounts['approved'],
                 ),
               ),
             ],
@@ -1770,6 +2197,19 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
     if (_selectedSlotId.isEmpty) return 'All Slots';
     final match = _slots.where((s) => s.slotId == _selectedSlotId);
     return match.isNotEmpty ? match.first.slotName : 'All Slots';
+  }
+
+  // True only when the selected date is before today — mirrors the
+  // date picker's lastDate: DateTime.now() so the arrow can't reach future dates.
+  bool get _canGoNextDay {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final sel = DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+    );
+    return sel.isBefore(today);
   }
 
   Future<void> _pickDate() async {
@@ -1786,25 +2226,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   }
 
   Widget _buildTabBar() {
-    final selectedIndex = _tabController.index;
-    final count =
-        _loaded
-            ? _countItems(tab: ['milk', 'grocery', 'sampleMilk'][selectedIndex])
-            : 0;
-
-    Widget tabLabel(String label, int index) {
-      final isSelected = selectedIndex == index;
-      return Tab(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(label),
-            if (isSelected) ...[const SizedBox(width: 6), _CountBadge(count)],
-          ],
-        ),
-      );
-    }
+    Widget tabLabel(String label) => Tab(text: label);
 
     return Container(
       color: _kWhite,
@@ -1814,13 +2236,14 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
         labelColor: _kPrimary,
         unselectedLabelColor: _kSubtext,
         indicatorColor: _kPrimary,
+        indicatorWeight: 2.5,
         isScrollable: false,
         labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-        tabs: [
-          tabLabel('Milk', 0),
-          tabLabel('Grocery', 1),
-          tabLabel('Sample', 2),
-        ],
+        unselectedLabelStyle: const TextStyle(
+          fontWeight: FontWeight.w500,
+          fontSize: 13,
+        ),
+        tabs: [tabLabel('Milk'), tabLabel('Grocery'), tabLabel('Sample')],
       ),
     );
   }
@@ -1866,6 +2289,18 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
   }
 
   Widget _buildGroupList({required String tab}) {
+    // The loaded list belongs to one tab only. Any other tab's page shows a
+    // loader (or the error) instead of the previous tab's stale data.
+    final pageIndex =
+        tab == 'milk'
+            ? 0
+            : tab == 'grocery'
+            ? 1
+            : 2;
+    if (pageIndex != _dataTabIndex) {
+      if (_error != null && !_loading) return _buildErrorState();
+      return const Center(child: CircularProgressIndicator(color: _kPrimary));
+    }
     final groups = _buildGroups(tab: tab);
     if (groups.isEmpty) {
       return Center(
@@ -1982,7 +2417,7 @@ class _ChangeLogApprovalScreenState extends State<ChangeLogApprovalScreen>
 class _GroupCard extends StatelessWidget {
   final ChangeLogGroup group;
   final int serialNo;
-  final Future<void> Function(
+  final Future<bool> Function(
     ChangeLogItem, {
     bool isSample,
     bool isMilk,
@@ -2010,17 +2445,40 @@ class _GroupCard extends StatelessWidget {
     this.isMilkTab = false,
   });
 
-  static String _currency(double v) => '₹${v.toStringAsFixed(2)}';
+  // Corner badge showing the item count — matches payment_approver.dart's
+  // _PaymentUserCard._itemsBadge exactly (icon + soft-accent pill).
+  Widget _groupItemsBadge(int itemCount) {
+    final label = itemCount == 1 ? '1 item' : '$itemCount items';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: _kPrimarySoft,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.inventory_2_outlined, size: 13, color: _kPrimary),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: _kPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   String get _shortUserId =>
       group.userId.length > 5 ? group.userId.substring(5) : group.userId;
 
   double get _groupTotal =>
       group.totalOrderValue ??
-      group.items.fold<double>(
-        0,
-        (sum, it) => sum + (double.tryParse(it.price) ?? 0),
-      );
+      group.items.fold<double>(0, (sum, it) => sum + it.totalAmount);
 
   // Aggregate pill for the whole group — mirrors order_return's per-order
   // _StatusPill, but rolled up across every item in the group.
@@ -2044,6 +2502,43 @@ class _GroupCard extends StatelessWidget {
     }
   }
 
+  // Same icon set as payment_approver.dart's _paymentStatusMeta.
+  IconData get _groupStatusIcon {
+    switch (_groupStatusLabel) {
+      case 'Canceled':
+        return Icons.cancel_rounded;
+      case 'Approved':
+        return Icons.task_alt_rounded;
+      case 'Pending':
+        return Icons.hourglass_empty_rounded;
+      default:
+        return Icons.info_outline_rounded;
+    }
+  }
+
+  // Exact match to payment_approver.dart's _PaymentStatusPill: label text
+  // then a small icon, both in the status color.
+  Widget get _groupStatusPill => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        _groupStatusLabel,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+          color: _groupStatusColor,
+        ),
+      ),
+      const SizedBox(width: 4),
+      Icon(_groupStatusIcon, size: 15, color: _groupStatusColor),
+    ],
+  );
+
+  // First item's packed/created timestamp for the footer clock — matches
+  // payment_approver.dart's user.paymentReceivedAt usage.
+  String get _groupCreatedAt =>
+      group.items.isNotEmpty ? group.items.first.createdAt : '';
+
   @override
   Widget build(BuildContext context) {
     // Grocery tab gets the order_return-style card: compact item rows +
@@ -2054,10 +2549,107 @@ class _GroupCard extends StatelessWidget {
     return _buildMilkOrSampleCard(context);
   }
 
+  // ── Partial payment popup: order value / amount paid / balance ─────────
+  void _showPartialPaymentPopup(BuildContext context) {
+    Widget row(String label, double v, Color color) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: _kSubtext,
+              ),
+            ),
+          ),
+          _currencyText(
+            _formatIndianCurrency(v),
+            TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color),
+          ),
+        ],
+      ),
+    );
+
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => Dialog(
+            backgroundColor: _kWhite,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Partial Payment',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: _kInk,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => Navigator.pop(ctx),
+                          child: const Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: _kSubtext,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    if (group.totalOrderValue != null)
+                      row('Order value', group.totalOrderValue!, _kInk),
+                    row('Amount paid', group.amountPaid, _kSuccess),
+                    const Divider(height: 14, color: _kBorder),
+                    row(
+                      'Balance',
+                      group.balanceAmount,
+                      group.balanceAmount > 0 ? _kDanger : _kSuccess,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+    );
+  }
+
   // ── GROCERY TAB — order_return-style card ─────────────────────────────
   Widget _buildGroceryCard(BuildContext context) {
-    final isPaid =
-        group.items.isNotEmpty && group.items.first.amountReceivedPackage;
+    // Paid / Partially Paid / Unpaid come from the order's payment_status.
+    final ps = group.paymentStatus.toLowerCase();
+    final isPaid = ps == 'paid';
+    final isPartial =
+        !isPaid && (ps == 'partially_paid' || group.isPartialPayment);
+    final chipLabel =
+        isPaid
+            ? 'Paid'
+            : isPartial
+            ? (group.paymentStatusLabel.isNotEmpty
+                ? group.paymentStatusLabel
+                : 'Partially Paid')
+            : 'Unpaid';
+    final chipColor = isPaid ? _kPrimary : (isPartial ? _kWarning : _kDanger);
+    final chipBg = isPaid ? _kPrimarySoft : chipColor.withOpacity(0.1);
+    // The popup depends ONLY on the partial-payment flag — an order can be
+    // fully "Paid" now and still have been paid in parts (is_partial_payment
+    // true), so the status label must not hide the details.
+    final showPartialInfo = group.isPartialPayment || ps == 'partially_paid';
 
     return Material(
       color: _kWhite,
@@ -2082,144 +2674,107 @@ class _GroupCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Header: serial avatar, name + id, aggregate status pill ─
+              // ── Header: serial avatar, name/id, status pill, items badge —
+              // exact structure/order as payment_approver.dart's
+              // _PaymentUserCard header (avatar, then a 2-row column: row 1
+              // is name + status pill + items badge, row 2 is userId • guoruId).
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-                child: Column(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [_kPrimary, _kPrimary.withOpacity(0.7)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(9),
-                            boxShadow: [
-                              BoxShadow(
-                                color: _kPrimary.withOpacity(0.22),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: Center(
-                            child: Text(
-                              '$serialNo',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w800,
-                                color: _kWhite,
-                              ),
-                            ),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [_kPrimary, _kPrimaryDeep],
+                        ),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Center(
+                        child: Text(
+                          '$serialNo',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: _kWhite,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                group.userName.isNotEmpty
-                                    ? group.userName
-                                    : '—',
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: _kInk,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                group.userId.isNotEmpty ? _shortUserId : '—',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: _kSubtext,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _groupStatusLabel,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: _groupStatusColor,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                    const SizedBox(height: 10),
-                    // Guoru ID + "- Paid/Unpaid" (plain colored text, no badge)
-                    // on the left · item-count badge on the right.
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              const Icon(
-                                Icons.tag_rounded,
-                                size: 13,
-                                color: _kSubtext,
-                              ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: RichText(
+                              Expanded(
+                                child: Text(
+                                  group.userName.isNotEmpty
+                                      ? group.userName
+                                      : '—',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: _kInk,
+                                  ),
                                   overflow: TextOverflow.ellipsis,
-                                  text: TextSpan(
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: _kSubtext,
-                                    ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _groupStatusPill,
+                              const SizedBox(width: 8),
+                              _groupItemsBadge(group.items.length),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text.rich(
+                                  TextSpan(
                                     children: [
-                                      TextSpan(text: group.guoruId),
                                       TextSpan(
-                                        text: isPaid ? ' - Paid' : ' - Unpaid',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          color: isPaid ? _kSuccess : _kDanger,
+                                        text:
+                                            group.userId.isNotEmpty
+                                                ? _shortUserId
+                                                : '—',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: _kSubtext,
+                                          fontWeight: FontWeight.w500,
                                         ),
                                       ),
+                                      if (group.guoruId.isNotEmpty) ...[
+                                        const TextSpan(
+                                          text: '  •  ',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: _kSubtextLighter,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: group.guoruId,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: _kSubtext,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.visible,
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _kPrimary.withOpacity(0.10),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '${group.items.length} item${group.items.length == 1 ? '' : 's'}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: _kPrimary,
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -2241,28 +2796,95 @@ class _GroupCard extends StatelessWidget {
                 padding: EdgeInsets.symmetric(horizontal: 14),
                 child: Divider(height: 1, color: _kBorder),
               ),
-              // ── Footer: total across the group ───────────────────────────
+              // ── Footer: paid/unpaid chip, packed time, group total ───────
+              // Exact structure as payment_approver.dart's footer row.
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Total',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: _kSubtext,
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      // partial payment → tap the badge for paid / balance
+                      onTap:
+                          showPartialInfo
+                              ? () => _showPartialPaymentPopup(context)
+                              : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: chipBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              chipLabel,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: chipColor,
+                              ),
+                            ),
+                            if (showPartialInfo) ...[
+                              const SizedBox(width: 3),
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 12,
+                                color: chipColor,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
-                    Text(
-                      _currency(_groupTotal),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: _kInk,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child:
+                          _groupCreatedAt.isEmpty
+                              ? const SizedBox.shrink()
+                              : Row(
+                                children: [
+                                  const Icon(
+                                    Icons.schedule_rounded,
+                                    size: 13,
+                                    color: _kSubtext,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Flexible(
+                                    child: Text(
+                                      _formatDdMmYyyy(_groupCreatedAt),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: _kSubtext,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Total',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _kSubtext,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _currencyText(
+                      _formatIndianCurrency(_groupTotal),
+                      const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w900,
+                        color: _kPrimary,
                       ),
                     ),
                   ],
@@ -2277,9 +2899,14 @@ class _GroupCard extends StatelessWidget {
 
   void _openProductsSheet(BuildContext context, {required int initialIndex}) {
     HapticFeedback.lightImpact();
+    // The "Combo" parent line (as opposed to its "Combo_Product" sub-items)
+    // never needs its own photo/approval step, so it's left out of the
+    // image viewer entirely — it still shows normally in the item list.
+    final sheetItems =
+        group.items.where((it) => it.type.toLowerCase() != 'combo').toList();
     _openGroceryProductsSheet(
       context,
-      items: group.items,
+      items: sheetItems.isNotEmpty ? sheetItems : group.items,
       initialIndex: initialIndex,
       onApprove: onApprove,
       canApprove: canApprove,
@@ -2341,60 +2968,23 @@ class _GroupCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Items: single item → full-width card (unchanged).
-                // Multiple items in the same user/guoru group → horizontal
-                // swipeable row instead of stacking vertically.
-                if (group.items.length > 1)
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final cardWidth = constraints.maxWidth * 0.86;
-                      return SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        physics: const BouncingScrollPhysics(),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (int i = 0; i < group.items.length; i++)
-                              Padding(
-                                padding: EdgeInsets.only(
-                                  right: i == group.items.length - 1 ? 0 : 10,
-                                ),
-                                child: SizedBox(
-                                  width: cardWidth,
-                                  child: _ItemCard(
-                                    item: group.items[i],
-                                    onApprove: onApprove,
-                                    onUpdate: onUpdate,
-                                    statusText: statusText,
-                                    statusColor: statusColor,
-                                    canApprove: canApprove,
-                                    hasPackingInfo: hasPackingInfo,
-                                    isSampleTab: isSampleTab,
-                                    isMilkTab: isMilkTab,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  )
-                else
-                  ...group.items
-                      .map(
-                        (item) => _ItemCard(
-                          item: item,
-                          onApprove: onApprove,
-                          onUpdate: onUpdate,
-                          statusText: statusText,
-                          statusColor: statusColor,
-                          canApprove: canApprove,
-                          hasPackingInfo: hasPackingInfo,
-                          isSampleTab: isSampleTab,
-                          isMilkTab: isMilkTab,
-                        ),
-                      )
-                      .toList(),
+                // All items (single or multiple) are stacked vertically,
+                // one card below the other — no horizontal swiping.
+                ...group.items
+                    .map(
+                      (item) => _ItemCard(
+                        item: item,
+                        onApprove: onApprove,
+                        onUpdate: onUpdate,
+                        statusText: statusText,
+                        statusColor: statusColor,
+                        canApprove: canApprove,
+                        hasPackingInfo: hasPackingInfo,
+                        isSampleTab: isSampleTab,
+                        isMilkTab: isMilkTab,
+                      ),
+                    )
+                    .toList(),
               ],
             ),
           ),
@@ -2472,69 +3062,70 @@ class _GroceryItemsListState extends State<_GroceryItemsList> {
     );
   }
 
+  // Exact row layout as payment_approver.dart's _PaymentItemRow: product
+  // name (truncates), qty + unit as plain grey text, then the ₹ order
+  // value right-aligned in a fixed-width column. No category shown.
   Widget _itemRow(BuildContext context, int index) {
     final item = widget.items[index];
-    final priceVal = double.tryParse(item.price) ?? 0;
-    final qtyVal =
-        double.tryParse(item.qty.isNotEmpty ? item.qty : item.requestedQty) ??
-        0;
-    final qtyStr =
-        qtyVal == qtyVal.roundToDouble()
-            ? qtyVal.toInt().toString()
-            : qtyVal.toStringAsFixed(2);
+    final qsQtyVal = double.tryParse(item.qsQty) ?? 0;
+    // Qty + unit shown next to the product name: prefer qs_qty/qs_unit,
+    // falling back to qty/requested_qty when qs_qty isn't populated —
+    // same precedence as payment_approver's _PaymentItemRow.
+    // Non Milk: packed_qty × qs_qty (see ChangeLogItemQty).
+    final unitValue = qsQtyVal > 0 ? item.qsUnit : '';
+    final qtyLabel = '${item.groceryDisplayQty} $unitValue'.trim();
+
+    // Order value comes straight from the backend (item.totalAmount, i.e.
+    // the API's total_amount) rather than being recomputed client-side.
+    final orderValue = item.totalAmount;
     final clr = widget.statusColor(item);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: _kPrimary.withOpacity(0.08),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              '${qtyStr}x',
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                color: _kPrimary,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
+          // Product name — truncates so qty and total stay visible/aligned.
           Expanded(
             child: Text(
-              item.productCategoryId != 'PCID_00001'
-                  ? '${item.productName} (${item.productCategoryName})'
-                  : item.productName,
+              item.productName.isNotEmpty ? item.productName : '—',
               style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
                 color: _kInk,
               ),
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           const SizedBox(width: 8),
+          // Qty + unit — grey, between the name and the total.
+          Text(
+            qtyLabel,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: _kSubtext,
+            ),
+            maxLines: 1,
+          ),
+          const SizedBox(width: 8),
           Container(
-            margin: const EdgeInsets.only(right: 6),
+            margin: const EdgeInsets.only(right: 2),
             width: 6,
             height: 6,
             decoration: BoxDecoration(color: clr, shape: BoxShape.circle),
           ),
-          SizedBox(
-            width: 58,
-            child: Text(
-              '₹${priceVal.toStringAsFixed(2)}',
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                fontSize: 12.5,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 62),
+            child: _currencyText(
+              _formatIndianCurrency(orderValue),
+              const TextStyle(
+                fontSize: 13,
                 fontWeight: FontWeight.w800,
                 color: _kInk,
               ),
+              textAlign: TextAlign.right,
             ),
           ),
         ],
@@ -2549,7 +3140,7 @@ class _GroceryItemsListState extends State<_GroceryItemsList> {
 
 class _ItemCard extends StatelessWidget {
   final ChangeLogItem item;
-  final Future<void> Function(
+  final Future<bool> Function(
     ChangeLogItem, {
     bool isSample,
     bool isMilk,
@@ -2580,7 +3171,15 @@ class _ItemCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final statusLabel = statusText(item);
     final statusClr = statusColor(item);
-    final showActions = canApprove(item);
+    // Milk items can be "Start" or "Skip" (skipped delivery) and still need
+    // approval, so milk uses its own check instead of the Start-only one.
+    final showActions =
+        isMilkTab
+            ? (item.isApproved == '0' &&
+                item.canceled != '1' &&
+                item.type.toLowerCase() != 'combo' &&
+                (item.status == 'Start' || item.status == 'Skip'))
+            : canApprove(item);
     final hasPacking = hasPackingInfo(item);
     final priceVal = double.tryParse(item.price) ?? 0;
     final hasImage = item.packedImageName.isNotEmpty;
@@ -2657,13 +3256,60 @@ class _ItemCard extends StatelessWidget {
                                   : isBuffalo
                                   ? Colors.orange
                                   : _kPrimary;
-                          return Text(
-                            'Qty: ${_fmt(item.qty)}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: qtyColor,
-                            ),
+                          // "05:00:00 AM" -> "05:00 AM" so the slot fits the card.
+                          final slotText = item.slot.replaceAllMapped(
+                            RegExp(r'(\d{1,2}:\d{2}):\d{2}'),
+                            (m) => m[1]!,
+                          );
+                          return Row(
+                            children: [
+                              Text(
+                                'Qty: ${item.milkDisplayLabel}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: qtyColor,
+                                ),
+                              ),
+                              if (slotText.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _kPrimarySoft,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.schedule_rounded,
+                                          size: 11,
+                                          color: _kPrimary,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Flexible(
+                                          child: Text(
+                                            slotText,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: _kPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           );
                         },
                       ),
@@ -2760,15 +3406,35 @@ class _ItemCard extends StatelessWidget {
                 }(),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    item.productCategoryId != 'PCID_00001'
-                        ? '${item.productName} (${item.productCategoryName})'
-                        : item.productName,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: _kInk,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.productCategoryId != 'PCID_00001'
+                            ? '${item.productName} (${item.productCategoryName})'
+                            : item.productName,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: _kInk,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      // Sample: qty × qs_qty with qs_unit, same as Milk.
+                      Text(
+                        'Qty: ${item.milkDisplayLabel}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color:
+                              item.qsProductId == 'QPID_00001'
+                                  ? Colors.green
+                                  : item.qsProductId == 'QPID_00002'
+                                  ? Colors.orange
+                                  : _kPrimary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Container(
@@ -2934,19 +3600,34 @@ class _ItemCard extends StatelessWidget {
                 Expanded(
                   child: _DetailCol(
                     label: 'Requested Qty',
-                    value: _fmt(item.requestedQty),
+                    value: _fmt(
+                      item.requestedQty,
+                      item.qsUnit.isNotEmpty ? item.qsUnit : item.unitName,
+                    ),
                   ),
                 ),
                 Expanded(
                   child: _DetailCol(
                     label: 'Packed Qty',
-                    value: _fmt(item.packedQty),
+                    value: _fmt(
+                      item.packedQty,
+                      item.qsUnit.isNotEmpty ? item.qsUnit : item.unitName,
+                    ),
                   ),
                 ),
                 Expanded(
                   child: _DetailCol(
                     label: 'Price',
-                    value: '₹${priceVal.toStringAsFixed(2)}',
+                    value: _formatIndianCurrency(priceVal),
+                    valueWidget: _currencyText(
+                      _formatIndianCurrency(priceVal),
+                      const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _kInk,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
               ],
@@ -3020,7 +3701,8 @@ class _ItemCard extends StatelessWidget {
               ),
             ),
           ] else if (isMilkTab) ...[
-            // Milk tab — Approve only (no cancel, no packing validation)
+            // Milk tab — Approve button lives on the card itself (no image
+            // viewer, no packing validation).
             if (showActions) ...[
               const SizedBox(height: 10),
               SizedBox(
@@ -3066,34 +3748,6 @@ class _ItemCard extends StatelessWidget {
     );
 
     if (isMilkTab) {
-      if (item.type.toLowerCase().contains('package')) {
-        // Package products are not editable — tapping the card shows a snack
-        return GestureDetector(
-          onTap: () {
-            ScaffoldMessenger.of(context)
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: const Text(
-                    'Package product — quantity cannot be edited',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: _kWhite,
-                    ),
-                  ),
-                  backgroundColor: _kSubtext,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-          },
-          child: cardContent,
-        );
-      }
       return GestureDetector(onTap: () => onUpdate(item), child: cardContent);
     }
     if (!isSampleTab) {
@@ -3116,24 +3770,41 @@ class _ItemCard extends StatelessWidget {
     return cardContent;
   }
 
-  static String _fmt(String val) {
+  // Same decimal handling as payment_approver.dart / the order tracking
+  // screen: whole numbers drop the decimal entirely, fractional values keep
+  // only their significant decimal digits (no trailing zeros). Applies to
+  // qty, qs_qty, requested_qty and packed_qty everywhere they're displayed.
+  static String _fmt(String val, [String unit = '']) {
     final n = double.tryParse(val) ?? 0;
-    return n.toStringAsFixed(2);
+    // Qty rule: Count -> whole number; other units -> 3 decimals.
+    if (unit.trim().isNotEmpty) return _fmtDisplayQty(n, unit);
+    if (n == n.roundToDouble()) return n.toInt().toString();
+    String s = n.toString();
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'0+$'), '');
+      s = s.replaceFirst(RegExp(r'\.$'), '');
+    }
+    return s;
   }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GROCERY PRODUCTS SHEET — opened by tapping the GROUP card (or any item row
-// inside it). Shows every product in the group as one swipeable page each
-// (image, name, qty/unit, its own Approve button) — a single modal for the
-// whole group instead of one modal per product.
+// GROCERY IMAGE VIEWER — opened by tapping the GROUP card (or any item row
+// inside it). Full-screen swipeable image viewer styled like
+// payment_approver.dart's _DeliveryImageViewerPage (black background,
+// PageView carousel, top name/counter pill, bottom details overlay).
+//
+// Key difference from Milk/Sample: here each page IS a separate approvable
+// product, so the Approve button is pinned on EVERY page/image — not just
+// the last one like payment_approver, and not kept outside the image the
+// way Milk/Sample keep theirs.
 // ─────────────────────────────────────────────────────────────────────────────
 
 void _openGroceryProductsSheet(
   BuildContext context, {
   required List<ChangeLogItem> items,
   required int initialIndex,
-  required Future<void> Function(
+  required Future<bool> Function(
     ChangeLogItem, {
     bool isSample,
     bool isMilk,
@@ -3145,28 +3816,26 @@ void _openGroceryProductsSheet(
   required String Function(ChangeLogItem) statusText,
   required Color Function(ChangeLogItem) statusColor,
 }) {
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    useRootNavigator: true,
-    backgroundColor: Colors.transparent,
-    builder:
-        (_) => _GroceryProductsSheet(
-          items: items,
-          initialIndex: initialIndex,
-          onApprove: onApprove,
-          canApprove: canApprove,
-          hasPackingInfo: hasPackingInfo,
-          statusText: statusText,
-          statusColor: statusColor,
-        ),
+  Navigator.of(context, rootNavigator: true).push(
+    MaterialPageRoute(
+      builder:
+          (_) => _GroceryImageViewerPage(
+            items: items,
+            initialIndex: initialIndex,
+            onApprove: onApprove,
+            canApprove: canApprove,
+            hasPackingInfo: hasPackingInfo,
+            statusText: statusText,
+            statusColor: statusColor,
+          ),
+    ),
   );
 }
 
-class _GroceryProductsSheet extends StatefulWidget {
+class _GroceryImageViewerPage extends StatefulWidget {
   final List<ChangeLogItem> items;
   final int initialIndex;
-  final Future<void> Function(
+  final Future<bool> Function(
     ChangeLogItem, {
     bool isSample,
     bool isMilk,
@@ -3178,7 +3847,7 @@ class _GroceryProductsSheet extends StatefulWidget {
   final String Function(ChangeLogItem) statusText;
   final Color Function(ChangeLogItem) statusColor;
 
-  const _GroceryProductsSheet({
+  const _GroceryImageViewerPage({
     required this.items,
     required this.initialIndex,
     required this.onApprove,
@@ -3189,19 +3858,20 @@ class _GroceryProductsSheet extends StatefulWidget {
   });
 
   @override
-  State<_GroceryProductsSheet> createState() => _GroceryProductsSheetState();
+  State<_GroceryImageViewerPage> createState() =>
+      _GroceryImageViewerPageState();
 }
 
-class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
+class _GroceryImageViewerPageState extends State<_GroceryImageViewerPage> {
   late final PageController _pageController;
   late int _index;
   // Which changeLogId is currently mid-approve — only that page's button spins.
   String? _approvingId;
   // Locally-tracked approvals — widget.items is a snapshot taken when the
-  // sheet opened, so item.isApproved never updates on its own after a
+  // viewer opened, so item.isApproved never updates on its own after a
   // successful call. We track approved ids here so the UI (and the
-  // advance/close logic below) reflects approvals made during this sheet's
-  // lifetime without waiting on the parent list to reload.
+  // advance/close logic below) reflects approvals made during this
+  // viewer's lifetime without waiting on the parent list to reload.
   final Set<String> _approvedIds = {};
 
   @override
@@ -3220,31 +3890,51 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
   bool _isApproved(ChangeLogItem item) =>
       item.isApproved == '1' || _approvedIds.contains(item.changeLogId);
 
-  bool get _eligibleForApprovalNow {
-    final item = widget.items[_index];
-    return widget.canApprove(item) &&
-        !_isApproved(item) &&
-        widget.hasPackingInfo(item) &&
-        item.eligibleForApproval;
-  }
+  bool _eligibleForApprovalNow(ChangeLogItem item) =>
+      widget.canApprove(item) &&
+      !_isApproved(item) &&
+      widget.hasPackingInfo(item) &&
+      item.eligibleForApproval;
 
   Future<void> _handleApprove(ChangeLogItem item) async {
     if (_approvingId != null) return;
     setState(() => _approvingId = item.changeLogId);
     try {
       // Grocery tab: approve directly, no confirmation dialog.
-      await widget.onApprove(item, skipConfirm: true);
-      if (!mounted) return;
+      final ok = await widget.onApprove(item, skipConfirm: true);
+      if (!mounted || !ok) return; // failed / cancelled → stay as-is
       setState(() => _approvedIds.add(item.changeLogId));
-      _advanceToNextPendingOrClose();
+      // After the success message (same idea as the Purchase Approver popup):
+      //  • no more images left to review  → close the popup
+      //  • images still left              → keep it open; the Approve spot
+      //                                     becomes a "Next" button
+      if (_nextImageIndex() < 0) {
+        Navigator.pop(context);
+      }
     } finally {
       if (mounted) setState(() => _approvingId = null);
     }
   }
 
+  /// Index of the next product (forward first, then wrapping) that still has
+  /// an image AND can be approved right now. -1 when there is none.
+  int _nextImageIndex() {
+    final items = widget.items;
+    bool pendingWithImage(int i) =>
+        items[i].packedImageName.isNotEmpty &&
+        _eligibleForApprovalNow(items[i]);
+    for (int i = _index + 1; i < items.length; i++) {
+      if (pendingWithImage(i)) return i;
+    }
+    for (int i = 0; i < _index; i++) {
+      if (pendingWithImage(i)) return i;
+    }
+    return -1;
+  }
+
   /// After a product is approved: jump to the next still-pending product in
-  /// this sheet (checking forward first, then wrapping back). If none is
-  /// left, every product here has been approved, so close the sheet.
+  /// this viewer (checking forward first, then wrapping back). If none is
+  /// left, every product here has been approved, so close the viewer.
   void _advanceToNextPendingOrClose() {
     final items = widget.items;
     for (int i = _index + 1; i < items.length; i++) {
@@ -3267,228 +3957,43 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
         return;
       }
     }
-    // Nothing left to approve in this sheet.
-    Navigator.pop(context);
+    // Nothing left to approve here.
+    if (mounted) Navigator.pop(context);
   }
 
-  void _openFullScreenImage(BuildContext context, String imageName) {
-    showDialog(
-      context: context,
-      builder:
-          (_) => Dialog(
-            backgroundColor: Colors.black,
-            insetPadding: const EdgeInsets.all(12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Stack(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: InteractiveViewer(
-                    child: _PackingImage(
-                      imageName: imageName,
-                      width: double.infinity,
-                      height: double.infinity,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: const Icon(
-                        Icons.close_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+  void _goTo(int i) {
+    if (i < 0 || i >= widget.items.length) return;
+    _pageController.animateToPage(
+      i,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
     );
   }
 
-  Widget _buildPage(ChangeLogItem item) {
-    final hasImage = item.packedImageName.isNotEmpty;
-    final qtyStr = _ItemCard._fmt(
-      item.qsQty.isNotEmpty ? item.qsQty : item.requestedQty,
-    );
-    final unitStr = item.qsUnit.isNotEmpty ? item.qsUnit : item.unitName;
-    final statusLabel = widget.statusText(item);
-    final statusClr = widget.statusColor(item);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
-      children: [
-        // ── Product image — tap to view full screen ─────────────────────
-        GestureDetector(
-          onTap:
-              hasImage
-                  ? () => _openFullScreenImage(context, item.packedImageName)
-                  : null,
-          child:
-              hasImage
-                  ? ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: _PackingImage(
-                          imageName: item.packedImageName,
-                          width: double.infinity,
-                          height: 280,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    ),
-                  )
-                  : Container(
-                    width: double.infinity,
-                    height: 220,
-                    margin: const EdgeInsets.symmetric(horizontal: 16),
-                    decoration: BoxDecoration(
-                      color: _kBg,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: _kBorder),
-                    ),
-                    child: const Center(
-                      child: Icon(
-                        Icons.image_not_supported_outlined,
-                        size: 36,
-                        color: _kSubtext,
-                      ),
-                    ),
-                  ),
-        ),
-        if (hasImage)
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
-            child: Center(
-              child: Text(
-                'Tap image to view full screen',
-                style: TextStyle(fontSize: 10, color: _kSubtext),
-              ),
-            ),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      item.productCategoryId != 'PCID_00001'
-                          ? '${item.productName} (${item.productCategoryName})'
-                          : item.productName,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: _kInk,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: statusClr.withOpacity(0.10),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: statusClr.withOpacity(0.3)),
-                    ),
-                    child: Text(
-                      statusLabel,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: statusClr,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(child: _DetailCol(label: 'Qty', value: qtyStr)),
-                  Expanded(
-                    child: _DetailCol(
-                      label: 'Unit',
-                      value: unitStr.isNotEmpty ? unitStr : '—',
-                    ),
-                  ),
-                  Expanded(
-                    child: _DetailCol(
-                      label: 'Price',
-                      value:
-                          '₹${(double.tryParse(item.price) ?? 0).toStringAsFixed(2)}',
-                    ),
-                  ),
-                ],
-              ),
-              if (item.canceled == '1' && item.cancelReason.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                const Divider(color: _kBorder, height: 1),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Cancel Reason: ',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: _kInk,
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        item.cancelReason,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: _kDanger,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              if (!widget.hasPackingInfo(item)) ...[
-                const SizedBox(height: 14),
-                const Text(
-                  'Cannot approve: Packing information is missing',
-                  style: TextStyle(fontSize: 11, color: _kSubtext),
-                ),
-              ] else if (!item.eligibleForApproval &&
-                  item.isApproved != '1') ...[
-                const SizedBox(height: 14),
-                const Text(
-                  'Not eligible for approval yet',
-                  style: TextStyle(fontSize: 11, color: _kSubtext),
-                ),
-              ],
-            ],
+  Widget _navArrow({
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(enabled ? 0.55 : 0.25),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: Colors.white.withOpacity(enabled ? 0.25 : 0.1),
+            width: 1,
           ),
         ),
-      ],
+        child: Icon(
+          icon,
+          color: enabled ? _kWhite : _kWhite.withOpacity(0.35),
+          size: 22,
+        ),
+      ),
     );
   }
 
@@ -3497,170 +4002,350 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
     final items = widget.items;
     final current = items[_index];
     final alreadyApproved = _isApproved(current);
+    final eligibleNow = _eligibleForApprovalNow(current);
+    final qtyStr = current.groceryDisplayQty; // packed_qty × qs_qty
+    final unitStr =
+        current.qsUnit.isNotEmpty ? current.qsUnit : current.unitName;
+    final totalVal = current.totalAmount; // API total_amount
+    final statusLabel = widget.statusText(current);
+    final statusClr = widget.statusColor(current);
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.88,
-      decoration: const BoxDecoration(
-        color: _kWhite,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: Column(
-        children: [
-          // Drag handle
-          Container(
-            margin: const EdgeInsets.only(top: 10, bottom: 6),
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: _kBorder,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          // Header: title + "i / N" counter + close
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Review Products',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: _kInk,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _kBg,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: _kBorder),
-                  ),
-                  child: Text(
-                    '${_index + 1} / ${items.length}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: _kSubtext,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(
-                    Icons.close_rounded,
-                    color: _kSubtext,
-                    size: 20,
-                  ),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: _kBorder),
-          // ── Swipeable products — one page per product ───────────────────
-          Expanded(
-            child: PageView.builder(
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            PageView.builder(
               controller: _pageController,
               itemCount: items.length,
               onPageChanged: (i) => setState(() => _index = i),
-              itemBuilder: (_, i) => _buildPage(items[i]),
+              itemBuilder: (_, i) {
+                final it = items[i];
+                return it.packedImageName.isNotEmpty
+                    ? InteractiveViewer(
+                      child: Center(
+                        child: _PackingImage(
+                          imageName: it.packedImageName,
+                          width: double.infinity,
+                          height: double.infinity,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    )
+                    : const Center(
+                      child: Icon(
+                        Icons.image_not_supported_outlined,
+                        size: 48,
+                        color: _kSubtextLighter,
+                      ),
+                    );
+              },
             ),
-          ),
-          // ── Page dots (only if a handful of products — else just the
-          // counter above carries the position) ───────────────────────────
-          if (items.length > 1 && items.length <= 10)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+
+            if (items.length > 1) ...[
+              // Prev / next chevrons — vertically centered on each side.
+              Positioned(
+                left: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _navArrow(
+                    icon: Icons.chevron_left_rounded,
+                    enabled: _index > 0,
+                    onTap: () => _goTo(_index - 1),
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: _navArrow(
+                    icon: Icons.chevron_right_rounded,
+                    enabled: _index < items.length - 1,
+                    onTap: () => _goTo(_index + 1),
+                  ),
+                ),
+              ),
+            ],
+
+            // Top header: product name pill & close button
+            Positioned(
+              top: 12,
+              left: 10,
+              right: 10,
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  for (int i = 0; i < items.length; i++)
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: i == _index ? 16 : 6,
-                      height: 6,
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
-                        color:
-                            i == _index
-                                ? widget.statusColor(items[i])
-                                : _kBorder,
-                        borderRadius: BorderRadius.circular(4),
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.image_rounded,
+                            size: 14,
+                            color: _kWhite,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              items.length > 1
+                                  ? '${current.productName}  •  ${_index + 1}/${items.length}'
+                                  : current.productName,
+                              style: const TextStyle(
+                                color: _kWhite,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.close_rounded,
+                        color: _kWhite,
+                        size: 18,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
-          // ── Approve button for the CURRENT page's product, pinned ───────
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-              child: SizedBox(
-                width: double.infinity,
-                child:
-                    alreadyApproved
-                        ? ElevatedButton.icon(
-                          onPressed: null,
-                          icon: const Icon(
-                            Icons.check_circle_rounded,
-                            size: 16,
-                          ),
-                          label: const Text('Approved'),
-                          style: ElevatedButton.styleFrom(
-                            disabledBackgroundColor: _kSuccess.withOpacity(
-                              0.45,
+
+            // Product Details Overlay on the image — mirrors payment_approver's
+            // "Payment Received Details" panel, positioned just above the
+            // Approve button (which is now shown on every page, not just
+            // the last one).
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 84,
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.inventory_2_rounded,
+                          size: 15,
+                          color: _kSuccess,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            current.productCategoryId != 'PCID_00001'
+                                ? '${current.productName} (${current.productCategoryName})'
+                                : current.productName,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                            disabledForegroundColor: _kWhite,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                        )
-                        : ElevatedButton.icon(
-                          onPressed:
-                              (_eligibleForApprovalNow && _approvingId == null)
-                                  ? () => _handleApprove(current)
-                                  : null,
-                          icon:
-                              _approvingId == current.changeLogId
-                                  ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: _kWhite,
-                                    ),
-                                  )
-                                  : const Icon(Icons.check_rounded, size: 16),
-                          label: Text(
-                            _approvingId == current.changeLogId
-                                ? 'Approving…'
-                                : 'Approve',
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _kSuccess,
-                            foregroundColor: _kWhite,
-                            disabledBackgroundColor: _kSubtext,
-                            disabledForegroundColor: _kWhite,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        const SizedBox(width: 6),
+                        _currencyText(
+                          _formatIndianCurrency(totalVal),
+                          const TextStyle(
+                            color: _kSuccess,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text(
+                          'Qty: $qtyStr${unitStr.isNotEmpty ? ' $unitStr' : ''}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          statusLabel,
+                          style: TextStyle(
+                            color: statusClr,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (current.canceled == '1' &&
+                        current.cancelReason.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Cancel reason: ${current.cancelReason}',
+                        style: const TextStyle(
+                          color: Colors.white54,
+                          fontSize: 11,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ] else if (!widget.hasPackingInfo(current)) ...[
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Cannot approve: Packing information is missing',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                    ] else if (!current.eligibleForApproval &&
+                        !alreadyApproved) ...[
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Not eligible for approval yet',
+                        style: TextStyle(color: Colors.white54, fontSize: 11),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+
+            // ── Approve button — shown on EVERY page/image, since each
+            // image here is its own approvable product. This is the one
+            // deliberate difference from Milk/Sample, where Approve stays
+            // outside the image viewer entirely. ───────────────────────
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 20,
+              child:
+                  (alreadyApproved && _nextImageIndex() >= 0)
+                      // Approved here, but more images are waiting → Next
+                      // (same look/spot as the Purchase Approver popup).
+                      ? ElevatedButton(
+                        onPressed: () => _goTo(_nextImageIndex()),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _kPrimary,
+                          elevation: 3,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              'Next',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: _kWhite,
+                              ),
+                            ),
+                            SizedBox(width: 6),
+                            Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 18,
+                              color: _kWhite,
+                            ),
+                          ],
+                        ),
+                      )
+                      : alreadyApproved
+                      ? ElevatedButton.icon(
+                        onPressed: null,
+                        icon: const Icon(
+                          Icons.check_circle_rounded,
+                          size: 18,
+                          color: _kWhite,
+                        ),
+                        label: const Text(
+                          'Approved',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: _kWhite,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          disabledBackgroundColor: _kSuccess.withOpacity(0.45),
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      )
+                      : ElevatedButton.icon(
+                        onPressed:
+                            (eligibleNow && _approvingId == null)
+                                ? () => _handleApprove(current)
+                                : null,
+                        icon:
+                            _approvingId == current.changeLogId
+                                ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: _kWhite,
+                                  ),
+                                )
+                                : const Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: _kWhite,
+                                ),
+                        label: Text(
+                          _approvingId == current.changeLogId
+                              ? 'Approving…'
+                              : 'Approve Product',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: _kWhite,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _kSuccess,
+                          disabledBackgroundColor: _kSubtext,
+                          elevation: 3,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3677,7 +4362,7 @@ class _GroceryProductsSheetState extends State<_GroceryProductsSheet> {
 void _openGroceryReviewSheet(
   BuildContext context, {
   required ChangeLogItem item,
-  required Future<void> Function(
+  required Future<bool> Function(
     ChangeLogItem, {
     bool isSample,
     bool isMilk,
@@ -3703,7 +4388,7 @@ void _openGroceryReviewSheet(
 
 class _GroceryReviewSheet extends StatefulWidget {
   final ChangeLogItem item;
-  final Future<void> Function(
+  final Future<bool> Function(
     ChangeLogItem, {
     bool isSample,
     bool isMilk,
@@ -3726,14 +4411,21 @@ class _GroceryReviewSheet extends StatefulWidget {
 
 class _GroceryReviewSheetState extends State<_GroceryReviewSheet> {
   bool _approving = false;
+  bool _approvedHere = false;
 
   Future<void> _handleApprove() async {
     if (_approving) return;
     setState(() => _approving = true);
     try {
       // Grocery tab: approve directly, no confirmation dialog.
-      await widget.onApprove(widget.item, skipConfirm: true);
-      if (mounted) Navigator.pop(context);
+      final ok = await widget.onApprove(widget.item, skipConfirm: true);
+      if (!mounted || !ok) return;
+      setState(() => _approvedHere = true);
+      // After the success message: no image → close the popup;
+      // has an image → stay open (button flips to "Approved").
+      if (widget.item.packedImageName.isEmpty) {
+        Navigator.pop(context);
+      }
     } finally {
       if (mounted) setState(() => _approving = false);
     }
@@ -3791,9 +4483,7 @@ class _GroceryReviewSheetState extends State<_GroceryReviewSheet> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final hasImage = item.packedImageName.isNotEmpty;
-    final qtyStr = _ItemCard._fmt(
-      item.qsQty.isNotEmpty ? item.qsQty : item.requestedQty,
-    );
+    final qtyStr = item.groceryDisplayQty; // packed_qty × qs_qty
     final unitStr = item.qsUnit.isNotEmpty ? item.qsUnit : item.unitName;
 
     return DraggableScrollableSheet(
@@ -3920,7 +4610,7 @@ class _GroceryReviewSheetState extends State<_GroceryReviewSheet> {
                   child: SizedBox(
                     width: double.infinity,
                     child:
-                        widget.alreadyApproved
+                        (widget.alreadyApproved || _approvedHere)
                             ? ElevatedButton.icon(
                               onPressed: null,
                               icon: const Icon(
@@ -4097,7 +4787,14 @@ class _Detail extends StatelessWidget {
 class _DetailCol extends StatelessWidget {
   final String label;
   final String value;
-  const _DetailCol({required this.label, required this.value});
+  // Optional override for the value row — used to render currency with the
+  // grey-₹-symbol-plus-space treatment instead of plain text.
+  final Widget? valueWidget;
+  const _DetailCol({
+    required this.label,
+    required this.value,
+    this.valueWidget,
+  });
 
   @override
   Widget build(BuildContext context) => Column(
@@ -4112,15 +4809,16 @@ class _DetailCol extends StatelessWidget {
         textAlign: TextAlign.center,
       ),
       const SizedBox(height: 3),
-      Text(
-        value,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.w700,
-          color: _kInk,
-        ),
-        textAlign: TextAlign.center,
-      ),
+      valueWidget ??
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _kInk,
+            ),
+            textAlign: TextAlign.center,
+          ),
     ],
   );
 }
@@ -4274,10 +4972,12 @@ class _StepBtn extends StatelessWidget {
   }
 }
 
-// ── Approval-status quick filter chip (mirrors PackingScreen._FilterChip) ──
+// ── Summary/status filter card — styled like payment_approver.dart's
+// _StatusFilterChip (colourful counter cards that double as tab filters).
 class _ApprovalStatusChip extends StatelessWidget {
   final String label;
   final String value;
+  final IconData? icon;
   final bool selected;
   final ValueChanged<String> onTap;
   final Color color;
@@ -4286,6 +4986,7 @@ class _ApprovalStatusChip extends StatelessWidget {
   const _ApprovalStatusChip({
     required this.label,
     required this.value,
+    this.icon,
     required this.selected,
     required this.onTap,
     this.color = _kPrimary,
@@ -4297,32 +4998,39 @@ class _ApprovalStatusChip extends StatelessWidget {
     return GestureDetector(
       onTap: () => onTap(value),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? color.withOpacity(0.12) : _kBg,
+          color: selected ? color.withOpacity(0.10) : _kBg,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected ? color : _kBorder,
-            width: selected ? 1.5 : 1,
+            width: selected ? 1.4 : 1,
           ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: selected ? color : _kSubtext,
+            if (icon != null) ...[
+              Icon(icon, size: 14, color: selected ? color : _kSubtext),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? color : _kInk,
+                ),
               ),
             ),
-            if (count != null) ...[
-              const SizedBox(width: 6),
-              _CountBadge(count!, color: color),
-            ],
+            const SizedBox(width: 6),
+            _CountBadge(count ?? 0, color: color, dim: !selected),
           ],
         ),
       ),
@@ -4333,13 +5041,14 @@ class _ApprovalStatusChip extends StatelessWidget {
 class _CountBadge extends StatelessWidget {
   final int count;
   final Color color;
-  const _CountBadge(this.count, {this.color = _kPrimary});
+  final bool dim;
+  const _CountBadge(this.count, {this.color = _kPrimary, this.dim = false});
 
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
-      color: color,
+      color: dim ? _kSubtextLighter.withOpacity(0.5) : color,
       borderRadius: BorderRadius.circular(10),
     ),
     child: Text(
@@ -4430,4 +5139,86 @@ class _PackingImageState extends State<_PackingImage> {
       color: _kSubtext,
     ),
   );
+}
+
+// ─── Top toast (rendered in the root overlay, above modals) ──────────────────
+class _TopToast extends StatefulWidget {
+  final String message;
+  final Color color;
+  final VoidCallback onDismiss;
+  const _TopToast({
+    required this.message,
+    required this.color,
+    required this.onDismiss,
+  });
+
+  @override
+  State<_TopToast> createState() => _TopToastState();
+}
+
+class _TopToastState extends State<_TopToast>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  )..forward();
+  Timer? _fadeTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    // Total on-screen time = 2s: 1.8s visible, then a quick fade-out.
+    _fadeTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) _ctrl.reverse();
+    });
+  }
+
+  @override
+  void dispose() {
+    _fadeTimer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      // IgnorePointer: the toast never blocks taps on the page underneath.
+      child: IgnorePointer(
+        child: Center(
+          // Centered on screen
+          child: FadeTransition(
+            opacity: _ctrl,
+            child: Material(
+              color: widget.color,
+              elevation: 3,
+              borderRadius: BorderRadius.circular(20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.of(context).size.width - 48,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  child: Text(
+                    widget.message,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: _kWhite,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

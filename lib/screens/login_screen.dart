@@ -1,10 +1,14 @@
 // lib/screens/login_screen.dart
+import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:lottie/lottie.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/api_service.dart';
 import '../utils/app_prefs.dart'; // ✅ ADDED
+import '../widgets/google_button.dart'; // web-only Google button (stub on mobile)
 import 'home_screen.dart';
 import 'dart:convert';
 
@@ -21,18 +25,30 @@ class _LoginScreenState extends State<LoginScreen>
   // 1. CONTROLLERS & FOCUS NODES
   // =============================================
   final _formKey = GlobalKey<FormState>();
-  final _mobileController = TextEditingController();
-  final _passwordController = TextEditingController();
   final _apiService = ApiService();
 
-  final _mobileFocus = FocusNode();
-  final _passwordFocus = FocusNode();
+  // ── Google sign-in ──
+  // Use the *Web application* OAuth client ID from Google Cloud Console here.
+  // The same ID must be listed in GOOGLE_ALLOWED_CLIENT_IDS in staff_login_web.php.
+  static const String _googleWebClientId =
+      '536141134475-hr866n1g72i12m3k18tlier083gkpik2.apps.googleusercontent.com';
+
+  // Android/iOS take the Web ID as serverClientId (so Google issues an
+  // idToken for it); Flutter web takes it as clientId. Never both.
+  final GoogleSignIn _googleSignIn = GoogleSignIn(
+    scopes: const ['email'],
+    clientId: kIsWeb ? _googleWebClientId : null,
+    serverClientId: kIsWeb ? null : _googleWebClientId,
+    // hostedDomain: 'yourcompany.com', // optional: only allow company accounts
+  );
+  GoogleSignInAccount? _googleAccount; // the email the user picked
+  bool _isGoogleLoading = false;
+  StreamSubscription<GoogleSignInAccount?>? _googleSub;
 
   // =============================================
   // 2. STATE VARIABLES
   // =============================================
   bool _isLoading = false;
-  bool _obscurePassword = true;
 
   // =============================================
   // 3. ANIMATION CONTROLLERS
@@ -136,6 +152,15 @@ class _LoginScreenState extends State<LoginScreen>
 
     _entryController.forward();
 
+    // Flutter web: the Google button reports the chosen account through this
+    // stream (signIn() is not used on web).
+    if (kIsWeb) {
+      _googleSub = _googleSignIn.onCurrentUserChanged.listen((account) {
+        if (!mounted) return;
+        setState(() => _googleAccount = account);
+      });
+    }
+
     // ✅ Check for auto-login on app start
     _checkAutoLogin();
   }
@@ -164,10 +189,7 @@ class _LoginScreenState extends State<LoginScreen>
   // =============================================
   @override
   void dispose() {
-    _mobileController.dispose();
-    _passwordController.dispose();
-    _mobileFocus.dispose();
-    _passwordFocus.dispose();
+    _googleSub?.cancel();
     _entryController.dispose();
     _floatController.dispose();
     _btnPulseController.dispose();
@@ -177,15 +199,66 @@ class _LoginScreenState extends State<LoginScreen>
   // =============================================
   // 8. LOGIN LOGIC (UPDATED to use AppPrefs)
   // =============================================
+  // =============================================
+  // 8a. GOOGLE ACCOUNT PICKER
+  // =============================================
+  Future<void> _pickGoogleAccount() async {
+    if (_isGoogleLoading || _isLoading) return;
+    setState(() => _isGoogleLoading = true);
+    try {
+      // signOut first so Google always shows the account chooser
+      await _googleSignIn.signOut();
+      final account = await _googleSignIn.signIn();
+      if (account == null) return; // user closed the chooser
+      if (!mounted) return;
+      setState(() => _googleAccount = account);
+    } catch (e) {
+      debugPrint('Google sign-in error: $e');
+      if (mounted) {
+        _showSnack('Google sign-in failed. Please try again.', _errorColor);
+      }
+    } finally {
+      if (mounted) setState(() => _isGoogleLoading = false);
+    }
+  }
+
+  Future<void> _changeGoogleAccount() async {
+    if (_isLoading) return;
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _googleAccount = null);
+  }
+
+  // =============================================
+  // 8b. LOGIN LOGIC
+  // =============================================
   Future<void> _handleLogin() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_googleAccount == null) {
+      _showSnack(
+        'Please choose your Google account first',
+        Colors.orange.shade700,
+      );
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
 
     try {
+      // Fresh ID token — the server verifies it with Google and checks the
+      // email against employee_profile.
+      final googleAuth = await _googleAccount!.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw Exception(
+          'Google sign-in expired. Please choose your account again.',
+        );
+      }
+
       final response = await _apiService.login(
-        mobileNumber: _mobileController.text.trim(),
-        password: _passwordController.text,
+        email: _googleAccount!.email,
+        googleIdToken: idToken,
       );
       final content = response['content'];
 
@@ -476,13 +549,16 @@ class _LoginScreenState extends State<LoginScreen>
                     begin: Alignment.centerLeft,
                     end: Alignment.centerRight,
                   ).createShader(bounds),
-              child: const Text(
-                'MyNativer',
-                style: TextStyle(
-                  fontSize: 48,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 8,
-                  height: 1.0,
+              child: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'My Nativer',
+                  style: TextStyle(
+                    fontSize: 48,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 8,
+                    height: 1.0,
+                  ),
                 ),
               ),
             ),
@@ -578,91 +654,8 @@ class _LoginScreenState extends State<LoginScreen>
                 ),
                 const SizedBox(height: 28),
 
-                // Mobile number field
-                _buildField(
-                  controller: _mobileController,
-                  label: 'Mobile Number',
-                  hint: 'Enter 10-digit number',
-                  icon: Icons.phone_iphone_rounded,
-                  keyboardType: TextInputType.phone,
-                  focusNode: _mobileFocus,
-                  textInputAction: TextInputAction.next,
-                  onFieldSubmitted:
-                      () => FocusScope.of(context).requestFocus(_passwordFocus),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(10),
-                  ],
-                  validator: (v) {
-                    if (v == null || v.isEmpty) return 'Mobile number required';
-                    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(v)) {
-                      return 'Enter a valid 10-digit number';
-                    }
-                    return null;
-                  },
-                ),
-
-                const SizedBox(height: 16),
-
-                // Password field
-                _buildField(
-                  controller: _passwordController,
-                  label: 'Password',
-                  hint: 'Enter your password',
-                  icon: Icons.lock_outline_rounded,
-                  obscureText: _obscurePassword,
-                  focusNode: _passwordFocus,
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: _handleLogin,
-                  suffixWidget: GestureDetector(
-                    onTap:
-                        () => setState(
-                          () => _obscurePassword = !_obscurePassword,
-                        ),
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 14),
-                      child: Icon(
-                        _obscurePassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        color: _inkLighter,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                  validator: (v) {
-                    if (v == null || v.isEmpty) return 'Password required';
-                    if (v.length < 6) return 'Minimum 6 characters';
-                    return null;
-                  },
-                ),
-
-                const SizedBox(height: 20),
-
-                // =============================================
-                // ✅ REMOVED: "Remember Me" checkbox
-                // ✅ KEPT: "Forgot Password" only
-                // =============================================
-                Row(
-                  children: [
-                    const Spacer(),
-                    GestureDetector(
-                      onTap:
-                          () => _showSnack(
-                            'Contact your admin to reset password',
-                            Colors.orange.shade700,
-                          ),
-                      child: const Text(
-                        'Forgot Password?',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: _accent,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                // Step 1 — choose Google account (email)
+                _buildGoogleSection(),
 
                 const SizedBox(height: 28),
 
@@ -677,28 +670,17 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   // =============================================
-  // 16. TEXT FIELD BUILDER
+  // 15b. GOOGLE ACCOUNT SECTION
   // =============================================
-  Widget _buildField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    required IconData icon,
-    bool obscureText = false,
-    TextInputType keyboardType = TextInputType.text,
-    List<TextInputFormatter>? inputFormatters,
-    Widget? suffixWidget,
-    String? Function(String?)? validator,
-    FocusNode? focusNode,
-    TextInputAction textInputAction = TextInputAction.next,
-    VoidCallback? onFieldSubmitted,
-  }) {
+  Widget _buildGoogleSection() {
+    final account = _googleAccount;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
+        const Text(
+          'Email',
+          style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
             color: _ink,
@@ -706,71 +688,165 @@ class _LoginScreenState extends State<LoginScreen>
           ),
         ),
         const SizedBox(height: 8),
-        TextFormField(
-          controller: controller,
-          focusNode: focusNode,
-          textInputAction: textInputAction,
-          onFieldSubmitted: (_) => onFieldSubmitted?.call(),
-          obscureText: obscureText,
-          keyboardType: keyboardType,
-          inputFormatters: inputFormatters,
-          validator: validator,
-          style: const TextStyle(
-            color: _ink,
-            fontSize: 14.5,
-            fontWeight: FontWeight.w500,
-          ),
-          cursorColor: _accent,
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: const TextStyle(
-              color: _inkLighter,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w400,
-            ),
-            prefixIcon: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Icon(icon, color: _accent, size: 20),
-            ),
-            prefixIconConstraints: const BoxConstraints(
-              minWidth: 48,
-              minHeight: 48,
-            ),
-            suffixIcon: suffixWidget,
-            filled: true,
-            fillColor: _surface,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 16,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide.none,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: _border, width: 1),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: _accent, width: 1.8),
-            ),
-            errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: _errorColor, width: 1.2),
-            ),
-            focusedErrorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: _errorColor, width: 1.8),
-            ),
-            errorStyle: const TextStyle(
-              color: _errorColor,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          child:
+              account == null
+                  ? _buildGoogleButton()
+                  : _buildSelectedAccountTile(account),
         ),
       ],
+    );
+  }
+
+  Widget _buildGoogleButton() {
+    // Flutter web: Google's own rendered button (required on web)
+    if (kIsWeb) {
+      return SizedBox(
+        key: const ValueKey('google_button_web'),
+        width: double.infinity,
+        height: 54,
+        child: Center(child: buildGoogleWebButton()),
+      );
+    }
+
+    return GestureDetector(
+      key: const ValueKey('google_button'),
+      onTap: _isGoogleLoading ? null : _pickGoogleAccount,
+      child: Container(
+        width: double.infinity,
+        height: 54,
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _border, width: 1),
+        ),
+        child: Center(
+          child:
+              _isGoogleLoading
+                  ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      valueColor: AlwaysStoppedAnimation<Color>(_accent),
+                    ),
+                  )
+                  : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 26,
+                        height: 26,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _white,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: _border),
+                        ),
+                        // Swap for the official Google "G" asset if you have one
+                        child: const Text(
+                          'G',
+                          style: TextStyle(
+                            color: Color(0xFF4285F4),
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            height: 1.1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Text(
+                        'Continue with Google',
+                        style: TextStyle(
+                          color: _ink,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectedAccountTile(GoogleSignInAccount account) {
+    final name = (account.displayName ?? '').trim();
+    return Container(
+      key: const ValueKey('google_selected'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: _accentSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _accent.withOpacity(0.35), width: 1),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: _accent,
+            backgroundImage:
+                account.photoUrl != null
+                    ? NetworkImage(account.photoUrl!)
+                    : null,
+            child:
+                account.photoUrl == null
+                    ? Text(
+                      (name.isNotEmpty ? name : account.email)[0].toUpperCase(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    )
+                    : null,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (name.isNotEmpty)
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: _ink,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                Text(
+                  account.email,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _inkLight,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onTap: _changeGoogleAccount,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text(
+                'Change',
+                style: TextStyle(
+                  color: _accent,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -860,7 +936,7 @@ class _LoginScreenState extends State<LoginScreen>
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(
-                  '© 2026 MyNativer',
+                  '© 2026 My Nativer',
                   style: TextStyle(
                     fontSize: 11,
                     color: _inkLighter,
@@ -878,6 +954,16 @@ class _LoginScreenState extends State<LoginScreen>
             style: TextStyle(
               fontSize: 10.5,
               color: _inkLighter.withOpacity(0.7),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Version 1.0.0',
+            style: TextStyle(
+              fontSize: 10.5,
+              color: _inkLighter,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.3,
             ),
           ),
         ],

@@ -1,5 +1,6 @@
 // lib/screens/purchase/today_purchase_list_screen.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 import '../../mixins/page_analytics_mixin.dart';
@@ -534,9 +535,48 @@ class _TodayPurchaseListScreenState extends State<TodayPurchaseListScreen>
         backgroundColor: _white,
         foregroundColor: _ink,
         elevation: 0,
-        title: const Text(
-          "Today's Purchase List",
-          style: TextStyle(fontWeight: FontWeight.w700),
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            Navigator.pop(context);
+          },
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [_accent, _accentDeep],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.shopping_cart_rounded,
+                size: 18,
+                color: _white,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                "Today's Purchase List",
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: _ink,
+                  letterSpacing: -0.3,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
         bottom: TabBar(
           controller: _tabController,

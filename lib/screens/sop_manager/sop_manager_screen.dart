@@ -152,7 +152,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
     setState(() => _isLoadingSops = true);
     try {
       final response = await _apiService.callApi(
-        requestTag: 'get_employee_tasks_list',
+        requestTag: 'get_employee_sop_task_list',
         vcon: {'employee_id': _selectedEmployee!.id},
         requireAuth: true,
       );
@@ -184,7 +184,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
     }
   }
 
-  /// Maps the `get_employee_tasks_list` response item into a [SopTask].
+  /// Maps the `get_employee_sop_task_list` response item into a [SopTask].
   /// The new API uses `scheduled_time: {start, end}` and a flat `kras` list
   /// instead of the nested KRA/KPI structure used by the manager endpoint.
   SopTask _sopTaskFromTaskListJson(Map<String, dynamic> json) {
@@ -1162,7 +1162,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
   Future<String?> _getLastEndTimeForEmployee(String employeeId) async {
     try {
       final response = await _apiService.callApi(
-        requestTag: 'get_employee_tasks_list',
+        requestTag: 'get_employee_sop_task_list',
         vcon: {'employee_id': employeeId},
         requireAuth: true,
       );
@@ -2413,8 +2413,61 @@ class _SopFormModalState extends State<_SopFormModal>
     setState(() {});
   }
 
+  // ---------- Required-field validators ----------
+  String? _requiredValidator(String? v) =>
+      (v == null || v.trim().isEmpty) ? 'Required' : null;
+
+  String? _requiredNumberValidator(String? v) {
+    if (v == null || v.trim().isEmpty) return 'Required';
+    if (double.tryParse(v.trim()) == null) return 'Enter a number';
+    return null;
+  }
+
+  /// Checks the parts of the form that are not plain text fields.
+  /// Returns an error message, or null if everything is filled in.
+  String? _validateStructure() {
+    if (_frequencyType == 'weekly' && _selectedDays.isEmpty) {
+      return 'Please select at least one day for weekly frequency';
+    }
+    if (_frequencyType == 'monthly' && _selectedSegments.isEmpty) {
+      return 'Please select at least one date range for monthly frequency';
+    }
+    if (_kras.isEmpty) return 'Please add at least one Key Result Area';
+    for (var k = 0; k < _kras.length; k++) {
+      final kpis = _kras[k]['kpis'] as List;
+      if (kpis.isEmpty) return 'KRA ${k + 1}: please add at least one KPI';
+      for (var p = 0; p < kpis.length; p++) {
+        if ((kpis[p]['scores'] as List).isEmpty) {
+          return 'KRA ${k + 1}, KPI ${p + 1}: please add at least one score';
+        }
+      }
+    }
+    return null;
+  }
+
   Future<void> _saveSop() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please fill in all the required fields'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final structureError = _validateStructure();
+    if (structureError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(structureError),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
 
     final taskWeightage = double.tryParse(_weightageController.text) ?? 0;
     final totalKraWeightage = _calculateTotalKraWeightage();
@@ -2653,12 +2706,13 @@ class _SopFormModalState extends State<_SopFormModal>
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Form(
                 key: _formKey,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Task Name
                     const Text(
-                      'Task Name',
+                      'Task Name *',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -2681,13 +2735,13 @@ class _SopFormModalState extends State<_SopFormModal>
                           vertical: 12,
                         ),
                       ),
-                      validator: (v) => v?.isEmpty == true ? 'Required' : null,
+                      validator: _requiredValidator,
                     ),
                     const SizedBox(height: 16),
 
                     // Time Schedule
                     const Text(
-                      'Time Schedule',
+                      'Time Schedule *',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -2700,6 +2754,7 @@ class _SopFormModalState extends State<_SopFormModal>
                         Expanded(
                           child: TextFormField(
                             controller: _startTimeController,
+                            validator: _requiredValidator,
                             decoration: InputDecoration(
                               hintText: 'Start time',
                               prefixIcon: const Icon(
@@ -2721,6 +2776,7 @@ class _SopFormModalState extends State<_SopFormModal>
                         Expanded(
                           child: TextFormField(
                             controller: _endTimeController,
+                            validator: _requiredValidator,
                             decoration: InputDecoration(
                               hintText: 'End time',
                               prefixIcon: const Icon(
@@ -2748,7 +2804,7 @@ class _SopFormModalState extends State<_SopFormModal>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Department',
+                                'Department *',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -2795,7 +2851,7 @@ class _SopFormModalState extends State<_SopFormModal>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Weightage (%)',
+                                'Weightage (%) *',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -2805,6 +2861,7 @@ class _SopFormModalState extends State<_SopFormModal>
                               const SizedBox(height: 6),
                               TextFormField(
                                 controller: _weightageController,
+                                validator: _requiredNumberValidator,
                                 keyboardType: TextInputType.number,
                                 decoration: InputDecoration(
                                   hintText: '0',
@@ -2826,7 +2883,7 @@ class _SopFormModalState extends State<_SopFormModal>
 
                     // Buffer Time
                     const Text(
-                      'Buffer Time (minutes)',
+                      'Buffer Time (minutes) *',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -2836,6 +2893,7 @@ class _SopFormModalState extends State<_SopFormModal>
                     const SizedBox(height: 6),
                     TextFormField(
                       controller: _bufferTimeController,
+                      validator: _requiredNumberValidator,
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                         hintText: '0',
@@ -2851,7 +2909,7 @@ class _SopFormModalState extends State<_SopFormModal>
 
                     // Objective & Description
                     const Text(
-                      'Objective',
+                      'Objective *',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -2861,6 +2919,7 @@ class _SopFormModalState extends State<_SopFormModal>
                     const SizedBox(height: 6),
                     TextFormField(
                       controller: _objectiveController,
+                      validator: _requiredValidator,
                       decoration: InputDecoration(
                         hintText: 'Enter objective',
                         filled: true,
@@ -2874,7 +2933,7 @@ class _SopFormModalState extends State<_SopFormModal>
                     const SizedBox(height: 16),
 
                     const Text(
-                      'Description',
+                      'Description *',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -2884,6 +2943,7 @@ class _SopFormModalState extends State<_SopFormModal>
                     const SizedBox(height: 6),
                     TextFormField(
                       controller: _descriptionController,
+                      validator: _requiredValidator,
                       maxLines: 3,
                       decoration: InputDecoration(
                         hintText: 'Enter description',
@@ -2899,7 +2959,7 @@ class _SopFormModalState extends State<_SopFormModal>
 
                     // Frequency
                     const Text(
-                      'Frequency',
+                      'Frequency *',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -3059,7 +3119,7 @@ class _SopFormModalState extends State<_SopFormModal>
                             ),
                             const SizedBox(width: 10),
                             const Text(
-                              'Key Result Areas',
+                              'Key Result Areas *',
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -3151,6 +3211,7 @@ class _SopFormModalState extends State<_SopFormModal>
                                   Expanded(
                                     child: TextFormField(
                                       initialValue: kra['name'],
+                                      validator: _requiredValidator,
                                       decoration: const InputDecoration(
                                         hintText: 'KRA Name',
                                         border: InputBorder.none,
@@ -3167,6 +3228,7 @@ class _SopFormModalState extends State<_SopFormModal>
                                     width: 80,
                                     child: TextFormField(
                                       initialValue: kra['weightage'].toString(),
+                                      validator: _requiredNumberValidator,
                                       keyboardType: TextInputType.number,
                                       decoration: const InputDecoration(
                                         hintText: 'Weight',
@@ -3246,6 +3308,8 @@ class _SopFormModalState extends State<_SopFormModal>
                                                       child: TextFormField(
                                                         initialValue:
                                                             kpi['name'],
+                                                        validator:
+                                                            _requiredValidator,
                                                         decoration:
                                                             const InputDecoration(
                                                               hintText:
@@ -3268,6 +3332,8 @@ class _SopFormModalState extends State<_SopFormModal>
                                                         initialValue:
                                                             kpi['target']
                                                                 .toString(),
+                                                        validator:
+                                                            _requiredNumberValidator,
                                                         keyboardType:
                                                             TextInputType
                                                                 .number,
@@ -3367,6 +3433,8 @@ class _SopFormModalState extends State<_SopFormModal>
                                                                   child: TextFormField(
                                                                     initialValue:
                                                                         score['label'],
+                                                                    validator:
+                                                                        _requiredValidator,
                                                                     decoration: const InputDecoration(
                                                                       hintText:
                                                                           'Label',
@@ -3400,6 +3468,8 @@ class _SopFormModalState extends State<_SopFormModal>
                                                                     initialValue:
                                                                         score['score']
                                                                             .toString(),
+                                                                    validator:
+                                                                        _requiredNumberValidator,
                                                                     keyboardType:
                                                                         TextInputType
                                                                             .number,

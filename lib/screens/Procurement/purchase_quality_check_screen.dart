@@ -26,6 +26,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../mixins/page_analytics_mixin.dart';
@@ -128,6 +129,80 @@ String _formatAmount(double value) {
 // DATA MODELS
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Details of the previous (last) purchase of the same product — shown in the
+/// Info sheet so the QC / approver can compare against today's rate/supplier.
+class LastPurchaseInfo {
+  final String date; // e.g. 2025-06-12
+  final String time; // e.g. 06:45 PM or 18:45:00
+  final String supplierName;
+  final double rate;
+
+  const LastPurchaseInfo({
+    required this.date,
+    required this.time,
+    required this.supplierName,
+    required this.rate,
+  });
+
+  /// Supports BOTH shapes from the API:
+  ///   1) nested : "last_purchase": { "purchase_date", "purchase_time"/"created_at",
+  ///                                  "supplier_name", "item_rate"/"rate" }
+  ///   2) flat   : "last_purchase_date", "last_purchase_time",
+  ///               "last_supplier_name", "last_purchase_rate"
+  /// Returns null when the backend sent nothing (first purchase / no data).
+  static LastPurchaseInfo? fromItemJson(Map<String, dynamic> j) {
+    String _s(dynamic v) {
+      final t = v?.toString().trim() ?? '';
+      return (t.isEmpty ||
+              t.toLowerCase() == 'none' ||
+              t.toLowerCase() == 'null')
+          ? ''
+          : t;
+    }
+
+    double _n(dynamic v) => double.tryParse(v?.toString() ?? '0') ?? 0;
+
+    String date, time, supplier;
+    double rate;
+
+    final nested = j['last_purchase'];
+    if (nested is Map) {
+      final m = Map<String, dynamic>.from(nested);
+      final created = _s(m['created_at']);
+      date = _s(m['purchase_date']);
+      time = _s(m['purchase_time']);
+      if (time.isEmpty && created.contains(' ')) {
+        time = created.split(' ').skip(1).join(' ');
+      }
+      if (date.isEmpty && created.isNotEmpty) date = created.split(' ').first;
+      supplier = _s(m['supplier_name']);
+      rate = _n(m['item_rate'] ?? m['rate']);
+    } else {
+      date = _s(j['last_purchase_date']);
+      time = _s(j['last_purchase_time']);
+      supplier = _s(j['last_supplier_name']);
+      rate = _n(j['last_purchase_rate']);
+    }
+
+    if (date.isEmpty && supplier.isEmpty && rate == 0) return null;
+    return LastPurchaseInfo(
+      date: date,
+      time: time,
+      supplierName: supplier,
+      rate: rate,
+    );
+  }
+
+  /// "HH:mm[:ss]" / "hh:mm AM" → "HH:mm" / "hh:mm AM" (drops seconds).
+  String get displayTime {
+    if (time.isEmpty) return '—';
+    final parts = time.split(' ');
+    final hm = parts.first.split(':');
+    final short = hm.length >= 2 ? '${hm[0]}:${hm[1]}' : parts.first;
+    return parts.length > 1 ? '$short ${parts.sublist(1).join(' ')}' : short;
+  }
+}
+
 class PurchaseQcItem {
   final String purchaseId;
   final String supplierId;
@@ -181,6 +256,9 @@ class PurchaseQcItem {
   final String approvalName;
   final String approvalAt;
 
+  // Previous purchase details (null when none)
+  final LastPurchaseInfo? lastPurchase;
+
   const PurchaseQcItem({
     required this.purchaseId,
     required this.supplierId,
@@ -225,6 +303,7 @@ class PurchaseQcItem {
     required this.approvalId,
     required this.approvalName,
     required this.approvalAt,
+    this.lastPurchase,
   });
 
   factory PurchaseQcItem.fromJson(Map<String, dynamic> j) {
@@ -237,7 +316,17 @@ class PurchaseQcItem {
     // true null right here so the rest of the model just works.
     String? _cleanNullable(dynamic v) {
       if (v == null) return null;
-      final s = v.toString().trim();
+      var s = v.toString().trim();
+      // The API also sometimes sends a literal quoted-empty string (e.g.
+      // `""`) instead of null/empty when no file has been set. Strip any
+      // surrounding quote characters before checking for emptiness so
+      // that placeholder is caught too, instead of being treated as a
+      // real (non-empty) filename.
+      while (s.length >= 2 &&
+          ((s.startsWith('"') && s.endsWith('"')) ||
+              (s.startsWith("'") && s.endsWith("'")))) {
+        s = s.substring(1, s.length - 1).trim();
+      }
       if (s.isEmpty) return null;
       switch (s.toLowerCase()) {
         case 'none':
@@ -294,6 +383,7 @@ class PurchaseQcItem {
       approvalId: j['approval_id']?.toString() ?? '',
       approvalName: j['approval_name']?.toString() ?? '',
       approvalAt: j['approval_at']?.toString() ?? '',
+      lastPurchase: LastPurchaseInfo.fromItemJson(j),
     );
   }
 
@@ -367,6 +457,7 @@ class PurchaseQcSupplierGroup {
   }
 
   PurchaseQcSupplierGroup copyWith({
+    int? itemCount,
     List<PurchaseQcItem>? items,
     int? approvedCount,
     int? pendingCount,
@@ -377,7 +468,7 @@ class PurchaseQcSupplierGroup {
     supplierName: supplierName,
     totalPurchaseValue: totalPurchaseValue,
     totalQuantity: totalQuantity,
-    itemCount: itemCount,
+    itemCount: itemCount ?? this.itemCount,
     approvedCount: approvedCount ?? this.approvedCount,
     pendingCount: pendingCount ?? this.pendingCount,
     hasQcCount: hasQcCount ?? this.hasQcCount,
@@ -387,47 +478,59 @@ class PurchaseQcSupplierGroup {
 }
 
 class _QcSummary {
-  final int totalItems;
-  final int totalSuppliers;
-  final int approvedCount;
-  final int pendingCount;
-  final int hasQcCount;
-  final int noQcCount;
-  final double totalPurchaseAmount;
-  final double totalQuantity;
+  final int total;
+  final int pending; // QC not yet updated
+  final int completed; // QC updated
 
   const _QcSummary({
-    required this.totalItems,
-    required this.totalSuppliers,
-    required this.approvedCount,
-    required this.pendingCount,
-    required this.hasQcCount,
-    required this.noQcCount,
-    required this.totalPurchaseAmount,
-    required this.totalQuantity,
+    required this.total,
+    required this.pending,
+    required this.completed,
   });
 
   factory _QcSummary.fromJson(Map<String, dynamic> j) => _QcSummary(
-    totalItems: int.tryParse(j['total_items']?.toString() ?? '0') ?? 0,
-    totalSuppliers: int.tryParse(j['total_suppliers']?.toString() ?? '0') ?? 0,
-    approvedCount: int.tryParse(j['approved_count']?.toString() ?? '0') ?? 0,
-    pendingCount: int.tryParse(j['pending_count']?.toString() ?? '0') ?? 0,
-    hasQcCount: int.tryParse(j['has_qc_count']?.toString() ?? '0') ?? 0,
-    noQcCount: int.tryParse(j['no_qc_count']?.toString() ?? '0') ?? 0,
-    totalPurchaseAmount:
-        double.tryParse(j['total_purchase_amount']?.toString() ?? '0') ?? 0,
-    totalQuantity: double.tryParse(j['total_quantity']?.toString() ?? '0') ?? 0,
+    total: int.tryParse(j['total_items']?.toString() ?? '0') ?? 0,
+    pending: int.tryParse(j['pending_count']?.toString() ?? '0') ?? 0,
+    completed: int.tryParse(j['completed_count']?.toString() ?? '0') ?? 0,
   );
 
-  static _QcSummary empty() => const _QcSummary(
-    totalItems: 0,
+  static _QcSummary empty() =>
+      const _QcSummary(total: 0, pending: 0, completed: 0);
+}
+
+/// Milk-tab summary (API: content.milk_summary).
+class _MilkSummary {
+  final int totalSuppliers;
+  final double regularQty;
+  final double buffaloQty;
+  final double otherQty;
+  final double overallQty;
+
+  const _MilkSummary({
+    required this.totalSuppliers,
+    required this.regularQty,
+    required this.buffaloQty,
+    required this.otherQty,
+    required this.overallQty,
+  });
+
+  factory _MilkSummary.fromJson(Map<String, dynamic> j) {
+    double d(dynamic v) => double.tryParse(v?.toString() ?? '') ?? 0;
+    return _MilkSummary(
+      totalSuppliers: int.tryParse(j['total_suppliers']?.toString() ?? '') ?? 0,
+      regularQty: d(j['regular_milk_qty']),
+      buffaloQty: d(j['buffalo_milk_qty']),
+      otherQty: d(j['other_milk_qty']),
+      overallQty: d(j['overall_milk_qty']),
+    );
+  }
+
+  static _MilkSummary empty() => const _MilkSummary(
     totalSuppliers: 0,
-    approvedCount: 0,
-    pendingCount: 0,
-    hasQcCount: 0,
-    noQcCount: 0,
-    totalPurchaseAmount: 0,
-    totalQuantity: 0,
+    regularQty: 0,
+    buffaloQty: 0,
+    otherQty: 0,
+    overallQty: 0,
   );
 }
 
@@ -450,7 +553,7 @@ class _Pagination {
 
   factory _Pagination.fromJson(Map<String, dynamic> j) => _Pagination(
     currentPage: int.tryParse(j['current_page']?.toString() ?? '1') ?? 1,
-    perPage: int.tryParse(j['per_page']?.toString() ?? '20') ?? 20,
+    perPage: int.tryParse(j['per_page']?.toString() ?? '25') ?? 2,
     totalRecords: int.tryParse(j['total_records']?.toString() ?? '0') ?? 0,
     totalPages: int.tryParse(j['total_pages']?.toString() ?? '1') ?? 1,
     hasNext: j['has_next'] == true || j['has_next'] == 'true',
@@ -459,13 +562,45 @@ class _Pagination {
 
   static _Pagination empty() => const _Pagination(
     currentPage: 1,
-    perPage: 20,
+    perPage: 25,
     totalRecords: 0,
     totalPages: 1,
     hasNext: false,
     hasPrevious: false,
   );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STATUS TABS  (Total / Pending / Completed — based on QC, not approval)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _QcStatusTab {
+  final String key; // 'pending' | 'completed' | 'all'
+  final String apiQcStatus; // value sent as qc_status
+  final String label;
+  final Color color;
+  final int Function(_QcSummary) count;
+
+  const _QcStatusTab(
+    this.key,
+    this.apiQcStatus,
+    this.label,
+    this.color,
+    this.count,
+  );
+}
+
+final List<_QcStatusTab> _kQcStatusTabs = [
+  _QcStatusTab('all', 'all', 'Total', _kAccent, (s) => s.total),
+  _QcStatusTab('pending', 'no_qc', 'Pending', _kWarning, (s) => s.pending),
+  _QcStatusTab(
+    'completed',
+    'has_qc',
+    'Completed',
+    _kSuccess,
+    (s) => s.completed,
+  ),
+];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SCREEN
@@ -497,19 +632,24 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
   // Filter state
   DateTime _selectedDate = DateTime.now();
   String _session = DateTime.now().hour < 12 ? 'AM' : 'PM';
-  String _approvalStatus = 'all';
-  String _qcStatus = 'all';
-  String _categoryFilter = 'milk';
+  String _statusTab = 'pending'; // default: QC pending
+  // Employee's current business type ('hyviun' | 'velon' | ''), from the
+  // profile. The API already scopes the list to it server-side.
+  String _businessType = '';
+
+  // Hyviun keeps the Milk / Non Milk tabs. Velon (or unset) has no tabs and
+  // lists everything the API returns.
+  bool get _showCategoryTabs => _businessType == 'hyviun';
+
+  String _categoryFilter = 'all';
 
   late final TabController _categoryTabController;
-  static const List<String> _categoryTabValues = ['milk', 'non_milk', 'velon'];
-
-  List<Map<String, dynamic>> _suppliers = [];
-  Map<String, dynamic>? _selectedSupplier;
+  static const List<String> _categoryTabValues = ['milk', 'non_milk'];
 
   // Data
   List<PurchaseQcSupplierGroup> _groups = [];
   _QcSummary _summary = _QcSummary.empty();
+  _MilkSummary _milkSummary = _MilkSummary.empty();
   _Pagination _pagination = _Pagination.empty();
   bool _loading = false;
   bool _isRefresh = false;
@@ -519,7 +659,7 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
   final Set<String> _collapsed = {};
 
   int _currentPage = 1;
-  static const int _perPage = 20;
+  static const int _perPage = 25;
 
   String _employeeId = '';
   String _employeeName = '';
@@ -527,9 +667,16 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
   @override
   void initState() {
     super.initState();
-    _categoryTabController = TabController(length: 3, vsync: this);
-    _loadSuppliers();
-    _loadEmployeeProfile();
+    _categoryTabController = TabController(length: 2, vsync: this);
+    _scrollCtrl.addListener(_onScroll);
+    _init();
+  }
+
+  // The business type must be known before the first fetch so the category
+  // filter ('milk' for Hyviun, 'all' otherwise) is correct from the start.
+  Future<void> _init() async {
+    await _loadEmployeeProfile();
+    if (!mounted) return;
     _fetchQcList();
   }
 
@@ -540,14 +687,13 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
       setState(() {
         _employeeId = profile['employee_id'] ?? '';
         _employeeName = profile['name'] ?? '';
+        _businessType =
+            (profile['current_business_type'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase();
+        _categoryFilter = _businessType == 'hyviun' ? 'milk' : 'all';
       });
-    } catch (_) {}
-  }
-
-  Future<void> _loadSuppliers() async {
-    try {
-      final list = await _api.getPurchaseSuppliersList();
-      if (mounted) setState(() => _suppliers = list);
     } catch (_) {}
   }
 
@@ -555,6 +701,7 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
   void dispose() {
     _debounce?.cancel();
     _searchCtrl.dispose();
+    _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     _categoryTabController.dispose();
     super.dispose();
@@ -576,6 +723,7 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
       ];
       merged[idx] = existing.copyWith(
         items: combinedItems,
+        itemCount: existing.itemCount + newGroup.itemCount,
         approvedCount: newGroup.approvedCount,
         pendingCount: newGroup.pendingCount,
         hasQcCount: newGroup.hasQcCount,
@@ -589,11 +737,6 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
         return aPending.compareTo(bPending);
       });
     }
-    merged.sort((a, b) {
-      final aPending = a.noQcCount > 0 ? 0 : 1;
-      final bPending = b.noQcCount > 0 ? 0 : 1;
-      return aPending.compareTo(bPending);
-    });
     _groups = merged;
   }
 
@@ -602,6 +745,8 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
     bool loadMore = false,
   }) async {
     if (!mounted) return;
+    // A fresh load / refresh always starts again from page 1.
+    if (!loadMore) _currentPage = 1;
     setState(() {
       if (loadMore) {
         _loadingMore = true;
@@ -622,12 +767,11 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
       final vcon = <String, dynamic>{
         'purchase_date': dateStr,
         'purchase_noon': _session,
-        'supplier_id': _selectedSupplier?['user_id']?.toString(),
         'search_term':
             _searchCtrl.text.trim().isEmpty ? null : _searchCtrl.text.trim(),
         'search_field': 'all',
-        'approval_status': _approvalStatus,
-        'qc_status': _qcStatus,
+        'qc_status':
+            _kQcStatusTabs.firstWhere((t) => t.key == _statusTab).apiQcStatus,
         'category_filter': _categoryFilter,
         'page': _currentPage,
         'per_page': _perPage,
@@ -651,6 +795,7 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
               if (!loadMore) {
                 _groups = [];
                 _summary = _QcSummary.empty();
+                _milkSummary = _MilkSummary.empty();
               }
               _pagination = _Pagination.empty();
               _loading = false;
@@ -678,11 +823,6 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
           return aPending.compareTo(bPending);
         });
       }
-      groups.sort((a, b) {
-        final aPending = a.noQcCount > 0 ? 0 : 1;
-        final bPending = b.noQcCount > 0 ? 0 : 1;
-        return aPending.compareTo(bPending);
-      });
 
       final summary =
           contentMap['summary'] != null
@@ -690,6 +830,13 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
                 contentMap['summary'] as Map<String, dynamic>,
               )
               : _QcSummary.empty();
+
+      final milkSummary =
+          contentMap['milk_summary'] is Map<String, dynamic>
+              ? _MilkSummary.fromJson(
+                contentMap['milk_summary'] as Map<String, dynamic>,
+              )
+              : _MilkSummary.empty();
 
       final pag =
           contentMap['pagination'] != null
@@ -706,6 +853,7 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
             _groups = groups;
           }
           _summary = summary;
+          _milkSummary = milkSummary;
           _pagination = pag;
           _loading = false;
           _isRefresh = false;
@@ -713,6 +861,17 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
         });
       }
     } catch (e) {
+      if (loadMore) {
+        // Keep the list already on screen; allow the next scroll to retry.
+        _currentPage = _currentPage > 1 ? _currentPage - 1 : 1;
+        if (mounted) {
+          setState(() => _loadingMore = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not load more. Try again.')),
+          );
+        }
+        return;
+      }
       if (mounted) {
         setState(() {
           _error = e.toString().replaceFirst('Exception: ', '');
@@ -732,10 +891,27 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
     });
   }
 
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    if (pos.extentAfter < 300) _loadMore();
+  }
+
   void _loadMore() {
-    if (!_pagination.hasNext || _loadingMore || _loading) return;
+    if (!_pagination.hasNext || _loadingMore || _loading || _isRefresh) return;
     _currentPage++;
     _fetchQcList(loadMore: true);
+  }
+
+  void _selectStatusTab(String key) {
+    if (key == _statusTab) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _statusTab = key;
+      _currentPage = 1;
+    });
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+    _fetchQcList();
   }
 
   Future<void> _pickDate() async {
@@ -771,14 +947,6 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
     _fetchQcList();
   }
 
-  void _onSupplierChange(Map<String, dynamic>? supplier) {
-    setState(() {
-      _selectedSupplier = supplier;
-      _currentPage = 1;
-    });
-    _fetchQcList();
-  }
-
   String _safeXFileName(XFile xfile) {
     try {
       final name = xfile.name;
@@ -791,20 +959,24 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
     }
   }
 
-  // Processes and uploads a single picked QC photo through the image proxy,
-  // returning the server-assigned filename (falls back to a generated name
-  // if processing failed but the raw-byte upload still succeeded, and
-  // rethrows only if the upload call itself couldn't be made at all).
-  // Mirrors PurchaseEntryScreen.dart's _uploadSingleImage: called immediately
-  // at pick-time so the photo is already on the server well before Save is
-  // tapped, instead of waiting for the submit action to push it.
-  Future<String?> _uploadQcImage(PurchaseQcItem item, XFile xfile) async {
+  // Sends one picked QC photo through the image proxy (ImageProcessor: resize,
+  // JPEG, staff badge) and returns the resized bytes + file name. Called the
+  // moment a photo is picked. It does NOT upload anything — the upload to the
+  // QC image API happens in _submitQcUpdate when Save is tapped.
+  // If processing fails, the raw bytes (with a generated name) are returned so
+  // Save can still upload the photo. Returns null only if the file couldn't be
+  // read at all.
+  Future<_ProcessedPhoto?> _processQcImage(
+    PurchaseQcItem item,
+    XFile xfile,
+    Future<String> locationFuture,
+  ) async {
     try {
       final rawBytes = await xfile.readAsBytes();
       final safeName = _safeXFileName(xfile);
 
       try {
-        final location = await ImageProcessor.getCurrentLocation();
+        final location = await locationFuture;
         final timestamp = ImageProcessor.formatTimestamp(DateTime.now());
 
         final result = await ImageProcessor.smartProcessBytes(
@@ -822,8 +994,8 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
           ),
         );
 
-        return await _api.uploadPurchaseQcImage(
-          result.bytes,
+        return _ProcessedPhoto(
+          _asUint8List(result.bytes),
           result.suggestedFileName,
         );
       } catch (e) {
@@ -831,12 +1003,9 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
             safeName.isEmpty
                 ? '${item.purchaseId}_QC_${DateTime.now().millisecondsSinceEpoch}.jpg'
                 : '${item.purchaseId}_QC_$safeName';
-        return await _api.uploadPurchaseQcImage(rawBytes, fallbackName);
+        return _ProcessedPhoto(rawBytes, fallbackName);
       }
     } catch (_) {
-      // Pick-time upload attempts swallow the error and let the caller
-      // decide what to do (retry at submit-time); submit-time attempts
-      // will surface this via the outer try/catch in _submitQcUpdate.
       return null;
     }
   }
@@ -844,7 +1013,7 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
   Future<void> _submitQcUpdate(
     PurchaseQcItem item, {
     required XFile? newImage,
-    String? preUploadedImageName,
+    _ProcessedPhoto? processedImage,
     required double fat,
     required double snf,
     required double degree,
@@ -852,24 +1021,29 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
     required double clr,
   }) async {
     String qcImageName = item.qcImageName ?? '';
-    // Whether this save actually carries a (new) QC image to persist —
-    // either already pushed through the proxy at pick-time, or still
-    // pending as a raw XFile because that pick-time upload hadn't
-    // finished/failed.
-    final hasNewImage =
-        (preUploadedImageName != null && preUploadedImageName.isNotEmpty) ||
-        newImage != null;
+    // Whether this save actually carries a (new) QC image to persist — the
+    // copy resized at pick-time, or the raw XFile if that resize hadn't
+    // finished / failed.
+    final hasNewImage = processedImage != null || newImage != null;
 
     try {
-      if (preUploadedImageName != null && preUploadedImageName.isNotEmpty) {
-        // Already uploaded through the proxy the moment it was picked —
-        // reuse that name instead of uploading the same photo twice.
-        qcImageName = preUploadedImageName;
+      // The QC image is uploaded HERE, on Save. The resize already happened
+      // at pick-time; only if it failed is the photo processed now.
+      _ProcessedPhoto? toUpload = processedImage;
+      if (toUpload == null && newImage != null) {
+        toUpload = await _processQcImage(item, newImage, _fetchLocationSafe());
+      }
+      if (toUpload != null) {
+        final String? uploaded = await _api.uploadPurchaseQcImage(
+          toUpload.bytes,
+          toUpload.fileName,
+        );
+        if (uploaded == null || uploaded.isEmpty) {
+          throw Exception('QC image upload failed. Please try again.');
+        }
+        qcImageName = uploaded;
       } else if (newImage != null) {
-        // Fallback: the pick-time upload never completed (still running
-        // when Save was tapped, or failed) — retry it now.
-        final uploaded = await _uploadQcImage(item, newImage);
-        if (uploaded != null) qcImageName = uploaded;
+        throw Exception('Could not read the QC image. Please pick it again.');
       }
 
       // The QC image name is always persisted through its own dedicated
@@ -943,13 +1117,14 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
       builder:
           (_) => _QcUpdateSheet(
             item: item,
-            onUploadImage: (xfile) => _uploadQcImage(item, xfile),
+            onProcessImage:
+                (xfile, location) => _processQcImage(item, xfile, location),
             onSubmit:
-                (newImage, preUploadedImageName, fat, snf, degree, wc, clr) =>
+                (newImage, processedImage, fat, snf, degree, wc, clr) =>
                     _submitQcUpdate(
                       item,
                       newImage: newImage,
-                      preUploadedImageName: preUploadedImageName,
+                      processedImage: processedImage,
                       fat: fat,
                       snf: snf,
                       degree: degree,
@@ -987,13 +1162,14 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
             images: gallery,
             initialIndex: initialIndex,
             item: item,
-            onUploadImageQc: (xfile) => _uploadQcImage(item, xfile),
+            onProcessImageQc:
+                (xfile, location) => _processQcImage(item, xfile, location),
             onSubmitQc:
-                (newImage, preUploadedImageName, fat, snf, degree, wc, clr) =>
+                (newImage, processedImage, fat, snf, degree, wc, clr) =>
                     _submitQcUpdate(
                       item,
                       newImage: newImage,
-                      preUploadedImageName: preUploadedImageName,
+                      processedImage: processedImage,
                       fat: fat,
                       snf: snf,
                       degree: degree,
@@ -1017,32 +1193,16 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
           _QcFilterBar(
             selectedDate: _selectedDate,
             session: _session,
-            approvalStatus: _approvalStatus,
-            qcStatus: _qcStatus,
             categoryTabController: _categoryTabController,
+            showCategoryTabs: _showCategoryTabs,
             searchCtrl: _searchCtrl,
-            suppliers: _suppliers,
-            selectedSupplier: _selectedSupplier,
             onPickDate: _pickDate,
             onPrevDate: () => _shiftDate(-1),
             onNextDate: () => _shiftDate(1),
             onSessionChange: (v) {
+              if (v == _session) return;
               setState(() {
                 _session = v;
-                _currentPage = 1;
-              });
-              _fetchQcList();
-            },
-            onApprovalChange: (v) {
-              setState(() {
-                _approvalStatus = v;
-                _currentPage = 1;
-              });
-              _fetchQcList();
-            },
-            onQcChange: (v) {
-              setState(() {
-                _qcStatus = v;
                 _currentPage = 1;
               });
               _fetchQcList();
@@ -1057,10 +1217,9 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
               _fetchQcList();
             },
             onSearchChanged: _onSearchChanged,
-            onSupplierChange: _onSupplierChange,
           ),
-          if (!_loading && _error == null && _groups.isNotEmpty)
-            _QcSummaryBar(summary: _summary),
+          _buildStatusTabs(),
+          if (_showMilkSummary) _buildMilkSummaryCards(),
           Expanded(child: _buildBody()),
         ],
       ),
@@ -1073,8 +1232,13 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
       elevation: 0,
       scrolledUnderElevation: 0,
       leading: IconButton(
-        icon: const Icon(Icons.arrow_back_rounded, color: _kInk),
-        onPressed: () => Navigator.pop(context),
+        icon: const Icon(Icons.arrow_back_rounded, color: _kInk, size: 24),
+        onPressed: () {
+          HapticFeedback.lightImpact();
+          Navigator.pop(context);
+        },
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(),
       ),
       title: Row(
         children: [
@@ -1129,6 +1293,90 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
     );
   }
 
+  // Total / Pending / Completed quick filter (same look as Payment Approver)
+  Widget _buildStatusTabs() {
+    return Container(
+      color: _kWhite,
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: Row(
+        children:
+            _kQcStatusTabs.map((tab) {
+              final isLast = tab == _kQcStatusTabs.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 8),
+                  child: _StatusFilterChip(
+                    label: tab.label,
+                    selected: tab.key == _statusTab,
+                    color: tab.color,
+                    count: tab.count(_summary),
+                    onTap: () => _selectStatusTab(tab.key),
+                  ),
+                ),
+              );
+            }).toList(),
+      ),
+    );
+  }
+
+  // Milk summary cards are only meaningful on the Hyviun "Milk" tab.
+  bool get _showMilkSummary => _showCategoryTabs && _categoryFilter == 'milk';
+
+  // Total Suppliers / Regular Milk / Buffalo Milk / Total Qty
+  Widget _buildMilkSummaryCards() {
+    final m = _milkSummary;
+    String q(double v) => v.toStringAsFixed(2);
+    return Container(
+      color: _kWhite,
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _MilkSummaryCard(
+                icon: Icons.storefront_rounded,
+                label: 'Suppliers',
+                value: m.totalSuppliers.toString(),
+                color: _kAccent,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _MilkSummaryCard(
+                icon: Icons.water_drop_rounded,
+                label: 'Regular Milk',
+                value: q(m.regularQty),
+                unit: 'Ltr',
+                color: _kInfo,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _MilkSummaryCard(
+                icon: Icons.water_drop_outlined,
+                label: 'Buffalo Milk',
+                value: q(m.buffaloQty),
+                unit: 'Ltr',
+                color: _kWarning,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _MilkSummaryCard(
+                icon: Icons.local_drink_rounded,
+                label: 'Total Qty',
+                value: q(m.overallQty),
+                unit: 'Ltr',
+                color: _kSuccess,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _kAccent));
@@ -1146,12 +1394,12 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
       child: ListView.separated(
         controller: _scrollCtrl,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
         itemCount: _groups.length + (hasMore ? 1 : 0),
         separatorBuilder: (_, __) => const SizedBox(height: 12),
         itemBuilder: (_, i) {
           if (i >= _groups.length) {
-            return _LoadMoreButton(loading: _loadingMore, onTap: _loadMore);
+            return _LoadMoreIndicator(loading: _loadingMore);
           }
           final group = _groups[i];
           final collapsed = _collapsed.contains(group.supplierId);
@@ -1178,101 +1426,81 @@ class _PurchaseQualityCheckScreenState extends State<PurchaseQualityCheckScreen>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LOAD MORE
+// MILK SUMMARY CARD
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _LoadMoreButton extends StatelessWidget {
-  final bool loading;
-  final VoidCallback onTap;
-  const _LoadMoreButton({required this.loading, required this.onTap});
+class _MilkSummaryCard extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final String? unit;
+  final Color color;
 
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Center(
-        child: GestureDetector(
-          onTap: loading ? null : onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
-            decoration: BoxDecoration(
-              color: _kWhite,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: _kBorder),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (loading)
-                  const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: _kAccent,
-                    ),
-                  )
-                else
-                  const Icon(
-                    Icons.expand_more_rounded,
-                    size: 17,
-                    color: _kAccent,
-                  ),
-                const SizedBox(width: 8),
-                Text(
-                  loading ? 'Loading…' : 'Load More',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: _kAccent,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SUMMARY BAR
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _QcSummaryBar extends StatelessWidget {
-  final _QcSummary summary;
-  const _QcSummaryBar({required this.summary});
+  const _MilkSummaryCard({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+    this.unit,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: _kWhite,
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      child: Row(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withOpacity(0.25)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          _SquareStatCard(
-            icon: Icons.groups_rounded,
-            value: summary.totalSuppliers,
-            label: 'Suppliers',
+          // Line 1: icon + value + unit
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(icon, size: 14, color: color),
+                const SizedBox(width: 3),
+                Text(
+                  value,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+                if (unit != null) ...[
+                  const SizedBox(width: 2),
+                  Text(
+                    unit!,
+                    style: const TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      color: _kInkLight,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(width: 8),
-          _SquareStatCard(
-            icon: Icons.inventory_2_rounded,
-            value: summary.totalItems,
-            label: 'Items',
-          ),
-          const SizedBox(width: 8),
-          _SquareStatCard(
-            icon: Icons.science_rounded,
-            value: summary.hasQcCount,
-            label: 'QC Updated',
-          ),
-          const SizedBox(width: 8),
-          _SquareStatCard(
-            icon: Icons.check_circle_rounded,
-            value: summary.approvedCount,
-            label: 'Approved',
+          const SizedBox(height: 2),
+          // Line 2: title
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: _kInkLight,
+              ),
+            ),
           ),
         ],
       ),
@@ -1280,57 +1508,101 @@ class _QcSummaryBar extends StatelessWidget {
   }
 }
 
-class _SquareStatCard extends StatelessWidget {
-  final IconData icon;
-  final int value;
+// ─────────────────────────────────────────────────────────────────────────────
+// PAGINATION FOOTER (auto-loads next page while scrolling)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _LoadMoreIndicator extends StatelessWidget {
+  final bool loading;
+  const _LoadMoreIndicator({required this.loading});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Center(
+        child: SizedBox(
+          width: 20,
+          height: 20,
+          child:
+              loading
+                  ? const CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: _kAccent,
+                  )
+                  : null,
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STATUS FILTER CHIP (Total / Pending / Completed)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _StatusFilterChip extends StatelessWidget {
   final String label;
-  const _SquareStatCard({
-    required this.icon,
-    required this.value,
+  final bool selected;
+  final Color color;
+  final int count;
+  final VoidCallback onTap;
+
+  const _StatusFilterChip({
     required this.label,
+    required this.selected,
+    required this.color,
+    required this.count,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [_kAccent, Color(0xFF6366F1)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          color: selected ? color.withOpacity(0.10) : _kBg,
           borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? color : _kBorder,
+            width: selected ? 1.4 : 1,
+          ),
         ),
-        child: Column(
+        child: Row(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 14, color: _kWhite),
-                const SizedBox(width: 5),
-                Text(
-                  '$value',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: _kWhite,
-                  ),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? color : _kInk,
                 ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w600,
-                color: _kWhite,
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: selected ? color : _kInkLight.withOpacity(0.35),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _kWhite,
+                ),
+              ),
             ),
           ],
         ),
@@ -1367,9 +1639,8 @@ class _QcCategoryTabBar extends StatelessWidget {
           fontWeight: FontWeight.w500,
         ),
         tabs: const [
-          Tab(text: 'Milk'),
-          Tab(text: 'Non Milk'),
-          Tab(text: 'Velon'),
+          Tab(text: 'Milk', height: 34),
+          Tab(text: 'Non Milk', height: 34),
         ],
       ),
     );
@@ -1379,40 +1650,28 @@ class _QcCategoryTabBar extends StatelessWidget {
 class _QcFilterBar extends StatelessWidget {
   final DateTime selectedDate;
   final String session;
-  final String approvalStatus;
-  final String qcStatus;
   final TabController categoryTabController;
+  final bool showCategoryTabs;
   final TextEditingController searchCtrl;
-  final List<Map<String, dynamic>> suppliers;
-  final Map<String, dynamic>? selectedSupplier;
   final VoidCallback onPickDate;
   final VoidCallback onPrevDate;
   final VoidCallback onNextDate;
   final ValueChanged<String> onSessionChange;
-  final ValueChanged<String> onApprovalChange;
-  final ValueChanged<String> onQcChange;
   final ValueChanged<int> onCategoryTap;
   final ValueChanged<String> onSearchChanged;
-  final ValueChanged<Map<String, dynamic>?> onSupplierChange;
 
   const _QcFilterBar({
     required this.selectedDate,
     required this.session,
-    required this.approvalStatus,
-    required this.qcStatus,
     required this.categoryTabController,
+    required this.showCategoryTabs,
     required this.searchCtrl,
-    required this.suppliers,
-    required this.selectedSupplier,
     required this.onPickDate,
     required this.onPrevDate,
     required this.onNextDate,
     required this.onSessionChange,
-    required this.onApprovalChange,
-    required this.onQcChange,
     required this.onCategoryTap,
     required this.onSearchChanged,
-    required this.onSupplierChange,
   });
 
   String get _dateLabel {
@@ -1427,26 +1686,23 @@ class _QcFilterBar extends StatelessWidget {
         selectedDate.day == now.day;
   }
 
-  int get _activeFilterCount =>
-      (approvalStatus != 'all' ? 1 : 0) +
-      (qcStatus != 'all' ? 1 : 0) +
-      (selectedSupplier != null ? 1 : 0);
-
   @override
   Widget build(BuildContext context) {
     return Container(
       color: _kWhite,
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _QcCategoryTabBar(
-            controller: categoryTabController,
-            onTap: onCategoryTap,
-          ),
-          const SizedBox(height: 8),
+          if (showCategoryTabs) ...[
+            _QcCategoryTabBar(
+              controller: categoryTabController,
+              onTap: onCategoryTap,
+            ),
+            const SizedBox(height: 6),
+          ],
           SizedBox(
-            height: 44,
+            height: 38,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1556,7 +1812,7 @@ class _QcFilterBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
@@ -1592,7 +1848,8 @@ class _QcFilterBar extends StatelessWidget {
                     ),
                     filled: true,
                     fillColor: _kBg,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: const BorderSide(color: _kBorder),
@@ -1608,509 +1865,9 @@ class _QcFilterBar extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: () => _showAdvancedFilter(context),
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: _activeFilterCount > 0 ? _kAccent : _kAccentSoft,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Icon(
-                        Icons.tune_rounded,
-                        size: 20,
-                        color: _activeFilterCount > 0 ? _kWhite : _kAccent,
-                      ),
-                      if (_activeFilterCount > 0)
-                        Positioned(
-                          right: 6,
-                          top: 6,
-                          child: Container(
-                            width: 14,
-                            height: 14,
-                            decoration: const BoxDecoration(
-                              color: _kWhite,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Center(
-                              child: Text(
-                                '$_activeFilterCount',
-                                style: const TextStyle(
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.w800,
-                                  color: _kAccent,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
             ],
           ),
         ],
-      ),
-    );
-  }
-
-  void _showAdvancedFilter(BuildContext context) {
-    Map<String, dynamic>? tmpSupplier = selectedSupplier;
-    String tmpApproval = approvalStatus;
-    String tmpQc = qcStatus;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder:
-          (ctx) => StatefulBuilder(
-            builder: (ctx, setModal) {
-              final totalActive =
-                  (tmpApproval != 'all' ? 1 : 0) +
-                  (tmpQc != 'all' ? 1 : 0) +
-                  (tmpSupplier != null ? 1 : 0);
-              return Container(
-                decoration: const BoxDecoration(
-                  color: _kWhite,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-                ),
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.of(ctx).viewInsets.bottom,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Filters',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: _kInk,
-                            ),
-                          ),
-                          const Spacer(),
-                          GestureDetector(
-                            onTap: () => Navigator.pop(ctx),
-                            child: const Icon(
-                              Icons.close_rounded,
-                              color: _kInkLight,
-                              size: 20,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1, color: _kBorder),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Supplier',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: _kInkLight,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _SupplierFilterField(
-                            suppliers: suppliers,
-                            selected: tmpSupplier,
-                            onChanged: (v) => setModal(() => tmpSupplier = v),
-                          ),
-                          const SizedBox(height: 18),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              const SizedBox(
-                                width: 78,
-                                child: Text(
-                                  'QC Status',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: _kInkLight,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Wrap(
-                                  alignment: WrapAlignment.end,
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    _FilterChip(
-                                      label: 'All',
-                                      value: 'all',
-                                      selected: tmpQc == 'all',
-                                      onTap: (v) => setModal(() => tmpQc = v),
-                                    ),
-                                    _FilterChip(
-                                      label: 'No QC',
-                                      value: 'no_qc',
-                                      selected: tmpQc == 'no_qc',
-                                      onTap: (v) => setModal(() => tmpQc = v),
-                                      color: _kDanger,
-                                    ),
-                                    _FilterChip(
-                                      label: 'QC Done',
-                                      value: 'has_qc',
-                                      selected: tmpQc == 'has_qc',
-                                      onTap: (v) => setModal(() => tmpQc = v),
-                                      color: _kInfo,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              const SizedBox(
-                                width: 78,
-                                child: Text(
-                                  'Approval',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: _kInkLight,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Wrap(
-                                  alignment: WrapAlignment.end,
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    _FilterChip(
-                                      label: 'All',
-                                      value: 'all',
-                                      selected: tmpApproval == 'all',
-                                      onTap:
-                                          (v) =>
-                                              setModal(() => tmpApproval = v),
-                                    ),
-                                    _FilterChip(
-                                      label: 'Pending',
-                                      value: 'pending',
-                                      selected: tmpApproval == 'pending',
-                                      onTap:
-                                          (v) =>
-                                              setModal(() => tmpApproval = v),
-                                      color: _kWarning,
-                                    ),
-                                    _FilterChip(
-                                      label: 'Approved',
-                                      value: 'approved',
-                                      selected: tmpApproval == 'approved',
-                                      onTap:
-                                          (v) =>
-                                              setModal(() => tmpApproval = v),
-                                      color: _kSuccess,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        12,
-                        16,
-                        MediaQuery.of(ctx).padding.bottom + 12,
-                      ),
-                      decoration: const BoxDecoration(
-                        border: Border(top: BorderSide(color: _kBorder)),
-                      ),
-                      child: Row(
-                        children: [
-                          TextButton(
-                            onPressed: () {
-                              setModal(() {
-                                tmpSupplier = null;
-                                tmpApproval = 'all';
-                                tmpQc = 'all';
-                              });
-                            },
-                            child: const Text(
-                              'Reset',
-                              style: TextStyle(
-                                color: _kInkLight,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          GestureDetector(
-                            onTap: () {
-                              onSupplierChange(tmpSupplier);
-                              onApprovalChange(tmpApproval);
-                              onQcChange(tmpQc);
-                              Navigator.pop(ctx);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 22,
-                                vertical: 11,
-                              ),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: [_kAccent, Color(0xFF6366F1)],
-                                ),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(
-                                    Icons.check_rounded,
-                                    color: _kWhite,
-                                    size: 14,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    totalActive > 0
-                                        ? 'Apply ($totalActive)'
-                                        : 'Apply Filters',
-                                    style: const TextStyle(
-                                      color: _kWhite,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-    );
-  }
-}
-
-class _SupplierFilterField extends StatelessWidget {
-  final List<Map<String, dynamic>> suppliers;
-  final Map<String, dynamic>? selected;
-  final ValueChanged<Map<String, dynamic>?> onChanged;
-
-  const _SupplierFilterField({
-    required this.suppliers,
-    required this.selected,
-    required this.onChanged,
-  });
-
-  String _label(Map<String, dynamic> s) =>
-      '${s['first_name'] ?? ''} ${s['last_name'] ?? ''}'.trim();
-
-  @override
-  Widget build(BuildContext context) {
-    return Autocomplete<Map<String, dynamic>>(
-      displayStringForOption: _label,
-      optionsBuilder: (v) {
-        if (v.text.isEmpty) return suppliers;
-        final q = v.text.toLowerCase();
-        return suppliers.where((s) => _label(s).toLowerCase().contains(q));
-      },
-      onSelected: onChanged,
-      fieldViewBuilder: (context, controller, focusNode, onSubmit) {
-        if (selected != null && controller.text.isEmpty) {
-          controller.text = _label(selected!);
-        }
-        if (selected == null && controller.text.isNotEmpty) {
-          controller.clear();
-        }
-        final bool isActive = selected != null;
-        return Container(
-          decoration: BoxDecoration(
-            color: isActive ? _kAccentSoft : _kBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isActive ? _kAccent : _kBorder,
-              width: isActive ? 1.4 : 1,
-            ),
-          ),
-          child: TextField(
-            controller: controller,
-            focusNode: focusNode,
-            style: const TextStyle(
-              fontSize: 13,
-              color: _kInk,
-              fontWeight: FontWeight.w600,
-            ),
-            decoration: InputDecoration(
-              hintText: 'Filter by supplier…',
-              hintStyle: const TextStyle(
-                fontSize: 13,
-                color: _kInkLight,
-                fontWeight: FontWeight.w400,
-              ),
-              prefixIcon: Container(
-                margin: const EdgeInsets.all(8),
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: isActive ? _kAccent : _kWhite,
-                  borderRadius: BorderRadius.circular(8),
-                  border: isActive ? null : Border.all(color: _kBorder),
-                ),
-                child: Icon(
-                  Icons.local_shipping_rounded,
-                  size: 14,
-                  color: isActive ? _kWhite : _kAccent,
-                ),
-              ),
-              suffixIcon:
-                  selected != null
-                      ? GestureDetector(
-                        onTap: () {
-                          controller.clear();
-                          onChanged(null);
-                        },
-                        child: Container(
-                          margin: const EdgeInsets.all(10),
-                          width: 20,
-                          height: 20,
-                          alignment: Alignment.center,
-                          decoration: const BoxDecoration(
-                            color: _kAccent,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.close_rounded,
-                            size: 13,
-                            color: _kWhite,
-                          ),
-                        ),
-                      )
-                      : const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 20,
-                        color: _kInkLight,
-                      ),
-              filled: false,
-              contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-            ),
-          ),
-        );
-      },
-      optionsViewBuilder: (context, onSelect, options) {
-        return Align(
-          alignment: Alignment.topLeft,
-          child: Material(
-            elevation: 4,
-            borderRadius: BorderRadius.circular(12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220, minWidth: 260),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: _kWhite,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _kBorder),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: ListView.separated(
-                  padding: EdgeInsets.zero,
-                  shrinkWrap: true,
-                  itemCount: options.length,
-                  separatorBuilder:
-                      (_, __) => const Divider(height: 1, color: _kBorder),
-                  itemBuilder: (_, i) {
-                    final s = options.elementAt(i);
-                    return ListTile(
-                      dense: true,
-                      leading: const Icon(
-                        Icons.local_shipping_outlined,
-                        size: 16,
-                        color: _kAccent,
-                      ),
-                      title: Text(
-                        _label(s),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: _kInk,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      onTap: () => onSelect(s),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _FilterChip extends StatelessWidget {
-  final String label;
-  final String value;
-  final bool selected;
-  final ValueChanged<String> onTap;
-  final Color color;
-
-  const _FilterChip({
-    required this.label,
-    required this.value,
-    required this.selected,
-    required this.onTap,
-    this.color = _kAccent,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => onTap(value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? color.withOpacity(0.12) : _kBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: selected ? color : _kBorder),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: selected ? color : _kInkLight,
-          ),
-        ),
       ),
     );
   }
@@ -2213,16 +1970,6 @@ class _SupplierGroupCard extends StatelessWidget {
                             if (group.pendingCount > 0)
                               _MiniBadge(
                                 label: '${group.pendingCount} pending',
-                                color: _kDanger,
-                              ),
-                            if (group.approvedCount > 0)
-                              _MiniBadge(
-                                label: '${group.approvedCount} approved',
-                                color: _kSuccess,
-                              ),
-                            if (group.noQcCount > 0)
-                              _MiniBadge(
-                                label: '${group.noQcCount} no QC',
                                 color: _kDanger,
                               ),
                           ],
@@ -2963,6 +2710,37 @@ class _QcImageState extends State<_QcImage> {
   );
 }
 
+/// A QC photo that has already been through the image proxy (resized, badge
+/// stamped) and is waiting in memory for Save to send it to the QC image
+/// upload API.
+class _ProcessedPhoto {
+  final Uint8List bytes;
+  final String fileName;
+  const _ProcessedPhoto(this.bytes, this.fileName);
+}
+
+Uint8List _asUint8List(List<int> b) =>
+    b is Uint8List ? b : Uint8List.fromList(b);
+
+// Last successful GPS fix — fallback when a fresh fix is slow or fails.
+String _qcLastLocation = 'N/A';
+
+// GPS fix with a time limit. Never throws: on timeout or failure it falls back
+// to the last known location (or 'N/A') so a flaky GPS can't hold up or fail
+// a photo.
+Future<String> _fetchLocationSafe() async {
+  try {
+    final loc = await ImageProcessor.getCurrentLocation().timeout(
+      const Duration(seconds: 6),
+      onTimeout: () => _qcLastLocation,
+    );
+    _qcLastLocation = loc;
+    return loc;
+  } catch (_) {
+    return _qcLastLocation;
+  }
+}
+
 class _QcImageViewerDialog extends StatefulWidget {
   final List<MapEntry<String, String>> images;
   final int initialIndex;
@@ -2972,10 +2750,15 @@ class _QcImageViewerDialog extends StatefulWidget {
   // instead of closing this preview and hunting for the update option
   // elsewhere.
   final PurchaseQcItem? item;
-  final Future<String?> Function(XFile picked)? onUploadImageQc;
+  // Resizes a freshly-picked photo through the image proxy (no upload).
+  final Future<_ProcessedPhoto?> Function(
+    XFile picked,
+    Future<String> location,
+  )?
+  onProcessImageQc;
   final Future<void> Function(
     XFile? newImage,
-    String? preUploadedImageName,
+    _ProcessedPhoto? processedImage,
     double fat,
     double snf,
     double degree,
@@ -2988,7 +2771,7 @@ class _QcImageViewerDialog extends StatefulWidget {
     required this.images,
     required this.initialIndex,
     this.item,
-    this.onUploadImageQc,
+    this.onProcessImageQc,
     this.onSubmitQc,
   });
 
@@ -3029,7 +2812,7 @@ class _QcImageViewerDialogState extends State<_QcImageViewerDialog> {
     final item = widget.item;
     if (item == null ||
         widget.onSubmitQc == null ||
-        widget.onUploadImageQc == null ||
+        widget.onProcessImageQc == null ||
         item.hasQc ||
         item.isApproved)
       return false;
@@ -3044,7 +2827,7 @@ class _QcImageViewerDialogState extends State<_QcImageViewerDialog> {
     final item = widget.item;
     if (item == null ||
         widget.onSubmitQc == null ||
-        widget.onUploadImageQc == null)
+        widget.onProcessImageQc == null)
       return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -3053,7 +2836,7 @@ class _QcImageViewerDialogState extends State<_QcImageViewerDialog> {
       builder:
           (_) => _QcUpdateSheet(
             item: item,
-            onUploadImage: widget.onUploadImageQc!,
+            onProcessImage: widget.onProcessImageQc!,
             onSubmit: widget.onSubmitQc!,
           ),
     );
@@ -3433,6 +3216,38 @@ class _QcInfoSheet extends StatelessWidget {
                       const Divider(height: 1, color: _kBorder),
                       const SizedBox(height: 16),
 
+                      // ── Last Purchase Details ──
+                      Row(
+                        children: const [
+                          Icon(
+                            Icons.history_rounded,
+                            size: 16,
+                            color: _kAccent,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Last Purchase',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: _kInk,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (item.lastPurchase == null)
+                        const Text(
+                          'No previous purchase found',
+                          style: TextStyle(fontSize: 12, color: _kInkLight),
+                        )
+                      else
+                        _LastPurchaseCard(info: item.lastPurchase!),
+
+                      const SizedBox(height: 16),
+                      const Divider(height: 1, color: _kBorder),
+                      const SizedBox(height: 16),
+
                       // ── Staff / QC / Approval Details ──
                       const Text(
                         'Audit Trail',
@@ -3543,6 +3358,123 @@ class _QcInfoSheet extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+// ─── Last Purchase card (Info sheet) ─────────────────────────────────────────
+
+class _LastPurchaseCard extends StatelessWidget {
+  final LastPurchaseInfo info;
+  const _LastPurchaseCard({required this.info});
+
+  Widget _cell(String label, String value, {Color? color, bool big = false}) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 10.5, color: _kInkLight),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: big ? 15 : 13,
+              fontWeight: FontWeight.w800,
+              color: color ?? _kInk,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget get _divider => Container(
+    width: 1,
+    height: 30,
+    margin: const EdgeInsets.symmetric(horizontal: 12),
+    color: _kBorder,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _kAccentSoft.withOpacity(0.45),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _kAccent.withOpacity(0.18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: _kWhite,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.storefront_rounded,
+                  size: 16,
+                  color: _kAccent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Supplier',
+                      style: TextStyle(fontSize: 10.5, color: _kInkLight),
+                    ),
+                    Text(
+                      info.supplierName.isNotEmpty ? info.supplierName : '—',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: _kInk,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: _kWhite,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                _cell('Date', _fmtDDMMYYYY(info.date)),
+                _divider,
+                _cell('Time', info.displayTime),
+                _divider,
+                _cell(
+                  'Rate',
+                  info.rate > 0 ? '₹${_formatAmount(info.rate)}' : '—',
+                  color: _kAccent,
+                  big: true,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -3739,13 +3671,15 @@ class _InfoField extends StatelessWidget {
 class _QcUpdateSheet extends StatefulWidget {
   final PurchaseQcItem item;
 
-  // Pushes a freshly-picked photo through the image proxy right away —
-  // called the moment an image is chosen, not deferred to Save.
-  final Future<String?> Function(XFile picked) onUploadImage;
+  // Sends a freshly-picked photo through the image proxy for resizing right
+  // away — called the moment an image is chosen. The upload itself happens on
+  // Save, not here.
+  final Future<_ProcessedPhoto?> Function(XFile picked, Future<String> location)
+  onProcessImage;
 
   final Future<void> Function(
     XFile? newImage,
-    String? preUploadedImageName,
+    _ProcessedPhoto? processedImage,
     double fat,
     double snf,
     double degree,
@@ -3756,7 +3690,7 @@ class _QcUpdateSheet extends StatefulWidget {
 
   const _QcUpdateSheet({
     required this.item,
-    required this.onUploadImage,
+    required this.onProcessImage,
     required this.onSubmit,
   });
 
@@ -3773,11 +3707,10 @@ class _QcUpdateSheetState extends State<_QcUpdateSheet> {
   final _clrCtrl = TextEditingController();
 
   XFile? _newImage;
-  // Server-assigned filename once the picked photo has been pushed through
-  // the image proxy — populated immediately after picking (see _pickImage),
-  // not deferred until Save.
-  String? _uploadedImageName;
-  bool _uploadingImage = false;
+  // The picked photo after the image-proxy resize, held in memory until Save
+  // uploads it — populated right after picking (see _pickImage).
+  _ProcessedPhoto? _processedImage;
+  bool _processingImage = false;
   bool _saving = false;
   String? _error;
 
@@ -3830,26 +3763,34 @@ class _QcUpdateSheetState extends State<_QcUpdateSheet> {
           ),
     );
     if (source == null) return;
+    // Start the GPS fix now, while the camera / gallery is open, so it's ready
+    // by the time the photo comes back.
+    final locationFuture = _fetchLocationSafe();
+
+    // The image processor downsizes to 1080px anyway.
     final picked = await _picker.pickImage(
       source: source,
       imageQuality: 80,
-      maxWidth: 1600,
+      maxWidth: 1080,
     );
     if (picked == null) return;
 
     setState(() {
       _newImage = picked;
-      _uploadedImageName = null;
-      _uploadingImage = true;
+      _processedImage = null;
+      _processingImage = true; // spinner = "resizing"
     });
 
-    // Push the picture through the image proxy right away instead of
-    // waiting for Save — Save then just reuses this name.
-    final uploaded = await widget.onUploadImage(picked);
-    if (!mounted) return;
+    // Send the photo to the image proxy for resizing right away. Nothing is
+    // uploaded here — Save uploads the resized copy.
+    final processed = await widget.onProcessImage(picked, locationFuture);
+
+    // Ignore the result if the sheet closed, or the photo was removed /
+    // replaced while this was running.
+    if (!mounted || !identical(_newImage, picked)) return;
     setState(() {
-      _uploadingImage = false;
-      _uploadedImageName = uploaded;
+      _processingImage = false;
+      _processedImage = processed;
     });
   }
 
@@ -3965,7 +3906,7 @@ class _QcUpdateSheetState extends State<_QcUpdateSheet> {
     try {
       await widget.onSubmit(
         _newImage,
-        _uploadedImageName,
+        _processedImage,
         fat,
         snf,
         degree,
@@ -4098,8 +4039,8 @@ class _QcUpdateSheetState extends State<_QcUpdateSheet> {
                         onTap:
                             () => setState(() {
                               _newImage = null;
-                              _uploadedImageName = null;
-                              _uploadingImage = false;
+                              _processedImage = null;
+                              _processingImage = false;
                             }),
                         child: Container(
                           padding: const EdgeInsets.all(5),
@@ -4138,7 +4079,7 @@ class _QcUpdateSheetState extends State<_QcUpdateSheet> {
                         ),
                       ),
                     ),
-                  if (_uploadingImage)
+                  if (_processingImage)
                     Positioned.fill(
                       child: Container(
                         decoration: BoxDecoration(
@@ -4213,7 +4154,7 @@ class _QcUpdateSheetState extends State<_QcUpdateSheet> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: (_saving || _uploadingImage) ? null : _save,
+                  onPressed: (_saving || _processingImage) ? null : _save,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _kAccent,
                     foregroundColor: _kWhite,

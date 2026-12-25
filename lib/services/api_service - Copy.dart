@@ -138,7 +138,7 @@ class ApiService {
     // cannot press Back to return to a screen with stale/empty data.
     navigatorKey.currentState?.pushNamedAndRemoveUntil(
       '/login',
-          (route) => false,
+      (route) => false,
     );
   }
 
@@ -307,13 +307,13 @@ class ApiService {
       final employeeName = content['employee_name']?.toString() ?? '';
       final employeeEmail =
           content['employee_mail_id']?.toString() ??
-              content['employee_email']?.toString() ??
-              '';
+          content['employee_email']?.toString() ??
+          '';
       final employeeDesignation =
           content['designation_name']?.toString() ??
-              content['designation']?.toString() ??
-              content['employee_designation']?.toString() ??
-              '';
+          content['designation']?.toString() ??
+          content['employee_designation']?.toString() ??
+          '';
       final roleAccess =
           (content['role_access'] as Map<String, dynamic>?) ?? {};
       final isSuperAdmin = roleAccess['super_admin'] == true;
@@ -710,7 +710,7 @@ class ApiService {
       requestTag: 'get_spu',
       vcon: {
         'current_date':
-        currentDate ?? DateTime.now().toIso8601String().split('T')[0],
+            currentDate ?? DateTime.now().toIso8601String().split('T')[0],
       },
     );
 
@@ -732,7 +732,7 @@ class ApiService {
       requestTag: 'get_offer_list',
       vcon: {
         'start_date':
-        startDate ?? DateTime.now().toIso8601String().split('T')[0],
+            startDate ?? DateTime.now().toIso8601String().split('T')[0],
       },
     );
 
@@ -780,11 +780,11 @@ class ApiService {
     return products
         .map(
           (json) => Product(
-        spuId: json['product_id']?.toString() ?? '',
-        productId: json['product_id']?.toString() ?? '',
-        name: json['product_name'] ?? '',
-      ),
-    )
+            spuId: json['product_id']?.toString() ?? '',
+            productId: json['product_id']?.toString() ?? '',
+            name: json['product_name'] ?? '',
+          ),
+        )
         .toList();
   }
 
@@ -997,9 +997,9 @@ class ApiService {
   // Flattens a nested map into PHP-style form data keys
   // e.g. {'redir': {'for': 'web'}} → {'redir[for]': 'web'}
   Map<String, String> _flattenToFormData(
-      Map<String, dynamic> map, [
-        String prefix = '',
-      ]) {
+    Map<String, dynamic> map, [
+    String prefix = '',
+  ]) {
     final result = <String, String>{};
     map.forEach((key, value) {
       final fullKey = prefix.isEmpty ? key : '$prefix[$key]';
@@ -1092,8 +1092,8 @@ class ApiService {
   ///   modifier_name, modifier_type, description, price, unit,
   ///   added_staff_id, added_staff_name
   Future<Map<String, dynamic>> addModifierAdmin(
-      Map<String, dynamic> data,
-      ) async {
+    Map<String, dynamic> data,
+  ) async {
     final response = await callApi(
       requestTag: 'add_modifier_admin',
       vcon: data,
@@ -1107,8 +1107,8 @@ class ApiService {
   /// Required vcon fields:
   ///   modifier_id + same fields as addModifierAdmin
   Future<Map<String, dynamic>> updateModifierAdmin(
-      Map<String, dynamic> data,
-      ) async {
+    Map<String, dynamic> data,
+  ) async {
     final response = await callApi(
       requestTag: 'update_modifier_admin',
       vcon: data,
@@ -1242,8 +1242,8 @@ class ApiService {
 
   /// Reorder banners - Direct call to ReorderBanner.php
   Future<Map<String, dynamic>> reorderBannersDirect(
-      List<Map<String, dynamic>> orderData,
-      ) async {
+    List<Map<String, dynamic>> orderData,
+  ) async {
     try {
       final url =
           'https://ni.nativer.in/hc/crista/api/Product/ReorderBanner.php';
@@ -1302,9 +1302,9 @@ class ApiService {
 
   /// Rename a banner - Direct call to RenameBanner.php
   Future<Map<String, dynamic>> renameBannerDirect(
-      String oldName,
-      String newName,
-      ) async {
+    String oldName,
+    String newName,
+  ) async {
     try {
       final url =
           'https://ni.nativer.in/hc/crista/api/Product/RenameBanner.php';
@@ -1369,10 +1369,10 @@ class ApiService {
   ///
   /// Throws on HTTP error or if the server returns error=true.
   Future<void> uploadProductIcon(
-      String productId,
-      List<int> imageBytes,
-      String fileName,
-      ) async {
+    String productId,
+    List<int> imageBytes,
+    String fileName,
+  ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(productIconUploadUrl),
@@ -1400,9 +1400,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-    (jsonStart >= 0 && jsonEnd > jsonStart)
-        ? responseData.substring(jsonStart, jsonEnd)
-        : responseData;
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
 
     print('📥 Icon upload → Clean JSON: $cleanJson');
 
@@ -1425,9 +1425,7 @@ class ApiService {
       Uri.parse(categoryIconUploadUrl),
     );
     request.fields['category_id'] = categoryId;
-    request.files.add(
-      await http.MultipartFile.fromPath('image', filePath),
-    );
+    request.files.add(await http.MultipartFile.fromPath('image', filePath));
 
     print('📤 Category icon upload → URL: $categoryIconUploadUrl');
     print('📤 Category icon upload → category_id: $categoryId');
@@ -1447,9 +1445,9 @@ class ApiService {
     final jsonStart = responseBody.indexOf('{');
     final jsonEnd = responseBody.lastIndexOf('}') + 1;
     final cleanJson =
-    (jsonStart >= 0 && jsonEnd > jsonStart)
-        ? responseBody.substring(jsonStart, jsonEnd)
-        : responseBody;
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseBody.substring(jsonStart, jsonEnd)
+            : responseBody;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
@@ -1512,9 +1510,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-    (jsonStart >= 0 && jsonEnd > jsonStart)
-        ? responseData.substring(jsonStart, jsonEnd)
-        : responseData;
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
 
     print('📥 Banner upload → Clean JSON: $cleanJson');
 
@@ -1562,7 +1560,7 @@ class ApiService {
 
     final uri = Uri.parse(
       'https://ni.nativer.in/hc/crista/api/Product/GetBannerById.php'
-          '?id=$cleanId&type=$type&t=$cacheBust',
+      '?id=$cleanId&type=$type&t=$cacheBust',
     );
 
     print('🔍 getBannerById → GET $uri');
@@ -1571,12 +1569,12 @@ class ApiService {
       // Use the SAME http client with proper headers
       final response = await http
           .get(
-        uri,
-        headers: {
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-        },
-      )
+            uri,
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+          )
           .timeout(const Duration(seconds: 10));
 
       print('📥 getBannerById → HTTP ${response.statusCode}');
@@ -1591,9 +1589,9 @@ class ApiService {
       final jsonStart = body.indexOf('{');
       final jsonEnd = body.lastIndexOf('}') + 1;
       final cleanJson =
-      (jsonStart >= 0 && jsonEnd > jsonStart)
-          ? body.substring(jsonStart, jsonEnd)
-          : body;
+          (jsonStart >= 0 && jsonEnd > jsonStart)
+              ? body.substring(jsonStart, jsonEnd)
+              : body;
 
       final data = jsonDecode(cleanJson) as Map<String, dynamic>;
 
@@ -1675,9 +1673,9 @@ class ApiService {
   /// Returns the actual [fileName] saved by PHP (may differ if a duplicate was
   /// renamed). Throws on any upload or parse error.
   Future<String> uploadPackingImage(
-      List<int> imageBytes,
-      String fileName,
-      ) async {
+    List<int> imageBytes,
+    String fileName,
+  ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(packingImageUploadUrl),
@@ -1706,9 +1704,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-    (jsonStart >= 0 && jsonEnd > jsonStart)
-        ? responseData.substring(jsonStart, jsonEnd)
-        : responseData;
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
 
     print('📥 Packing upload → Clean JSON: $cleanJson');
 
@@ -1866,8 +1864,8 @@ class ApiService {
   /// get_product_category (products within a category) ->
   /// content.products: [{product_id, product_name, category_id, unit_id, unit}]
   Future<List<Map<String, dynamic>>> getProductsByCategory(
-      String categoryId,
-      ) async {
+    String categoryId,
+  ) async {
     final response = await callApi(
       requestTag: 'get_product_category',
       vcon: {'category_id': categoryId},
@@ -1927,9 +1925,9 @@ class ApiService {
   /// *before* calling this, and that same name is what gets stored against
   /// the purchase entry — so the caller should pass that pre-built fileName.
   Future<String> uploadPurchaseImage(
-      List<int> imageBytes,
-      String fileName,
-      ) async {
+    List<int> imageBytes,
+    String fileName,
+  ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(purchaseImageUploadUrl),
@@ -1953,9 +1951,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-    (jsonStart >= 0 && jsonEnd > jsonStart)
-        ? responseData.substring(jsonStart, jsonEnd)
-        : responseData;
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
@@ -1975,9 +1973,9 @@ class ApiService {
   /// the purchase entry via updatePurchaseQc() — so the caller should pass
   /// that pre-built fileName.
   Future<String> uploadPurchaseQcImage(
-      List<int> imageBytes,
-      String fileName,
-      ) async {
+    List<int> imageBytes,
+    String fileName,
+  ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(purchaseQcImageUploadUrl),
@@ -2001,9 +1999,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-    (jsonStart >= 0 && jsonEnd > jsonStart)
-        ? responseData.substring(jsonStart, jsonEnd)
-        : responseData;
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {

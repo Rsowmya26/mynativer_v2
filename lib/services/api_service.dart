@@ -9,6 +9,7 @@ import '../models/filter_model.dart';
 import '../models/notification_model.dart';
 import '../main.dart'; // for navigatorKey
 import '../utils/app_prefs.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 
 //http://localhost/crista/WEB_API.php
 //https://ni.nativer.in/ac/gamma/crista/WEB_API.php
@@ -26,48 +27,9 @@ class SessionExpiredException implements Exception {
   String toString() => message;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SESSION WATCHDOG
-// Periodically pings the server while the app is in the foreground.
-// The moment the server says "Session Expired" (e.g. another device logged in),
-// ApiService.callApi() catches it, clears local session, and redirects to
-// /login automatically — even if the user is just sitting idle.
-//
-// Usage:
-//   Start in HomeScreen.initState()  → SessionWatchdog.instance.start()
-//   Stop  in HomeScreen.dispose()    → SessionWatchdog.instance.stop()
-// ─────────────────────────────────────────────────────────────────────────────
-class SessionWatchdog {
-  SessionWatchdog._();
-  static final instance = SessionWatchdog._();
-
-  Timer? _timer;
-  static const _interval = Duration(seconds: 30);
-
-  /// Start the watchdog. Safe to call multiple times — won't double-start.
-  void start(ApiService apiService) {
-    if (_timer?.isActive == true) return;
-    _timer = Timer.periodic(_interval, (_) async {
-      try {
-        // We reuse getRevenueDashboard as a lightweight session-validity ping.
-        // Any authenticated endpoint works — callApi handles expiry centrally.
-        await apiService.pingSession();
-      } catch (_) {
-        // SessionExpiredException is already handled inside callApi.
-        // Any other error (network down, etc.) is silently ignored here.
-      }
-    });
-  }
-
-  /// Stop the watchdog (call from dispose so it doesn't leak).
-  void stop() {
-    _timer?.cancel();
-    _timer = null;
-  }
-}
-
 class ApiService {
-  static const String baseUrl = 'https://ni.nativer.in/hc/crista/WEB_API.php';
+  static const String baseUrl =
+      'https://ni.nativer.in/ac/gamma/crista/WEB_API.php';
 
   // Generic image upload (notifications etc.)
   static const String imageUploadUrl =
@@ -90,18 +52,18 @@ class ApiService {
   // The proxy relays the request through the server to avoid CORS / auth issues.
   static String categoryImageProxyUrl(String categoryId) {
     final encoded = Uri.encodeComponent(categoryId);
-    return 'https://ni.nativer.in/hc/crista/api/ProductCategory/category_image_proxy.php?category_id=$encoded';
+    return 'https://ni.nativer.in/ac/gamma/crista/api/ProductCategory/category_image_proxy.php?category_id=$encoded';
   }
 
   // Dedicated category icon upload endpoint
   static const String categoryIconUploadUrl =
-      'https://ni.nativer.in/hc/crista/api/Product/UploadCategory.php';
+      'https://ni.nativer.in/ac/gamma/crista/api/Product/UploadCategory.php';
 
   // Standalone proxy — bypasses CORS without touching WEB_API.php
   static String stockImageProxyUrl(String fileName) {
     final clean = fileName.replaceAll('\\', '/');
     final encoded = Uri.encodeComponent(clean);
-    return 'https://ni.nativer.in/hc/crista/api/StockReport/stock_image_proxy.php?image_path=$encoded';
+    return 'https://ni.nativer.in/ac/gamma/crista/api/StockReport/stock_image_proxy.php?image_path=$encoded';
   }
 
   // Packing image proxy — same pattern as stockImageProxyUrl.
@@ -110,7 +72,7 @@ class ApiService {
   static String packingImageProxyUrl(String fileName) {
     final clean = fileName.replaceAll('\\', '/');
     final encoded = Uri.encodeComponent(clean);
-    return 'https://ni.nativer.in/hc/crista/api/Packing/packing_image_proxy.php?image_path=$encoded';
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Packing/packing_image_proxy.php?image_path=$encoded';
   }
 
   // Purchase QC image proxy — same pattern as packingImageProxyUrl.
@@ -121,7 +83,7 @@ class ApiService {
   static String purchaseImageProxyUrl(String fileName) {
     final clean = fileName.replaceAll('\\', '/');
     final encoded = Uri.encodeComponent(clean);
-    return 'https://ni.nativer.in/hc/crista/api/Purchase/purchase_image_proxy.php?image_path=$encoded';
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Purchase/purchase_image_proxy.php?image_path=$encoded';
   }
 
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
@@ -142,22 +104,40 @@ class ApiService {
     );
   }
 
+  // firebase
+  Future<String> getFcmToken() async {
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null && token.isNotEmpty) {
+        await _prefs.setString('fcm_token', token);
+        print('🔥 FCM token fetched: ${token.substring(0, 20)}...');
+        return token;
+      }
+    } catch (e) {
+      print('⚠️ Failed to fetch FCM token: $e');
+    }
+    return await _prefs.getString('fcm_token') ?? '';
+  }
   // ============ AUTHENTICATION METHODS ============
 
   Future<Map<String, String>> getAuthContext() async {
     final employeeId = await _prefs.getString('employee_id') ?? '';
-    final sessionId = await _prefs.getString('session_id') ?? '';
+    final bearerToken = await _prefs.getString('bearer_token') ?? '';
     final employeeName = await _prefs.getString('employee_name') ?? '';
     final employeeDesignation =
         await _prefs.getString('employee_designation') ?? '';
 
+    final maskedToken =
+        bearerToken.isEmpty
+            ? '(none)'
+            : '••••${bearerToken.substring(bearerToken.length > 8 ? bearerToken.length - 8 : 0)}';
     print('🔐 Auth Context - Employee ID: $employeeId');
-    print('🔐 Auth Context - Session ID: $sessionId');
+    print('🔐 Auth Context - Bearer Token: $maskedToken');
     print('🔐 Auth Context - Employee Name: $employeeName');
 
     return {
       'employee_id': employeeId,
-      'session_id': sessionId,
+      'bearer_token': bearerToken,
       'employee_name': employeeName,
       'employee_designation': employeeDesignation,
     };
@@ -178,29 +158,46 @@ class ApiService {
       'employee_id': data['employee_id'] ?? '',
       'is_super_admin': await AppPrefs.getBoolean('is_super_admin'),
       'is_admin': await AppPrefs.getBoolean('is_admin'),
+      // 'hyviun' | 'velon' | '' — saved at login, updated by the toggle
+      'current_business_type':
+          await _prefs.getString('current_business_type') ?? '',
     };
+  }
+
+  /// Persists the employee's current business type locally so the Hyviun /
+  /// Velon toggle shows the right value after an app restart.
+  Future<void> saveCurrentBusinessType(String businessType) async {
+    await _prefs.setString('current_business_type', businessType);
   }
 
   Future<void> saveSession({
     required String employeeId,
-    required String sessionId,
+    required String bearerToken,
     required String employeeName,
     String employeeEmail = '',
     String employeeDesignation = '',
+    String tokenExpiry = '',
     bool isSuperAdmin = false,
     bool isAdmin = false,
+    String currentBusinessType = '',
   }) async {
     await _prefs.setString('employee_id', employeeId);
-    await _prefs.setString('session_id', sessionId);
+    await _prefs.setString('bearer_token', bearerToken);
+    await _prefs.setString('token_expiry', tokenExpiry);
     await _prefs.setString('employee_name', employeeName);
     await _prefs.setString('employee_email', employeeEmail);
     await _prefs.setString('employee_designation', employeeDesignation);
     await _prefs.setBool('is_super_admin', isSuperAdmin);
     await _prefs.setBool('is_admin', isAdmin); // ← ADD THIS LINE (if missing)
     await _prefs.setBool('is_logged_in', true);
+    await _prefs.setString('current_business_type', currentBusinessType);
 
+    print('💾 Session saved - Business Type: $currentBusinessType');
     print('💾 Session saved - Employee ID: $employeeId');
-    print('💾 Session saved - Session ID: $sessionId');
+    print(
+      '💾 Session saved - Bearer Token: ${bearerToken.isEmpty ? "(none)" : "received"}',
+    );
+    print('💾 Session saved - Token Expiry: $tokenExpiry');
     print('💾 Session saved - Employee Name: $employeeName');
     print('💾 Session saved - Employee Email: $employeeEmail');
     print('💾 Session saved - Designation: $employeeDesignation');
@@ -219,7 +216,8 @@ class ApiService {
 
       // vcon must include employee_id so the server knows which employee
       // to look up — matching the required format:
-      // { "redir": {...}, "acon": { "employee_id": "...", "session_id": "..." }, "vcon": { "employee_id": "..." } }
+      // { "redir": {...}, "acon": { "employee_id": "..." }, "vcon": { "employee_id": "..." } }
+      // (auth itself is carried in the Authorization: Bearer header, not acon)
       final response = await callApi(
         requestTag: 'user_management',
         vcon: {'employee_id': employeeId},
@@ -252,26 +250,104 @@ class ApiService {
     return modules.contains(moduleTag);
   }
 
+  // ============ B2O ACCESS (driven by config.php -> B2O_ACCESS) ============
+
+  /// Loads the B2O access map ({required_role: {hyviun: admin, velon: superadmin},
+  /// role_rank: {...}}) defined in config.php. Cached in prefs; pass
+  /// [forceRefresh] to re-fetch. Returns an empty map if it cannot be loaded.
+  Future<Map<String, dynamic>> getB2OAccessConfig({
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh) {
+      final raw = await _prefs.getString('b2o_access_config') ?? '';
+      if (raw.isNotEmpty) {
+        try {
+          return Map<String, dynamic>.from(jsonDecode(raw));
+        } catch (_) {}
+      }
+    }
+    try {
+      final response = await callApi(
+        requestTag: 'b2o_access',
+        vcon: {},
+        requireAuth: true,
+      );
+      final content = response['content'];
+      if (content != null && content['error'] == false) {
+        final cfg = Map<String, dynamic>.from(content['b2o_access'] ?? {});
+        if (cfg.isNotEmpty) {
+          await _prefs.setString('b2o_access_config', jsonEncode(cfg));
+          return cfg;
+        }
+      }
+    } catch (e) {
+      print('❌ Failed to fetch B2O access config: $e');
+    }
+    return {};
+  }
+
+  /// True when the logged-in employee may approve / place B2O pre-orders for
+  /// their CURRENT business type, per the map in config.php. No role names are
+  /// hardcoded here. Missing config / unknown business type -> false.
+  Future<bool> hasB2OAccess({String? businessType}) async {
+    final cfg = await getB2OAccessConfig();
+    final required =
+        (cfg['required_role'] as Map?)?.cast<String, dynamic>() ?? {};
+    final rank = (cfg['role_rank'] as Map?)?.cast<String, dynamic>() ?? {};
+    if (required.isEmpty || rank.isEmpty) return false;
+
+    final bt =
+        (businessType ?? await _prefs.getString('current_business_type') ?? '')
+            .trim()
+            .toLowerCase();
+    final neededRole = required[bt]?.toString();
+    if (neededRole == null || !rank.containsKey(neededRole)) return false;
+
+    final isSuperAdmin = await AppPrefs.getBoolean('is_super_admin');
+    final isAdmin = await AppPrefs.getBoolean('is_admin');
+    final has =
+        isSuperAdmin
+            ? (rank['superadmin'] as num? ?? 0)
+            : (isAdmin ? (rank['admin'] as num? ?? 0) : 0);
+    return has >= (rank[neededRole] as num);
+  }
+
   /// Clears active modules on logout.
   Future<void> clearActiveModules() async {
     await _prefs.remove('active_modules');
+    await _prefs.remove('b2o_access_config');
   }
 
   /// Get full employee profile from session (used by the sidebar)
 
   // ============ LOGIN API ============
-
+  /// Two ways to log in (the server picks the flow from what is sent):
+  ///  • Google flow  → pass [email] + [googleIdToken] (no password)
+  ///    (server verifies the token, then checks employee_profile.employee_mail_id)
+  ///  • Mobile flow  → pass [mobileNumber] + [password] (legacy, still works)
+  /// [password] is optional and is only sent when provided.
   Future<Map<String, dynamic>> login({
-    required String mobileNumber,
-    required String password,
+    String? mobileNumber,
+    String? email,
+    String? googleIdToken,
+    String? password,
   }) async {
-    print('📞 Attempting login for: $mobileNumber');
+    final isEmailLogin = email != null && email.trim().isNotEmpty;
+    print('📞 Attempting login for: ${isEmailLogin ? email : mobileNumber}');
 
-    final vcon = {
-      'mobile_number': mobileNumber,
-      'password': password,
-      'app': 'web_console',
-      'is_web_console': true,
+    // 🔥 Fetch FCM token before building the request
+    final fcmToken = await getFcmToken();
+    print('🔥 FCM token included: ${fcmToken.isNotEmpty ? "yes" : "no"}');
+
+    final vcon = <String, dynamic>{
+      if (isEmailLogin) ...{
+        'email': email!.trim().toLowerCase(),
+        'google_id_token': googleIdToken ?? '',
+      } else
+        'mobile_number': mobileNumber ?? '',
+      if (password != null && password.isNotEmpty) 'password': password,
+      'platform': 'my_nativer', // ← matches your backend spec
+      'fcm_token': fcmToken, // ← the actual token string
     };
 
     final response = await callApi(
@@ -281,12 +357,12 @@ class ApiService {
     );
 
     final content = response['content'];
-
     print('📦 Login response content: $content');
 
     if (content != null && content['error'] == false) {
       final employeeId = content['employee_id']?.toString() ?? '';
-      final sessionId = content['session_id']?.toString() ?? '';
+      final bearerToken = content['bearer_token']?.toString() ?? '';
+      final tokenExpiry = content['token_expiry']?.toString() ?? '';
       final employeeName = content['employee_name']?.toString() ?? '';
       final employeeEmail =
           content['employee_mail_id']?.toString() ??
@@ -301,28 +377,27 @@ class ApiService {
           (content['role_access'] as Map<String, dynamic>?) ?? {};
       final isSuperAdmin = roleAccess['super_admin'] == true;
       final isAdmin = roleAccess['admin'] == true;
+      final currentBusinessType =
+          content['current_business_type']?.toString().trim().toLowerCase() ??
+          '';
 
       print('✅ Login successful - Employee ID: $employeeId');
-      print('✅ Session ID: $sessionId');
-      print('✅ Employee Name: $employeeName');
-      print('✅ Super Admin: $isSuperAdmin | Admin: $isAdmin');
 
-      if (employeeId.isNotEmpty && sessionId.isNotEmpty) {
+      if (employeeId.isNotEmpty && bearerToken.isNotEmpty) {
         await saveSession(
           employeeId: employeeId,
-          sessionId: sessionId,
+          bearerToken: bearerToken,
           employeeName: employeeName,
           employeeEmail: employeeEmail,
           employeeDesignation: employeeDesignation,
+          tokenExpiry: tokenExpiry,
           isSuperAdmin: isSuperAdmin,
           isAdmin: isAdmin,
+          currentBusinessType: currentBusinessType,
         );
-        print('✅ Session saved successfully');
-        // Fetch and cache active modules right after login
         await fetchAndSaveActiveModules();
-        print('✅ Active modules loaded after login');
-      } else {
-        print('❌ Warning: Employee ID or Session ID is empty!');
+        await getB2OAccessConfig(forceRefresh: true);
+        print('✅ Session saved + modules loaded');
       }
     } else {
       print('❌ Login failed: ${content?['message']}');
@@ -342,15 +417,6 @@ class ApiService {
       requireAuth: true,
     );
     return response;
-  }
-
-  // ── SESSION PING (used by SessionWatchdog) ────────────────────────────────
-  // Calls a lightweight authenticated endpoint just to check if the session
-  // is still valid. If the server returns "Session Expired", callApi handles
-  // the redirect automatically. Uses get_revenue since it's already available;
-  // replace with any cheap endpoint if you have one.
-  Future<void> pingSession() async {
-    await callApi(requestTag: 'get_revenue', vcon: {}, requireAuth: true);
   }
 
   /// Add page visit log
@@ -410,14 +476,27 @@ class ApiService {
       'vcon': vcon,
     };
 
+    final headers = <String, String>{'Content-Type': 'application/json'};
+
     if (requireAuth) {
       final authContext = await getAuthContext();
+      final bearerToken = authContext['bearer_token'] ?? '';
 
-      // For logout, we should still try to send auth context if available
       if (authContext['employee_id']?.isNotEmpty == true &&
-          authContext['session_id']?.isNotEmpty == true) {
-        requestBody['acon'] = authContext;
-        print('🔐 Auth context added for $requestTag');
+          bearerToken.isNotEmpty) {
+        // Bearer token is sent both ways: as the standard Authorization
+        // header, AND inside acon.bearer_token — WEB_API.php actually reads
+        // it from acon (see the working staff_login → delivery_person_task
+        // Postman flow), so leaving it out of acon is what was producing
+        // "Missing authentication token! Please Login Again!" on every call
+        // despite the header being attached correctly.
+        headers['Authorization'] = 'Bearer $bearerToken';
+        requestBody['acon'] = {
+          'employee_id': authContext['employee_id'],
+          'employee_name': authContext['employee_name'],
+          'bearer_token': bearerToken,
+        };
+        print('🔐 Bearer token attached for $requestTag');
       } else if (requestTag != 'staff_logout_web') {
         // Only warn for non-logout requests
         print('⚠️ Warning: No valid auth context for $requestTag');
@@ -430,7 +509,7 @@ class ApiService {
     try {
       final response = await http.post(
         Uri.parse(baseUrl),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
         body: jsonEncode(requestBody),
       );
 
@@ -443,15 +522,23 @@ class ApiService {
       // before reading the body discards that message, so we always decode first.
       final data = jsonDecode(response.body);
 
-      // ── SESSION EXPIRY DETECTION ──────────────────────────────────────────
-      // Any response with error:true and a "Session Expired" message means
-      // the server invalidated the session (e.g. login on another device).
-      // We clear local storage and redirect to /login globally via
+      // ── AUTH EXPIRY DETECTION ──────────────────────────────────────────
+      // Any response with error:true and a message indicating the token/
+      // session is no longer valid means the server rejected it (e.g.
+      // expired after 24hrs, or logged in elsewhere invalidated it). We
+      // clear local storage and redirect to /login globally via
       // navigatorKey — no per-screen handling needed anywhere in the app.
       if (requestTag != 'staff_logout_web' &&
           data['content']?['error'] == true) {
-        final msg = (data['content']['message'] ?? '') as String;
-        if (msg.toLowerCase().contains('session expired')) {
+        final msg =
+            ((data['content']['message'] ?? '') as String).toLowerCase();
+        final isAuthExpired =
+            msg.contains('session expired') ||
+            msg.contains('token expired') ||
+            msg.contains('invalid token') ||
+            msg.contains('missing authentication token') ||
+            msg.contains('please login again');
+        if (isAuthExpired) {
           await logout(); // wipe local session
           await _redirectToLogin(); // global redirect — works from any screen
           throw const SessionExpiredException();
@@ -931,34 +1018,9 @@ class ApiService {
   static String allowanceImageProxyUrl(String fileName) {
     final clean = fileName.replaceAll('\\', '/');
     final encoded = Uri.encodeComponent(clean);
-    return 'https://ni.nativer.in/hc/crista/api/Purchase/purchase_image_proxy.php?image_path=$encoded';
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Purchase/purchase_image_proxy.php?image_path=$encoded';
   }
 
-  /// Delivery-eligible staff (Delivery Executive / Delivery and Operation,
-  /// per `designation_filter` in the response) — used to power the
-  /// "Assign Delivery Person" autocomplete on the live order detail screen.
-  /// Only `active == "1"` employees are returned by the server.
-  Future<List<Map<String, dynamic>>> getDeliveryEmployeeList() async {
-    final response = await callApi(
-      requestTag: 'delivery_employee_list',
-      vcon: {},
-      requireAuth: true,
-    );
-
-    final content = response['content'] as Map<String, dynamic>? ?? {};
-    if (content['error'] == true) {
-      throw Exception(
-        content['message'] ?? 'Failed to load delivery employees',
-      );
-    }
-
-    final data = content['employees'] as List? ?? [];
-    return data
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .where((e) => '${e['active'] ?? '1'}' == '1')
-        .toList();
-  }
   // ── ALLOWANCE APIs ──────────────────────────────────────────────────────
 
   Future<Map<String, dynamic>> getAllowance({
@@ -1207,6 +1269,26 @@ class ApiService {
     );
     return response;
   }
+
+  // ============ VELOSTAT (VELON PRODUCT SUMMARY) API ============
+
+  /// Overall totals + date-wise created/updated counts for VELN_ shops,
+  /// shop products and velon product details.
+  /// [fromDate] / [toDate] must be 'YYYY-MM-DD'.
+  /// Returns the `content` map: { error, message, filters, report }.
+  Future<Map<String, dynamic>> getVelonProductSummary({
+    required String fromDate,
+    required String toDate,
+  }) async {
+    final response = await callApi(
+      requestTag: 'velon_product_summary',
+      vcon: {'from_date': fromDate, 'to_date': toDate},
+      requireAuth: true,
+    );
+    final content = response['content'];
+    if (content is Map) return Map<String, dynamic>.from(content);
+    return {'error': true, 'message': 'Invalid response from server'};
+  }
   // ============ SALES DETAILS API ============
 
   Future<Map<String, dynamic>> getSalesDetails(String userId) async {
@@ -1241,6 +1323,32 @@ class ApiService {
 
     final data = response['content']?['data'] as List? ?? [];
     return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  /// Delivery-eligible staff (Delivery Executive / Delivery and Operation,
+  /// per `designation_filter` in the response) — used to power the
+  /// "Assign Delivery Person" autocomplete on the live order detail screen.
+  /// Only `active == "1"` employees are returned by the server.
+  Future<List<Map<String, dynamic>>> getDeliveryEmployeeList() async {
+    final response = await callApi(
+      requestTag: 'delivery_employee_list',
+      vcon: {},
+      requireAuth: true,
+    );
+
+    final content = response['content'] as Map<String, dynamic>? ?? {};
+    if (content['error'] == true) {
+      throw Exception(
+        content['message'] ?? 'Failed to load delivery employees',
+      );
+    }
+
+    final data = content['employees'] as List? ?? [];
+    return data
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((e) => '${e['active'] ?? '1'}' == '1')
+        .toList();
   }
 
   Future<Map<String, dynamic>> getAllTaskReport({
@@ -1513,7 +1621,7 @@ class ApiService {
   Future<Map<String, dynamic>> getBannersDirect() async {
     try {
       final url =
-          'https://ni.nativer.in/hc/crista/api/Product/GetBanner.php?t=${DateTime.now().millisecondsSinceEpoch}';
+          'https://ni.nativer.in/ac/gamma/crista/api/Product/GetBanner.php?t=${DateTime.now().millisecondsSinceEpoch}';
 
       final response = await http.get(
         Uri.parse(url),
@@ -1538,13 +1646,76 @@ class ApiService {
     }
   }
 
+  //// expense photo upload
+  // ── Expense Bill Image Upload ──────────────────────────────────────────
+  static const String expenseBillImageUploadUrl =
+      'https://inferon.in/poc/spotcat/api/Expense/ExpenseImageUpload.php';
+
+  /// Direct URL of a saved expense bill: https://inferon.in/poc/crums/<image_name>
+  static String expenseImageUrl(String imageName) {
+    return 'https://inferon.in/poc/crums/$imageName';
+  }
+
+  /// Proxy URL for displaying an expense bill (same pattern as the stock /
+  /// product icons). [imagePath] is the image_path returned in the expense
+  /// response. NOTE: reuses purchase_image_proxy.php (like allowanceImageProxyUrl)
+  /// — swap the script name here if a dedicated expense proxy is created.
+  static String expenseImageProxyUrl(String imagePath) {
+    final clean = imagePath.replaceAll('\\', '/');
+    final encoded = Uri.encodeComponent(clean);
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Purchase/purchase_image_proxy.php?image_path=$encoded';
+  }
+
+  Future<String> uploadExpenseBillImage(
+    List<int> imageBytes,
+    String fileName,
+  ) async {
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse(expenseBillImageUploadUrl),
+    );
+    request.files.add(
+      http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
+    );
+
+    print('📤 Expense Bill upload → fileName: $fileName');
+    final streamed = await request.send();
+    final responseData = await streamed.stream.bytesToString();
+    print('📥 Expense Bill upload → status: ${streamed.statusCode}');
+    print('📥 Expense Bill upload → body: $responseData');
+
+    if (streamed.statusCode != 200) {
+      throw Exception('Expense Bill upload HTTP error: ${streamed.statusCode}');
+    }
+
+    final jsonStart = responseData.indexOf('{');
+    final jsonEnd = responseData.lastIndexOf('}') + 1;
+    final cleanJson =
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
+
+    final jsonData = jsonDecode(cleanJson);
+    if (jsonData['error'] == true) {
+      throw Exception(
+        jsonData['message'] ?? 'Expense Bill image upload failed',
+      );
+    }
+
+    final saved = (jsonData['fileName'] as String?)?.trim();
+    if (saved == null || saved.isEmpty) {
+      throw Exception('PHP did not return a fileName for expense bill image');
+    }
+    return saved;
+  }
+
   /// Reorder banners - Direct call to ReorderBanner.php
   Future<Map<String, dynamic>> reorderBannersDirect(
     List<Map<String, dynamic>> orderData,
   ) async {
     try {
       final url =
-          'https://ni.nativer.in/hc/crista/api/Product/ReorderBanner.php';
+          'https://ni.nativer.in/ac/gamma/crista/api/Product/ReorderBanner.php';
 
       final response = await http.post(
         Uri.parse(url),
@@ -1574,7 +1745,7 @@ class ApiService {
   Future<Map<String, dynamic>> deleteBannerDirect(String filename) async {
     try {
       final url =
-          'https://ni.nativer.in/hc/crista/api/Product/DeleteBanner.php';
+          'https://ni.nativer.in/ac/gamma/crista/api/Product/DeleteBanner.php';
 
       // Use FormData as per the PHP file expects
       final request = http.MultipartRequest('POST', Uri.parse(url));
@@ -1605,7 +1776,7 @@ class ApiService {
   ) async {
     try {
       final url =
-          'https://ni.nativer.in/hc/crista/api/Product/RenameBanner.php';
+          'https://ni.nativer.in/ac/gamma/crista/api/Product/RenameBanner.php';
 
       // Use FormData as per the PHP file expects
       final request = http.MultipartRequest('POST', Uri.parse(url));
@@ -1649,49 +1820,82 @@ class ApiService {
   /// PHP saves product icons to: mobility/products/<productId>.jpg
   /// The proxy relays the request through the server to avoid CORS / auth issues.
   static String productIconProxyUrl(String productId, {String? extension}) {
-    final ext = extension ?? 'jpg';
+    final ext = extension ?? 'png';
     final imagePath = 'products/$productId.$ext';
     final encoded = Uri.encodeComponent(imagePath);
-    return 'https://ni.nativer.in/hc/crista/api/Product/product_icon_proxy.php?image_path=$encoded';
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Product/product_icon_proxy.php?image_path=$encoded';
   }
 
   // Dedicated product icon upload endpoint
   static const String productIconUploadUrl =
-      'https://ni.nativer.in/hc/crista/api/Product/UploadIcon.php';
+      'https://ni.nativer.in/ac/gamma/crista/api/Product/UploadIcon.php';
+
+  // ── Package icon proxy — mirrors productIconProxyUrl, but points at the
+  // dedicated package proxy endpoint.
+  // PHP saves package icons to: mobility/products/<productId>.<ext>
+  // (same physical folder as product icons — only the proxy script differs).
+  // The proxy relays the request through the server to avoid CORS / auth issues.
+  static String packageIconProxyUrl(String productId, {String? extension}) {
+    final ext = extension ?? 'jpg';
+    final imagePath = 'package/$productId.$ext';
+    final encoded = Uri.encodeComponent(imagePath);
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Product/'
+        'product_icon_proxy.php?image_path=$encoded';
+  }
 
   /// Upload a product icon to UploadIcon.php.
   ///
-  /// Mirrors the PHP/JS handleIconUpload — POSTs multipart with:
-  ///   image      → the image file bytes
-  ///   product_id → the product's ID
+  /// Mirrors the Postman request — POSTs multipart/form-data with:
+  ///   product_id    → the plain product id (PID_01245) — never PID_01245_2
+  ///                   (the slot is carried only by the image file name)
+  ///   employee_id   → logged-in employee (from session)
+  ///   employee_name → logged-in employee name (from session)
+  ///   image         → the image file (PNG), with its own original file name
+  ///   product_image_name → ONLY when replacing an existing icon: that icon's
+  ///                   current name from `product_image` (e.g. PID_01245_2,
+  ///                   no extension). Omitted when the slot is empty.
   ///
   /// Throws on HTTP error or if the server returns error=true.
   Future<void> uploadProductIcon(
     String productId,
     List<int> imageBytes,
-    String fileName,
-  ) async {
+    String fileName, {
+    String? productImageName,
+  }) async {
+    final authContext = await getAuthContext();
+
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(productIconUploadUrl),
     );
     request.fields['product_id'] = productId;
+    request.fields['employee_id'] = authContext['employee_id'] ?? '';
+    request.fields['employee_name'] = authContext['employee_name'] ?? '';
+    if (productImageName != null && productImageName.isNotEmpty) {
+      request.fields['product_image_name'] = productImageName;
+    }
     request.files.add(
       http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
     );
 
     print('📤 Icon upload → productId: $productId');
+    print(
+      '📤 Icon upload → product_image_name: ${productImageName ?? '(new)'}',
+    );
+    print(
+      '📤 Icon upload → employee: ${authContext['employee_id']} / ${authContext['employee_name']}',
+    );
     print('📤 Icon upload → fileName: $fileName');
-    print('📤 Icon upload → fileSize: \${imageBytes.length ~/ 1024} KB');
+    print('📤 Icon upload → fileSize: ${imageBytes.length ~/ 1024} KB');
 
     final streamed = await request.send();
     final responseData = await streamed.stream.bytesToString();
 
-    print('📥 Icon upload → HTTP status: \${streamed.statusCode}');
+    print('📥 Icon upload → HTTP status: ${streamed.statusCode}');
     print('📥 Icon upload → Raw response: $responseData');
 
     if (streamed.statusCode != 200) {
-      throw Exception('Icon upload HTTP error: \${streamed.statusCode}');
+      throw Exception('Icon upload HTTP error: ${streamed.statusCode}');
     }
 
     // Strip any stray PHP notices/warnings before JSON
@@ -1710,6 +1914,95 @@ class ApiService {
     }
 
     print('✅ Icon upload → success for productId: $productId');
+  }
+
+  // ============ PRODUCT AUDIO + VIDEO ============
+  static const String productAudioVideoUpdateUrl =
+      'https://ni.nativer.in/ac/gamma/crista/api/Product/product_audio_video_update.php';
+
+  /// Upload / update a product's audio file and video URLs.
+  ///
+  /// multipart/form-data, same keys as the working Postman request:
+  ///   vcon[product_id]     → product id
+  ///   vcon[product_name]   → product name
+  ///   vcon[product_video]  → JSON array string of video URLs
+  ///   vcon[remove_audio]   → '1' only when the user removed the saved audio
+  ///   acon[employee_id]    → logged-in employee id
+  ///   acon[employee_name]  → logged-in employee name
+  ///   product_audio[]      → audio file (only when a new one was picked)
+  ///
+  /// Throws on HTTP error or if the server returns content.error = true.
+  Future<void> uploadProductAudioVideo({
+    required String productId,
+    required String productName,
+    List<int>? audioBytes,
+    String? audioFileName,
+    required List<String> videoUrls,
+    bool removeAudio = false,
+  }) async {
+    final auth = await getAuthContext();
+
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse(productAudioVideoUpdateUrl),
+    );
+    request.fields['vcon[product_id]'] = productId;
+    request.fields['vcon[product_name]'] = productName;
+    request.fields['vcon[product_video]'] = jsonEncode(videoUrls);
+    if (removeAudio && audioBytes == null) {
+      request.fields['vcon[remove_audio]'] = '1';
+    }
+    request.fields['acon[employee_id]'] = auth['employee_id'] ?? '';
+    request.fields['acon[employee_name]'] = auth['employee_name'] ?? '';
+
+    if (audioBytes != null) {
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'product_audio[]',
+          audioBytes,
+          filename: audioFileName ?? 'audio.mp3',
+        ),
+      );
+    }
+
+    print('📤 AV upload → productId: $productId ($productName)');
+    print(
+      '📤 AV upload → employee: ${auth['employee_id']} / ${auth['employee_name']}',
+    );
+    print(
+      '📤 AV upload → audio: ${audioFileName ?? '-'} '
+      '(${audioBytes == null ? 0 : audioBytes.length ~/ 1024} KB)',
+    );
+    print('📤 AV upload → videos: ${videoUrls.length}');
+
+    final streamed = await request.send();
+    final responseData = await streamed.stream.bytesToString();
+
+    print('📥 AV upload → HTTP status: ${streamed.statusCode}');
+    print('📥 AV upload → Raw response: $responseData');
+
+    if (streamed.statusCode != 200) {
+      throw Exception('Audio/Video upload HTTP error: ${streamed.statusCode}');
+    }
+
+    // Strip any stray PHP notices/warnings before JSON
+    final jsonStart = responseData.indexOf('{');
+    final jsonEnd = responseData.lastIndexOf('}') + 1;
+    final cleanJson =
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
+
+    final jsonData = jsonDecode(cleanJson);
+    // Response shape: { "acon": {...}, "content": { "error": false, ... } }
+    final content =
+        (jsonData is Map && jsonData['content'] is Map)
+            ? jsonData['content']
+            : jsonData;
+    if (content['error'] == true || content['error'] == 1) {
+      throw Exception(content['message'] ?? 'Audio/Video upload failed');
+    }
+    print('✅ AV upload → success for productId: $productId');
   }
 
   // ============ UPLOAD CATEGORY ICON ============
@@ -1757,7 +2050,11 @@ class ApiService {
 
   // Dedicated banner upload endpoint — mirrors JS: ../../api/Product/UploadBanner.php
   static const String bannerUploadUrl =
-      'https://ni.nativer.in/hc/crista/api/Product/UploadBanner.php';
+      'https://ni.nativer.in/ac/gamma/crista/api/Product/UploadBanner.php';
+
+  // Velon business-type banners use their own upload endpoint.
+  static const String velonBannerUploadUrl =
+      'https://ni.nativer.in/ac/gamma/crista/api/velon_banner_management/velon_banner_upload.php';
 
   /// Upload a product banner to UploadBanner.php.
   ///
@@ -1776,10 +2073,15 @@ class ApiService {
     required String id, // spu_id or offer_id
     required List<int> imageBytes,
     required String fileName,
+    String businessType = 'hyviun', // 'hyviun' → old path, 'velon' → velon path
   }) async {
     final authContext = await getAuthContext();
 
-    final request = http.MultipartRequest('POST', Uri.parse(bannerUploadUrl));
+    final isVelon = businessType.trim().toLowerCase() == 'velon';
+    final uploadUrl = isVelon ? velonBannerUploadUrl : bannerUploadUrl;
+    print('📤 Banner upload → businessType: $businessType | URL: $uploadUrl');
+
+    final request = http.MultipartRequest('POST', Uri.parse(uploadUrl));
     request.fields['product_id'] = productId;
     request.fields['type'] = type;
     request.fields['id'] = id;
@@ -1822,21 +2124,157 @@ class ApiService {
     print('✅ Banner upload → success for productId: $productId, type: $type');
   }
 
+  // ============ PACKAGE ICON / BANNER UPLOAD ============
+  // Same request shape as uploadProductIcon / uploadProductBanner — only the
+  // endpoint path differs (…/api/Package/ instead of …/api/Product/).
+
+  // Dedicated package icon upload endpoint
+  static const String packageIconUploadUrl =
+      'https://ni.nativer.in/ac/gamma/crista/api/package/UploadIcon.php';
+
+  // Dedicated package banner upload endpoint
+  static const String packageBannerUploadUrl =
+      'https://ni.nativer.in/ac/gamma/crista/api/package/UploadBanner.php';
+
+  /// Strips stray PHP notices/warnings around the JSON body.
+  String _cleanUploadJson(String raw) {
+    final jsonStart = raw.indexOf('{');
+    final jsonEnd = raw.lastIndexOf('}') + 1;
+    return (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? raw.substring(jsonStart, jsonEnd)
+        : raw;
+  }
+
+  /// Upload a package icon to Package/UploadIcon.php.
+  ///
+  /// POSTs multipart with:
+  ///   image      → the image file bytes
+  ///   product_id → the package's product ID
+  ///
+  /// Throws on HTTP error or if the server returns error=true.
+  Future<void> uploadPackageIcon(
+    String productId,
+    List<int> imageBytes,
+    String fileName,
+  ) async {
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse(packageIconUploadUrl),
+    );
+    request.fields['product_id'] = productId;
+    request.files.add(
+      http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
+    );
+
+    print('📤 Package icon upload → URL: $packageIconUploadUrl');
+    print('📤 Package icon upload → productId: $productId');
+    print('📤 Package icon upload → fileName: $fileName');
+    print('📤 Package icon upload → fileSize: ${imageBytes.length ~/ 1024} KB');
+
+    final streamed = await request.send();
+    final responseData = await streamed.stream.bytesToString();
+
+    print('📥 Package icon upload → HTTP status: ${streamed.statusCode}');
+    print('📥 Package icon upload → Raw response: $responseData');
+
+    if (streamed.statusCode != 200) {
+      throw Exception('Package icon upload HTTP error: ${streamed.statusCode}');
+    }
+
+    final jsonData = jsonDecode(_cleanUploadJson(responseData));
+    if (jsonData['error'] == true || jsonData['error'] == 1) {
+      throw Exception(jsonData['message'] ?? 'Package icon upload failed');
+    }
+
+    print('✅ Package icon upload → success for productId: $productId');
+  }
+
+  /// Upload a package banner to Package/UploadBanner.php.
+  ///
+  /// POSTs multipart with:
+  ///   image         → the image file bytes
+  ///   type          → 'spu' or 'offer'
+  ///   id            → spu_id or offer_id
+  ///   product_id    → the package's product ID
+  ///   employee_id   → from session
+  ///   employee_name → from session
+  ///
+  /// Throws on HTTP error or if the server returns error=true.
+  Future<void> uploadPackageBanner({
+    required String productId,
+    required String type, // 'spu' or 'offer'
+    required String id, // spu_id or offer_id
+    required List<int> imageBytes,
+    required String fileName,
+  }) async {
+    final authContext = await getAuthContext();
+
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse(packageBannerUploadUrl),
+    );
+    request.fields['product_id'] = productId;
+    request.fields['type'] = type;
+    request.fields['id'] = id;
+    request.fields['employee_id'] = authContext['employee_id'] ?? '';
+    request.fields['employee_name'] = authContext['employee_name'] ?? '';
+    request.files.add(
+      http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
+    );
+
+    print('📤 Package banner upload → URL: $packageBannerUploadUrl');
+    print('📤 Package banner upload → productId: $productId');
+    print('📤 Package banner upload → type: $type | id: $id');
+    print('📤 Package banner upload → fileName: $fileName');
+    print(
+      '📤 Package banner upload → fileSize: ${imageBytes.length ~/ 1024} KB',
+    );
+
+    final streamed = await request.send();
+    final responseData = await streamed.stream.bytesToString();
+
+    print('📥 Package banner upload → HTTP status: ${streamed.statusCode}');
+    print('📥 Package banner upload → Raw response: $responseData');
+
+    if (streamed.statusCode != 200) {
+      throw Exception(
+        'Package banner upload HTTP error: ${streamed.statusCode}',
+      );
+    }
+
+    final jsonData = jsonDecode(_cleanUploadJson(responseData));
+    if (jsonData['error'] == true || jsonData['error'] == 1) {
+      throw Exception(jsonData['message'] ?? 'Package banner upload failed');
+    }
+
+    print('✅ Package banner upload → success for productId: $productId');
+  }
+
   // ── Banner image proxy — same pattern as packingImageProxyUrl / productIconProxyUrl.
   // PHP serves banner images from: mobility/banner/
   // The proxy relays the request through the server to avoid CORS / auth issues.
-  // [type]      'spu' or 'offer'
-  // [cleanId]   the raw numeric/string ID (SPU_ / OFR_ prefix already stripped)
-  // [cacheBust] optional int — pass DateTime.now().millisecondsSinceEpoch ~/ 60000
-  static String bannerImageProxyUrl(String filename) {
-    // Proxy lives alongside GetBannerById.php under /hc/crista/api/Product/
-    // Accepts: banner_name=SPU_008305_3.png  (filename from getBannerById response)
-    // URI-encode exactly like productIconProxyUrl does — prevents broken URLs
-    // if filename contains special chars (underscores, dots are safe but
-    // encoding is the correct pattern to follow consistently).
-    final encoded = Uri.encodeComponent(filename);
-    return 'https://ni.nativer.in/hc/crista/api/Product/'
+  //
+  // Also used by Velon banner images (see velonBannerImageUrl below) — the
+  // proxy serves the bytes with CORS headers so Image.network works on
+  // Flutter web, where the direct static file URL is blocked.
+  static String bannerImageProxyUrl(
+    String filename, {
+    String businessType = 'hyviun', // kept for compatibility — ignored
+  }) {
+    final clean = filename.split('/').last;
+    final encoded = Uri.encodeComponent(clean);
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Product/'
         'banner_image_proxy.php?banner_name=$encoded';
+  }
+
+  // ── Package banner proxy — packages only. Same idea as bannerImageProxyUrl,
+  // but served by the dedicated package endpoint (api/package/...), so package
+  // banners never go through the shared Product/banner_image_proxy.php.
+  static String packageBannerImageProxyUrl(String filename) {
+    final clean = filename.split('/').last;
+    final encoded = Uri.encodeComponent(clean);
+    return 'https://ni.nativer.in/ac/gamma/crista/api/package/'
+        'banner_image_proxy_package.php?banner_name=$encoded';
   }
 
   // ── GetBannerById — mirrors JS checkBannerExists() / GET GetBannerById.php ──
@@ -1857,7 +2295,7 @@ class ApiService {
     final cacheBust = DateTime.now().millisecondsSinceEpoch;
 
     final uri = Uri.parse(
-      'https://ni.nativer.in/hc/crista/api/Product/GetBannerById.php'
+      'https://ni.nativer.in/ac/gamma/crista/api/Product/GetBannerById.php'
       '?id=$cleanId&type=$type&t=$cacheBust',
     );
 
@@ -2149,10 +2587,16 @@ class ApiService {
   /// fetches the entire product catalog in one call. Category and unit ride
   /// along on each product record, so PurchaseEntryScreen derives them
   /// straight from the chosen product instead of separate dropdowns.
-  Future<List<Map<String, dynamic>>> getQuickStoreProductList() async {
+  ///
+  /// [businessType] ('hyviun' | 'velon') filters the catalog server-side via
+  /// vcon.business_type. When null/empty no filter is sent (all products).
+  Future<List<Map<String, dynamic>>> getQuickStoreProductList({
+    String? businessType,
+  }) async {
+    final bt = businessType?.trim() ?? '';
     final response = await callApi(
       requestTag: 'get_quick_store_product_list',
-      vcon: {},
+      vcon: {if (bt.isNotEmpty) 'business_type': bt},
       requireAuth: true,
     );
     final list = response['content']?['products'];
@@ -2218,6 +2662,155 @@ class ApiService {
     return response['content'] ?? {};
   }
 
+  // ============ VELON BANNER APIs ============
+  // ─────────────────────────────────────────────────────────────────────────
+  // Endpoints used by velon_banner_management_ui.php:
+  //   • list / rename / delete  → WEB_API.php (via callApi, auth reused)
+  //   • upload                  → dedicated velon_banner_upload.php
+  //   • display                 → dedicated velon_banner_proxy.php
+  //                                (CORS-safe; the direct static folder is
+  //                                 blocked by browser CORS on Flutter web)
+  //
+  // IMPORTANT — response shapes vary:
+  //   list   → { "velon_banner": [...] }                    (no "content")
+  //   delete → { "error": false, "message": "...", ... }     (no "content")
+  //   rename → { "error": false, "message": "...", ... }     (no "content")
+  // Every method below unwraps `content` if present and falls back to the
+  // top-level map otherwise, so it works regardless of envelope.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /// Direct folder (kept for reference — bypasses CORS only on native,
+  /// blocked on Flutter web):
+  ///   https://ni.nativer.in/hc/mobility/velon_banner/<file>
+  static const String velonBannerImageBaseUrl =
+      'https://ni.nativer.in/hc/mobility/velon_banner/';
+
+  /// Dedicated Velon banner proxy — serves the bytes with CORS headers so
+  /// Image.network works on Flutter web. Deploy velon_banner_proxy.php
+  /// next to banner_image_proxy.php on the server.
+  static const String velonBannerProxyUrl =
+      'https://ni.nativer.in/ac/gamma/crista/api/Product/'
+      'velon_banner_proxy.php';
+
+  /// Build the CORS-safe URL for a Velon banner image.
+  /// `Uri.encodeComponent` is required — Velon filenames contain spaces and
+  /// parentheses; without encoding `Image.network` throws before any request.
+  static String velonBannerImageUrl(String filename) {
+    final clean = filename.split('/').last;
+    final encoded = Uri.encodeComponent(clean);
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    return '$velonBannerProxyUrl?banner_name=$encoded&t=$ts';
+  }
+
+  /// Some Velon endpoints return `{...}` at the top level, others wrap it in
+  /// `{"content": {...}}`. This returns the payload map regardless of shape.
+  Map<String, dynamic> _unwrapVelonResponse(Map<String, dynamic> response) {
+    final c = response['content'];
+    if (c is Map) return Map<String, dynamic>.from(c);
+    return Map<String, dynamic>.from(response);
+  }
+
+  /// Returns true when the map represents an *error* (any of the truthy
+  /// representations the backend sometimes uses). A response that lacks the
+  /// key entirely, or has it as false/0/"false"/null, is treated as success.
+  bool _isVelonError(Map<String, dynamic> data) {
+    final v = data['error'];
+    return v == true || v == 1 || v == '1' || v == 'true';
+  }
+
+  /// velon_list_banners — returns the list of banner filenames.
+  /// Accepts both { velon_banner: [...] } and { content: { velon_banner: [...] } }.
+  Future<List<String>> getVelonBannersList() async {
+    final response = await callApi(
+      requestTag: 'velon_list_banners',
+      vcon: {},
+      requireAuth: true,
+    );
+
+    final data = _unwrapVelonResponse(response);
+    if (_isVelonError(data)) {
+      throw Exception(data['message'] ?? 'Failed to load Velon banners');
+    }
+    final list = data['velon_banner'];
+    if (list is List) return list.map((e) => e.toString()).toList();
+    return [];
+  }
+
+  /// velon_rename_banner — renames a banner file server-side.
+  /// Returns the unwrapped response map. Check `isVelonResponseError(...)`
+  /// on the caller side to decide success vs failure.
+  Future<Map<String, dynamic>> renameVelonBanner({
+    required String oldName,
+    required String newName,
+  }) async {
+    final response = await callApi(
+      requestTag: 'velon_rename_banner',
+      vcon: {'old_name': oldName, 'new_name': newName},
+      requireAuth: true,
+    );
+    return _unwrapVelonResponse(response);
+  }
+
+  /// velon_delete_banner — deletes a banner file.
+  /// Returns the unwrapped response map. Check `isVelonResponseError(...)`
+  /// on the caller side to decide success vs failure.
+  Future<Map<String, dynamic>> deleteVelonBanner(String fileName) async {
+    final response = await callApi(
+      requestTag: 'velon_delete_banner',
+      vcon: {'file_name': fileName},
+      requireAuth: true,
+    );
+    return _unwrapVelonResponse(response);
+  }
+
+  /// velon_banner_upload.php — uploads a new Velon banner (PNG only, ≤ 350 KB
+  /// enforced client-side; the server also validates).
+  Future<Map<String, dynamic>> uploadVelonBanner({
+    required List<int> imageBytes,
+    required String fileName,
+  }) async {
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse(velonBannerUploadUrl),
+    );
+    request.files.add(
+      http.MultipartFile.fromBytes('image', imageBytes, filename: fileName),
+    );
+
+    print('📤 Velon banner upload → URL: $velonBannerUploadUrl');
+    print('📤 Velon banner upload → fileName: $fileName');
+    print('📤 Velon banner upload → size: ${imageBytes.length ~/ 1024} KB');
+
+    final streamed = await request.send();
+    final responseData = await streamed.stream.bytesToString();
+
+    print('📥 Velon banner upload → HTTP ${streamed.statusCode}');
+    print('📥 Velon banner upload → body: $responseData');
+
+    if (streamed.statusCode != 200) {
+      throw Exception('Velon banner upload HTTP error: ${streamed.statusCode}');
+    }
+
+    // Strip stray PHP notices around JSON, same pattern as the other uploaders.
+    final jsonStart = responseData.indexOf('{');
+    final jsonEnd = responseData.lastIndexOf('}') + 1;
+    final cleanJson =
+        (jsonStart >= 0 && jsonEnd > jsonStart)
+            ? responseData.substring(jsonStart, jsonEnd)
+            : responseData;
+
+    final jsonData = jsonDecode(cleanJson) as Map<String, dynamic>;
+    if (_isVelonError(jsonData)) {
+      throw Exception(jsonData['message'] ?? 'Velon banner upload failed');
+    }
+    print('✅ Velon banner upload → success: ${jsonData['file_name']}');
+    return jsonData;
+  }
+
+  /// Public helper so screens can inspect a Velon response's success state
+  /// without re-implementing the truthy-error logic.
+  bool isVelonResponseError(Map<String, dynamic> data) => _isVelonError(data);
+
   /// get_purchase_requirement — lists purchase requirements for the
   /// Approve Purchase Requirement screen. Pass vcon keys as needed:
   /// from_date, to_date, is_approved (0|1), product_name (search).
@@ -2258,6 +2851,22 @@ class ApiService {
   ) async {
     final response = await callApi(
       requestTag: 'approve_purchase_requirement',
+      vcon: vcon,
+      requireAuth: true,
+    );
+    return response['content'] ?? {};
+  }
+
+  /// edit_purchase_person — reassigns the purchase person on an existing
+  /// purchase requirement without touching qty/rate/supplier/approval
+  /// fields. Fails server-side if the requirement is already
+  /// purchase_completed. Pass vcon: pur_req_id, assigned_purchase_person_id,
+  /// assigned_purchased_person_name, updated_by_id, updated_by_name.
+  Future<Map<String, dynamic>> editPurchasePerson(
+    Map<String, dynamic> vcon,
+  ) async {
+    final response = await callApi(
+      requestTag: 'edit_purchase_person',
       vcon: vcon,
       requireAuth: true,
     );
@@ -2385,5 +2994,41 @@ class ApiService {
       requireAuth: true,
     );
     return response['content'] ?? {};
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // SLOT LIST API
+  // Used by the Payment Approver screen's slot filter. Returns the list of
+  // delivery slots (Early Morning, Morning, Noon, Afternoon, Evening) so the
+  // approval list can be narrowed to a specific slot_id (e.g. 'SLT_0002').
+  //
+  // Request:
+  //   redir: { for: 'web', request: 'get_slots' }
+  //   vcon:  {}
+  //   acon:  { employee_id, session_id }  (attached automatically by callApi)
+  //
+  // Response content.data:
+  //   [{ id, slot_id, slot_name, start_time, end_time,
+  //      start_time_formatted, end_time_formatted, created_at, updated_at }]
+  // ═════════════════════════════════════════════════════════════════════════
+  Future<List<Map<String, dynamic>>> getSlots() async {
+    final response = await callApi(
+      requestTag: 'get_slots',
+      vcon: {},
+      requireAuth: true,
+    );
+
+    final content =
+        (response['content'] as Map?)?.cast<String, dynamic>() ?? {};
+
+    if (content['error'] == true) {
+      throw Exception(content['message'] ?? 'Failed to load slots');
+    }
+
+    final list = content['data'] as List? ?? [];
+    return list
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 }

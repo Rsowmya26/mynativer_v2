@@ -535,28 +535,31 @@ class _LineUpScreenState extends State<LineUpScreen> with PageAnalyticsMixin {
       ),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: () {
+          // Back button — plain arrow, no background card.
+          IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+            onPressed: () {
               HapticFeedback.lightImpact();
               Navigator.pop(context);
             },
-            child: Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    _accent.withOpacity(0.1),
-                    _accentDeep.withOpacity(0.1),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(10),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [_accent, _accentDeep],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              child: const Icon(
-                Icons.arrow_back_rounded,
-                color: _accent,
-                size: 19,
-              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.reorder_rounded,
+              size: 18,
+              color: _white,
             ),
           ),
           const SizedBox(width: 10),

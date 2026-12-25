@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/api_service.dart';
 import '../mixins/page_analytics_mixin.dart';
+import 'Statistics/velostat_screen.dart';
 
 class DailyReportScreen extends StatefulWidget {
   const DailyReportScreen({super.key});
@@ -26,6 +27,8 @@ class _DailyReportScreenState extends State<DailyReportScreen>
   bool _isLoading = true;
   String _errorMessage = '';
   Map<String, dynamic> _reportData = {};
+  int _selectedTeamIndex = 0; // team shown from the dropdown
+  static const int _veloStatOption = -1; // static dropdown entry
 
   // Animation
   late AnimationController _fadeController;
@@ -121,14 +124,19 @@ class _DailyReportScreenState extends State<DailyReportScreen>
                 ? _buildLoader()
                 : _errorMessage.isNotEmpty
                 ? _buildError()
-                : RefreshIndicator(
-                  color: _accent,
-                  onRefresh: _loadData,
-                  child: FadeTransition(
-                    opacity: _fadeAnimation,
-                    child: _buildBody(),
-                  ),
-                ),
+                : (_selectedTeamIndex == _veloStatOption
+                    ? FadeTransition(
+                      opacity: _fadeAnimation,
+                      child: _buildBody(),
+                    )
+                    : RefreshIndicator(
+                      color: _accent,
+                      onRefresh: _loadData,
+                      child: FadeTransition(
+                        opacity: _fadeAnimation,
+                        child: _buildBody(),
+                      ),
+                    )),
       ),
     );
   }
@@ -334,6 +342,44 @@ class _DailyReportScreenState extends State<DailyReportScreen>
 
   Widget _buildBody() {
     final byTeam = (_reportData['by_team'] as List?) ?? [];
+    final isVeloStat = _selectedTeamIndex == _veloStatOption;
+    final selectedIndex =
+        isVeloStat
+            ? _veloStatOption
+            : (byTeam.isEmpty
+                ? 0
+                : _selectedTeamIndex.clamp(0, byTeam.length - 1));
+
+    if (byTeam.isEmpty) return const SizedBox.shrink();
+
+    final header = Row(
+      children: [
+        Expanded(
+          child: _buildSectionLabel(
+            'Team Breakdown',
+            Icons.groups_rounded,
+            _teal,
+          ),
+        ),
+        const SizedBox(width: 8),
+        _buildTeamDropdown(byTeam, selectedIndex),
+      ],
+    );
+
+    // VeloStat selected → show that page right here, under the dropdown
+    if (isVeloStat) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+            child: header,
+          ),
+          // No 'Product Summary' app bar here — just the page's cards
+          const Expanded(child: VeloStatScreen(showHeader: false)),
+        ],
+      );
+    }
 
     return SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -341,15 +387,67 @@ class _DailyReportScreenState extends State<DailyReportScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (byTeam.isNotEmpty) ...[
-            // ── Team Breakdown ────────────────────────────────────────────
-            _buildSectionLabel('Team Breakdown', Icons.groups_rounded, _teal),
-            const SizedBox(height: 12),
-            ...byTeam.map(
-              (team) => _buildTeamCard(team as Map<String, dynamic>),
-            ),
-          ],
+          header,
+          const SizedBox(height: 12),
+          // Only the selected team's card is shown
+          _buildTeamCard(byTeam[selectedIndex] as Map<String, dynamic>),
         ],
+      ),
+    );
+  }
+
+  Widget _buildTeamDropdown(List byTeam, int selectedIndex) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 165),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
+        decoration: BoxDecoration(
+          color: _white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: _border),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<int>(
+            value: selectedIndex,
+            isDense: true,
+            isExpanded: true,
+            borderRadius: BorderRadius.circular(14),
+            dropdownColor: _white,
+            icon: const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 20,
+              color: _inkLight,
+            ),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: _ink,
+            ),
+            items: [
+              for (int i = 0; i < byTeam.length; i++)
+                DropdownMenuItem<int>(
+                  value: i,
+                  child: Text(
+                    (byTeam[i] as Map)['team_name']?.toString() ?? 'Unknown',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              // Static option, styled like the team options
+              const DropdownMenuItem<int>(
+                value: _veloStatOption,
+                child: Text(
+                  'Velon',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+            onChanged: (i) {
+              if (i != null) setState(() => _selectedTeamIndex = i);
+            },
+          ),
+        ),
       ),
     );
   }
@@ -623,80 +721,16 @@ class _DailyReportScreenState extends State<DailyReportScreen>
                     ),
                   ),
                   // Trajectory badge
-                  _buildBadge(
-                    '${isPositive ? '+' : ''}${changePct.toStringAsFixed(0)}%',
-                    changeColor,
-                  ),
+                  _buildChangeBadge(changePct),
                 ],
               ),
             ),
 
-            // ── Always-visible content ─────────────────────────────────────
+            // ── Summary cards (hero + small cards) ─────────────────────────
             Container(height: 1, color: _border),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                children: [
-                  _buildMetricRow(
-                    icon: Icons.people_alt_rounded,
-                    iconColor: _accent,
-                    label: 'Subscribers',
-                    metric: team['subscribers'] as Map? ?? {},
-                    isCount: true,
-                  ),
-                  _buildDivider(),
-                  _buildMetricRow(
-                    icon: Icons.visibility_rounded,
-                    iconColor: _teal,
-                    label: 'App Unique Visitors',
-                    metric: team['app_unique_visitors'] as Map? ?? {},
-                    isCount: true,
-                  ),
-                  _buildDivider(),
-                  _buildMetricRow(
-                    icon: Icons.currency_rupee_rounded,
-                    iconColor: _success,
-                    label: 'App Revenue',
-                    metric: team['app_revenue'] as Map? ?? {},
-                    isCurrency: true,
-                  ),
-                  _buildDivider(),
-                  _buildMetricRow(
-                    icon: Icons.shopping_bag_rounded,
-                    iconColor: _purple,
-                    label: 'App Orders',
-                    metric: team['app_orders_count'] as Map? ?? {},
-                    isCount: true,
-                  ),
-                  _buildDivider(),
-                  _buildMetricRow(
-                    icon: Icons.person_off_rounded,
-                    iconColor: _danger,
-                    label: 'Stopped Customers',
-                    metric: team['stopped_customers'] as Map? ?? {},
-                    isCount: true,
-                  ),
-                  _buildDivider(),
-                  _buildMetricRow(
-                    icon: Icons.account_balance_wallet_rounded,
-                    iconColor: _warning,
-                    label: 'Total Revenue',
-                    metric: team['total_revenue'] as Map? ?? {},
-                    isCurrency: true,
-                  ),
-                  _buildDivider(),
-                  _buildMetricRow(
-                    icon: Icons.swap_horiz_rounded,
-                    iconColor: _tealDeep,
-                    label: 'Daily Conversions',
-                    metric: team['daily_conversions'] as Map? ?? {},
-                    isCount: true,
-                  ),
-                  _buildDivider(),
-                  // Trajectory row for team
-                  _buildTeamTrajectoryRow(trajectory),
-                ],
-              ),
+              padding: const EdgeInsets.all(12),
+              child: _buildTeamSummary(team, trajectory),
             ),
           ],
         ),
@@ -704,52 +738,64 @@ class _DailyReportScreenState extends State<DailyReportScreen>
     );
   }
 
-  Widget _buildTeamTrajectoryRow(Map trajectory) {
-    final yesterday = (trajectory['yesterday'] ?? 0).toDouble();
-    final changePct = (trajectory['change_pct'] ?? 0).toDouble();
-    final isPositive = changePct >= 0;
-    final changeColor = isPositive ? _success : _danger;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: _purple.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: const Icon(
-              Icons.trending_up_rounded,
-              color: _purple,
-              size: 16,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Monthly Trajectory',
-                  style: TextStyle(fontSize: 13, color: _inkLight),
-                ),
-                Text(
-                  _formatCurrency(yesterday),
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: _ink,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _buildChangePill(changePct, changeColor),
-        ],
+  /// Total revenue hero card + 6 small cards + monthly trajectory row.
+  Widget _buildTeamSummary(Map team, Map trajectory) {
+    final tiles = <Widget Function(double)>[
+      (w) => _buildStatTile(
+        width: w,
+        label: 'Subscribers',
+        metric: team['subscribers'] as Map? ?? {},
       ),
+      (w) => _buildStatTile(
+        width: w,
+        label: 'App visitors',
+        metric: team['app_unique_visitors'] as Map? ?? {},
+      ),
+      (w) => _buildStatTile(
+        width: w,
+        label: 'App revenue',
+        metric: team['app_revenue'] as Map? ?? {},
+        isCurrency: true,
+      ),
+      (w) => _buildStatTile(
+        width: w,
+        label: 'App orders',
+        metric: team['app_orders_count'] as Map? ?? {},
+      ),
+      (w) => _buildStatTile(
+        width: w,
+        label: 'Stopped',
+        metric: team['stopped_customers'] as Map? ?? {},
+      ),
+      (w) => _buildStatTile(
+        width: w,
+        label: 'Conversions',
+        metric: team['daily_conversions'] as Map? ?? {},
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        const cols = 3;
+        final third = (constraints.maxWidth - gap * (cols - 1)) / cols;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildHeroTile(
+              label: 'Total revenue',
+              metric: team['total_revenue'] as Map? ?? {},
+              trajectory: trajectory,
+            ),
+            const SizedBox(height: gap),
+            Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [for (final t in tiles) t(third)],
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -809,6 +855,362 @@ class _DailyReportScreenState extends State<DailyReportScreen>
           ),
           const SizedBox(width: 10),
           _buildChangePill(changePct, changeColor),
+        ],
+      ),
+    );
+  }
+
+  // ─── Summary card widgets (same style as Sales department screen) ──────────
+
+  Widget _buildDatePill(Map dates) {
+    final yesterday = dates['yesterday']?.toString() ?? '';
+    final dayBefore = dates['day_before']?.toString() ?? '';
+    if (yesterday.isEmpty && dayBefore.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _formatDate(yesterday),
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: _ink,
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4),
+            child: Text('vs', style: TextStyle(fontSize: 10, color: _inkLight)),
+          ),
+          Text(
+            _formatDate(dayBefore),
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: _inkLight,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Rupee amount with a smaller ₹ symbol and a space before the value.
+  Widget _rupeeText(
+    double val, {
+    required double size,
+    FontWeight weight = FontWeight.w800,
+    Color color = _ink,
+    String prefix = '',
+    double symbolScale = 0.6,
+  }) {
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (prefix.isNotEmpty) TextSpan(text: prefix),
+          TextSpan(
+            text: '₹',
+            style: TextStyle(
+              fontSize: size * symbolScale,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          TextSpan(text: ' ${_formatAmount(val)}'),
+        ],
+      ),
+      style: TextStyle(
+        fontSize: size,
+        fontWeight: weight,
+        color: color,
+        height: 1.1,
+      ),
+    );
+  }
+
+  Widget _buildChangeBadge(double changePct, {bool onDark = false}) {
+    final isZero = changePct == 0;
+    final isUp = changePct > 0;
+
+    final Color fg;
+    final Color bg;
+    if (isZero) {
+      fg = onDark ? Colors.white : _inkLight;
+      bg = onDark ? Colors.white.withOpacity(0.16) : _surface;
+    } else if (isUp) {
+      fg = onDark ? const Color(0xFF6EE7B7) : _success;
+      bg = onDark ? Colors.white.withOpacity(0.16) : _success.withOpacity(0.12);
+    } else {
+      fg = onDark ? const Color(0xFFFCA5A5) : _danger;
+      bg = onDark ? Colors.white.withOpacity(0.16) : _danger.withOpacity(0.10);
+    }
+    final icon =
+        isZero
+            ? Icons.remove_rounded
+            : (isUp ? Icons.north_east_rounded : Icons.south_east_rounded);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 10, color: fg),
+          const SizedBox(width: 2),
+          Text(
+            '${changePct.abs().toStringAsFixed(0)}%',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One half of the hero card: label, big amount, then badge + "vs previous".
+  Widget _buildHeroHalf({
+    required IconData icon,
+    required String label,
+    required double value,
+    required double? previous,
+    required double changePct,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 13, color: Colors.white.withOpacity(0.8)),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white.withOpacity(0.85),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: _rupeeText(value, size: 22, color: Colors.white),
+        ),
+        const SizedBox(height: 8),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildChangeBadge(changePct, onDark: true),
+              if (previous != null) ...[
+                const SizedBox(width: 6),
+                _rupeeText(
+                  previous,
+                  size: 10,
+                  weight: FontWeight.w500,
+                  color: Colors.white.withOpacity(0.7),
+                  prefix: 'vs ',
+                  symbolScale: 0.8,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Gradient card split into two halves: Total revenue | Monthly trajectory.
+  Widget _buildHeroTile({
+    required String label,
+    required Map metric,
+    Map? trajectory,
+  }) {
+    final dayBefore = metric['day_before'];
+    final trajPrev = trajectory?['day_before'];
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [_accent, _accentDeep],
+          ),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -40,
+              bottom: -70,
+              child: Container(
+                width: 170,
+                height: 170,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withOpacity(0.07),
+                    width: 18,
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _buildHeroHalf(
+                        icon: Icons.account_balance_wallet_outlined,
+                        label: label,
+                        value: (metric['yesterday'] ?? 0).toDouble(),
+                        previous:
+                            dayBefore == null
+                                ? null
+                                : (dayBefore as num).toDouble(),
+                        changePct: (metric['change_pct'] ?? 0).toDouble(),
+                      ),
+                    ),
+                    if (trajectory != null) ...[
+                      Container(
+                        width: 1,
+                        margin: const EdgeInsets.symmetric(horizontal: 12),
+                        color: Colors.white.withOpacity(0.2),
+                      ),
+                      Expanded(
+                        child: _buildHeroHalf(
+                          icon: Icons.trending_up_rounded,
+                          label: 'Monthly trajectory',
+                          value: (trajectory['yesterday'] ?? 0).toDouble(),
+                          previous:
+                              trajPrev == null
+                                  ? null
+                                  : (trajPrev as num).toDouble(),
+                          changePct: (trajectory['change_pct'] ?? 0).toDouble(),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatTile({
+    required double width,
+    required String label,
+    required Map metric,
+    bool isCurrency = false,
+  }) {
+    final yesterday = (metric['yesterday'] ?? 0).toDouble();
+    final dayBefore = metric['day_before'];
+    final changePct = (metric['change_pct'] ?? 0).toDouble();
+
+    String fmt(double v) =>
+        v == v.truncateToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+
+    Widget valueText(double v) =>
+        isCurrency
+            ? _rupeeText(v, size: 19, color: _ink)
+            : Text(
+              fmt(v),
+              style: const TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: _ink,
+              ),
+            );
+
+    Widget prevText(double v) =>
+        isCurrency
+            ? _rupeeText(
+              v,
+              size: 9.5,
+              weight: FontWeight.w400,
+              color: _inkLight,
+              prefix: 'vs ',
+              symbolScale: 0.8,
+            )
+            : Text(
+              'vs ${fmt(v)}',
+              style: const TextStyle(fontSize: 9.5, color: _inkLight),
+            );
+
+    return Container(
+      width: width,
+      padding: const EdgeInsets.fromLTRB(10, 9, 8, 9),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: _inkLight,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              _buildChangeBadge(changePct),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                valueText(yesterday),
+                if (dayBefore != null) ...[
+                  const SizedBox(width: 4),
+                  prevText((dayBefore as num).toDouble()),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -1000,6 +1402,10 @@ class _DailyReportScreenState extends State<DailyReportScreen>
     } catch (_) {}
     return dateStr;
   }
+
+  /// Indian number format without symbol: 2,64,074.02
+  String _formatAmount(double val) =>
+      _formatCurrency(val).replaceFirst('₹', '');
 
   /// Indian number format: ₹2,64,074.02
   String _formatCurrency(double val) {

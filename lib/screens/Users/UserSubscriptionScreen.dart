@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 
-// ─── Design Tokens (kept identical to UserListScreen.dart) ─────────────────
+// ─── Design Tokens ─────────────────────────────────────────────────────────
 const Color _kBg = Color(0xFFF5F6FA);
 const Color _kWhite = Color(0xFFFFFFFF);
 const Color _kCard = Color(0xFFFFFFFF);
@@ -15,6 +15,68 @@ const Color _kDanger = Color(0xFFEF4444);
 const Color _kWarning = Color(0xFFF59E0B);
 const Color _kGrayLight = Color(0xFFE5E7EB);
 const double _kRadius = 12.0;
+
+/// Formats an ISO date string ("2026-09-29") as "29 Sep 2026".
+/// Returns the original string unchanged if it can't be parsed.
+String _fmtDisplayDate(String iso) {
+  if (iso.isEmpty) return '';
+  final parsed = DateTime.tryParse(iso);
+  if (parsed == null) return iso;
+  return DateFormat('dd MMM yyyy').format(parsed);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CHANGE-LOG REASON OPTIONS
+//
+// Each action that shows a "Reason" field has a predefined set of options.
+// Picking "Other" reveals a free-text field so the staff can type a custom
+// reason. Actions not listed here never show a reason field.
+// ─────────────────────────────────────────────────────────────────────────────
+const String kOtherReason = 'Other';
+
+const Map<String, List<String>> kActionReasons = {
+  'Stop Milk': [
+    'Customer going out of station',
+    'Customer not satisfied with product',
+    'Customer switched to another product',
+    'Customer switched to another vendor',
+    'Customer not available at delivery address',
+    'Payment issue',
+    'Duplicate subscription',
+    'Other',
+  ],
+  'Skip 1 Day': [
+    'Customer going out today',
+    'Customer has enough stock',
+    'Delivery not needed today',
+    'Customer not available',
+    'Festival / holiday at customer location',
+    'Other',
+  ],
+  'Skip Many Days': [
+    'Customer going out of station',
+    'Customer travelling',
+    'Customer has enough stock',
+    'Function / event at customer place',
+    'Customer requested temporary pause',
+    'Other',
+  ],
+  'Stop Until Date': [
+    'Customer going out of station',
+    'Customer travelling',
+    'Customer has enough stock',
+    'Medical / health reasons',
+    'Customer requested temporary stop',
+    'Other',
+  ],
+  'Stop for Some Days': [
+    'Customer going out for a few days',
+    'Customer has enough stock',
+    'Customer travelling briefly',
+    'Customer not well',
+    'Other',
+  ],
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DATA MODELS
@@ -67,6 +129,64 @@ class _Unit {
   );
 }
 
+/// Slot model — mirrors the one used in PackingScreen.dart.
+/// AM/PM is derived from the slot's numeric `id`:
+///   slots #1 & #2  → AM   (Early Morning, Morning)
+///   slots #3+      → PM   (Noon, Afternoon, Evening)
+class _Slot {
+  final String id;
+  final String slotId;
+  final String slotName;
+  final String startTime;
+  final String endTime;
+  final String startTimeFormatted;
+  final String endTimeFormatted;
+
+  const _Slot({
+    required this.id,
+    required this.slotId,
+    required this.slotName,
+    required this.startTime,
+    required this.endTime,
+    required this.startTimeFormatted,
+    required this.endTimeFormatted,
+  });
+
+  factory _Slot.fromJson(Map<String, dynamic> j) => _Slot(
+    id: j['id']?.toString() ?? '',
+    slotId: j['slot_id']?.toString() ?? '',
+    slotName: j['slot_name']?.toString() ?? '',
+    startTime: j['start_time']?.toString() ?? '',
+    endTime: j['end_time']?.toString() ?? '',
+    startTimeFormatted: j['start_time_formatted']?.toString() ?? '',
+    endTimeFormatted: j['end_time_formatted']?.toString() ?? '',
+  );
+
+  int get startMinutes => _hmsToMinutes(startTime);
+
+  static int _hmsToMinutes(String hms) {
+    final parts = hms.split(':');
+    if (parts.length < 2) return 0;
+    final h = int.tryParse(parts[0]) ?? 0;
+    final m = int.tryParse(parts[1]) ?? 0;
+    return h * 60 + m;
+  }
+
+  /// ── AM/PM RULE ─────────────────────────────────────────────────────────
+  /// Slots #1 and #2 (Early Morning, Morning) → AM;
+  /// slots #3, #4, #5 (Noon, Afternoon, Evening) → PM.
+  String get noon {
+    final n = int.tryParse(id);
+    if (n != null) return n <= 2 ? 'AM' : 'PM';
+    return startMinutes < 12 * 60 ? 'AM' : 'PM';
+  }
+
+  String get displayLabel {
+    if (startTimeFormatted.isEmpty && endTimeFormatted.isEmpty) return slotName;
+    return '$slotName ($startTimeFormatted – $endTimeFormatted)';
+  }
+}
+
 class Subscription {
   final String subscriptionId;
   final String productId;
@@ -89,6 +209,17 @@ class Subscription {
   final String dayOfWeek;
   final String currentStatusLabel;
 
+  // ── Slot fields ─────────────────────────────────────────────────────────
+  final String slotId;
+  final String slotName;
+
+  // ── Change-log detail fields (drive the info icon) ──────────────────────
+  final String fromDate;
+  final String toDate;
+  final String reason;
+  final String notes;
+  final String description;
+
   Subscription({
     required this.subscriptionId,
     required this.productId,
@@ -110,6 +241,13 @@ class Subscription {
     this.dateOfMonth = '',
     this.dayOfWeek = '',
     this.currentStatusLabel = '',
+    this.slotId = '',
+    this.slotName = '',
+    this.fromDate = '',
+    this.toDate = '',
+    this.reason = '',
+    this.notes = '',
+    this.description = '',
   });
 
   factory Subscription.fromJson(Map<String, dynamic> j) {
@@ -135,6 +273,13 @@ class Subscription {
       dateOfMonth: j['date_of_month']?.toString() ?? '',
       dayOfWeek: j['day_of_week']?.toString() ?? '',
       currentStatusLabel: j['current_status_label']?.toString() ?? '',
+      slotId: j['slot_id']?.toString() ?? '',
+      slotName: j['slot_name']?.toString() ?? '',
+      fromDate: j['from_date']?.toString() ?? '',
+      toDate: j['to_date']?.toString() ?? '',
+      reason: j['reason']?.toString() ?? '',
+      notes: j['notes']?.toString() ?? '',
+      description: j['description']?.toString() ?? '',
     );
   }
 
@@ -145,7 +290,24 @@ class Subscription {
     return _kSubtext;
   }
 
-  // Convert to SubscriptionData (used in change log dialog)
+  /// ChangeLog button is only shown when the subscription is active.
+  bool get canShowChangeLog => status == 'Start';
+
+  /// True if any change-log detail field has data — controls the info icon.
+  bool get hasChangeLogInfo =>
+      fromDate.isNotEmpty ||
+      toDate.isNotEmpty ||
+      reason.isNotEmpty ||
+      notes.isNotEmpty ||
+      description.isNotEmpty;
+
+  /// Display label for the "Slot" column. Prefers the slot name; falls
+  /// back to the raw noon (AM/PM) when no slot was assigned.
+  String get sessionLabel {
+    if (slotName.isNotEmpty) return slotName;
+    return noon;
+  }
+
   Map<String, dynamic> toSubscriptionData() {
     return {
       'subscription_id': subscriptionId,
@@ -166,6 +328,8 @@ class Subscription {
       'qs_product_id': qsProductId,
       'current_status': status,
       'current_status_label': currentStatusLabel,
+      'slot_id': slotId,
+      'slot_name': slotName,
     };
   }
 }
@@ -176,7 +340,149 @@ const List<Map<String, String>> kOrderIntervals = [
   {'id': 'OIID_0000004', 'name': 'Monthly'},
 ];
 
-const List<String> kNoonOptions = ['AM', 'PM'];
+// ─────────────────────────────────────────────────────────────────────────────
+// INFO DIALOG — shows change-log detail fields (only populated ones)
+// ─────────────────────────────────────────────────────────────────────────────
+
+void showChangeLogInfoDialog(BuildContext context, Subscription s) {
+  final rows = <Widget>[];
+
+  void addRow(String label, String value, {required IconData icon}) {
+    if (value.isEmpty) return;
+    rows.add(
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 96,
+              child: Row(
+                children: [
+                  Icon(icon, size: 13, color: _kSubtext),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _kSubtext,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: _kInk,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Dates are formatted as "29 Sep 2026" (dd MMM yyyy).
+  addRow(
+    'From Date',
+    _fmtDisplayDate(s.fromDate),
+    icon: Icons.calendar_today_rounded,
+  );
+  addRow('To Date', _fmtDisplayDate(s.toDate), icon: Icons.event_rounded);
+  addRow('Reason', s.reason, icon: Icons.help_outline_rounded);
+  addRow('Notes', s.notes, icon: Icons.sticky_note_2_outlined);
+  addRow('Description', s.description, icon: Icons.description_outlined);
+
+  if (rows.isEmpty) return;
+
+  showDialog(
+    context: context,
+    barrierDismissible: true,
+    builder:
+        (_) => Dialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 28,
+            vertical: 24,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: _kPrimary.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: const Icon(
+                          Icons.history_rounded,
+                          size: 17,
+                          color: _kPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Change Details',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: _kInk,
+                              ),
+                            ),
+                            Text(
+                              s.productName,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: _kSubtext,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      GestureDetector(
+                        onTap: () => Navigator.pop(context),
+                        child: const Icon(
+                          Icons.close_rounded,
+                          size: 18,
+                          color: _kSubtext,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Divider(height: 1, color: _kBorder),
+                  const SizedBox(height: 12),
+                  ...rows,
+                ],
+              ),
+            ),
+          ),
+        ),
+  );
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // USER SUBSCRIPTION SCREEN
@@ -207,7 +513,8 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
   List<_ProductCategory> _categories = [];
   List<_Unit> _units = [];
   List<Subscription> _subscriptions = [];
-  // Cache: avoids re-fetching the same category's products on every open
+  List<_Slot> _slots = [];
+
   final Map<String, List<_SubProduct>> _productCache = {};
 
   @override
@@ -225,6 +532,7 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
       await Future.wait([
         _fetchCategories(),
         _fetchUnits(),
+        _fetchSlots(),
         _fetchUserSubscriptions(),
       ]);
     } catch (e) {
@@ -233,10 +541,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // API: GET PRODUCT CATEGORY LIST
-  // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _fetchCategories() async {
     try {
@@ -258,12 +562,7 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // API: GET PRODUCT LIST (by category, filtered client-side as in User.php)
-  // ─────────────────────────────────────────────────────────────────────────
-
   Future<List<_SubProduct>> _fetchProductsByCategory(String categoryId) async {
-    // Return from cache if already loaded for this category
     if (_productCache.containsKey(categoryId))
       return _productCache[categoryId]!;
     try {
@@ -272,7 +571,7 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
         final list = data['content']['products'] as List? ?? [];
         final all = list.map((e) => _SubProduct.fromJson(e)).toList();
         final filtered = all.where((p) => p.categoryId == categoryId).toList();
-        _productCache[categoryId] = filtered; // store in cache
+        _productCache[categoryId] = filtered;
         return filtered;
       }
     } catch (e) {
@@ -280,10 +579,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
     }
     return [];
   }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // API: GET UNITS LIST
-  // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _fetchUnits() async {
     try {
@@ -301,9 +596,24 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // API: GET USER SUBSCRIPTION LIST
-  // ─────────────────────────────────────────────────────────────────────────
+  Future<void> _fetchSlots() async {
+    try {
+      final data = await _api.callApi(
+        requestTag: 'get_slots',
+        vcon: const {},
+        requireAuth: true,
+      );
+      final contentMap = data['content'] as Map<String, dynamic>? ?? {};
+      final rawList =
+          (contentMap['data'] as List? ?? []).whereType<Map<String, dynamic>>();
+      final slots = rawList.map((j) => _Slot.fromJson(j)).toList();
+      if (mounted) {
+        setState(() => _slots = slots);
+      }
+    } catch (e) {
+      debugPrint('Error fetching slots: $e');
+    }
+  }
 
   Future<void> _fetchUserSubscriptions() async {
     final data = await _api.callApi(
@@ -323,10 +633,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
       );
     }
   }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // API: ADD / UPDATE SUBSCRIPTION
-  // ─────────────────────────────────────────────────────────────────────────
 
   Future<bool> _saveSubscription(
     Map<String, dynamic> values, {
@@ -353,10 +659,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // API: ADD CHANGE LOG
-  // ─────────────────────────────────────────────────────────────────────────
-
   Future<Map<String, dynamic>> _addChangeLog(Map<String, dynamic> vcon) async {
     try {
       final data = await _api.callApi(requestTag: 'add_change_log', vcon: vcon);
@@ -368,10 +670,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // MODAL HANDLERS
-  // ─────────────────────────────────────────────────────────────────────────
-
   void _openAddOrEditSubscription({Subscription? existing}) {
     showModalBottomSheet(
       context: context,
@@ -382,6 +680,7 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
             existing: existing,
             categories: _categories,
             units: _units,
+            slots: _slots,
             fetchProductsByCategory: _fetchProductsByCategory,
             onSubmit:
                 (values) => _saveSubscription(
@@ -457,7 +756,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
     );
   }
 
-  // ── Avatar helpers (same pattern as _CustomerPickerSheet in change_log_screen) ──
   String _initials(String name) {
     final parts = name.trim().split(' ').where((p) => p.isNotEmpty).toList();
     if (parts.isEmpty) return '?';
@@ -496,7 +794,6 @@ class _UserSubscriptionScreenState extends State<UserSubscriptionScreen> {
       ),
       child: Row(
         children: [
-          // Circular avatar with initials
           Container(
             width: 44,
             height: 44,
@@ -707,7 +1004,6 @@ class _SubscriptionCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Header row: icon + product name + ChangeLog button + status ────
               Row(
                 children: [
                   Container(
@@ -745,41 +1041,47 @@ class _SubscriptionCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  // ── ChangeLog Button ─────────────────────────────────────
-                  GestureDetector(
-                    onTap: onChangeLog,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _kWarning.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: _kWarning.withOpacity(0.25)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: const [
-                          Icon(
-                            Icons.history_rounded,
-                            size: 14,
-                            color: _kWarning,
+
+                  // ── ChangeLog button (only when status == 'Start') ──────
+                  if (s.canShowChangeLog) ...[
+                    GestureDetector(
+                      onTap: onChangeLog,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _kWarning.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _kWarning.withOpacity(0.25),
                           ),
-                          SizedBox(width: 4),
-                          Text(
-                            'ChangeLog',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(
+                              Icons.history_rounded,
+                              size: 14,
                               color: _kWarning,
                             ),
-                          ),
-                        ],
+                            SizedBox(width: 4),
+                            Text(
+                              'ChangeLog',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: _kWarning,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
+                    const SizedBox(width: 6),
+                  ],
+
                   // ── Status badge ─────────────────────────────────────────
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -809,7 +1111,6 @@ class _SubscriptionCard extends StatelessWidget {
               const Divider(color: _kBorder, height: 1),
               const SizedBox(height: 12),
 
-              // ── Details row: qty · session · interval ────────────────────
               Row(
                 children: [
                   Expanded(
@@ -836,16 +1137,18 @@ class _SubscriptionCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         const Text(
-                          'Session',
+                          'Slot',
                           style: TextStyle(fontSize: 10, color: _kSubtext),
                         ),
                         Text(
-                          s.noon,
+                          s.sessionLabel,
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: _kInk,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),
@@ -872,7 +1175,6 @@ class _SubscriptionCard extends StatelessWidget {
                 ],
               ),
 
-              // ── Weekly / Monthly schedule strip ──────────────────────
               if (s.orderIntervalId == 'OIID_0000003' &&
                   s.dayOfWeek.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -891,7 +1193,6 @@ class _SubscriptionCard extends StatelessWidget {
                 ),
               ],
 
-              // ── Packet breakdown strip (milk only) ───────────────────────
               if (_isMilk) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -924,16 +1225,41 @@ class _SubscriptionCard extends StatelessWidget {
                 ),
               ],
 
-              // ── Current status label (localized) ─────────────────────
-              if (s.currentStatusLabel.isNotEmpty) ...[
+              if (s.currentStatusLabel.isNotEmpty || s.hasChangeLogInfo) ...[
                 const SizedBox(height: 8),
-                Text(
-                  s.currentStatusLabel,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: _kSubtext,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        s.currentStatusLabel,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: _kSubtext,
+                        ),
+                      ),
+                    ),
+                    // ── Info icon (only when there's change-log detail data) ─
+                    if (s.hasChangeLogInfo) ...[
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => showChangeLogInfoDialog(context, s),
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: _kPrimary.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: const Icon(
+                            Icons.info_outline_rounded,
+                            size: 14,
+                            color: _kPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ],
@@ -1009,7 +1335,7 @@ class _SubscriptionCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SUBSCRIPTION FORM SHEET (mirrors the "Subscription Form Section" in User.php)
+// SUBSCRIPTION FORM SHEET
 // ─────────────────────────────────────────────────────────────────────────────
 
 typedef SubscriptionFormSubmit =
@@ -1021,6 +1347,7 @@ class _SubscriptionFormSheet extends StatefulWidget {
   final Subscription? existing;
   final List<_ProductCategory> categories;
   final List<_Unit> units;
+  final List<_Slot> slots;
   final FetchProductsByCategory fetchProductsByCategory;
   final SubscriptionFormSubmit onSubmit;
 
@@ -1028,6 +1355,7 @@ class _SubscriptionFormSheet extends StatefulWidget {
     this.existing,
     required this.categories,
     required this.units,
+    required this.slots,
     required this.fetchProductsByCategory,
     required this.onSubmit,
   });
@@ -1037,11 +1365,9 @@ class _SubscriptionFormSheet extends StatefulWidget {
 }
 
 class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
-  // Milk packet steppers (quarter, half, full)
   double _packetQ = 0;
   double _packetH = 0;
   double _packetF = 0;
-  // Non-milk direct qty input
   double _nonMilkQty = 0;
 
   String? _categoryId;
@@ -1053,11 +1379,13 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
   String? _qsProductId;
   String? _qsProductName;
   String _status = 'Start';
-  String _noon = 'AM';
   String _orderIntervalId = kOrderIntervals.first['id']!;
   String _orderIntervalName = kOrderIntervals.first['name']!;
-  String _dayOfWeek = ''; // required when interval = Weekly
-  String _dateOfMonth = ''; // required when interval = Monthly (1-31)
+  String _dayOfWeek = '';
+  String _dateOfMonth = '';
+
+  String _slotId = '';
+  String _slotName = '';
 
   List<_SubProduct> _products = [];
   bool _loadingProducts = false;
@@ -1067,11 +1395,18 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
   bool get _isMilkCategory => (_categoryName ?? '').toLowerCase() == 'milk';
   bool get _isEdit => widget.existing != null;
 
-  // Computed qty from packet steppers (readonly)
   double get _computedQty => (_packetQ * 0.25) + (_packetH * 0.5) + _packetF;
 
   String _fmtVal(double v) =>
       v == v.truncateToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+
+  _Slot? get _selectedSlot {
+    if (_slotId.isEmpty) return null;
+    for (final s in widget.slots) {
+      if (s.slotId == _slotId) return s;
+    }
+    return null;
+  }
 
   void _stepPacket(String field, int delta) {
     setState(() {
@@ -1099,7 +1434,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
       _qsProductId = s.qsProductId;
       _qsProductName = s.qsProductName;
       _status = s.status.isNotEmpty ? s.status : 'Start';
-      _noon = ['AM', 'PM'].contains(s.noon) ? s.noon : 'AM';
       _dayOfWeek = s.dayOfWeek;
       _dateOfMonth = s.dateOfMonth;
       _orderIntervalId =
@@ -1113,7 +1447,9 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
       _packetQ = s.packetQuarter;
       _packetH = s.packetHalf;
       _packetF = s.packetFull;
-      _nonMilkQty = s.qty; // pre-fill non-milk qty from existing subscription
+      _nonMilkQty = s.qty;
+      _slotId = s.slotId;
+      _slotName = s.slotName;
       if (_categoryId != null) _loadProducts(_categoryId!);
     }
   }
@@ -1183,6 +1519,27 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
     });
   }
 
+  void _onSlotChanged(String? slotId) {
+    if (slotId == null) return;
+    final match = widget.slots.firstWhere(
+      (s) => s.slotId == slotId,
+      orElse:
+          () => const _Slot(
+            id: '',
+            slotId: '',
+            slotName: '',
+            startTime: '',
+            endTime: '',
+            startTimeFormatted: '',
+            endTimeFormatted: '',
+          ),
+    );
+    setState(() {
+      _slotId = match.slotId;
+      _slotName = match.slotName;
+    });
+  }
+
   bool _validatePackets() {
     if (!_isMilkCategory) {
       if (_nonMilkQty <= 0) {
@@ -1211,6 +1568,10 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
       setState(() => _formError = 'Please select a unit');
       return;
     }
+    if (_slotId.isEmpty) {
+      setState(() => _formError = 'Please select a delivery slot');
+      return;
+    }
     if (!_validatePackets()) return;
     if (_orderIntervalId == 'OIID_0000003' && _dayOfWeek.isEmpty) {
       setState(
@@ -1230,6 +1591,9 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
       _formError = null;
     });
 
+    final slot = _selectedSlot;
+    final noon = slot?.noon ?? 'AM';
+
     final values = <String, dynamic>{
       'product_id': _productId,
       'product_name': _productName,
@@ -1239,10 +1603,11 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
       'unit_id': _unitId,
       'unit_name': _unitName,
       'status': _status,
-      'noon': _noon,
+      'noon': noon,
+      'slot_id': _slotId,
+      'slot_name': _slotName,
       'order_interval_id': _orderIntervalId,
       'order_interval_name': _orderIntervalName,
-      // Packet fields: only meaningful for Milk; send 0 for all other categories (matches PHP)
       'packet_quarter': _isMilkCategory ? _fmtVal(_packetQ) : '0',
       'packet_half': _isMilkCategory ? _fmtVal(_packetH) : '0',
       'packet_full': _isMilkCategory ? _fmtVal(_packetF) : '0',
@@ -1345,7 +1710,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                       const SizedBox(height: 12),
 
                       if (_isMilkCategory) ...[
-                        // ── Row 1 (milk): Qty badge + Unit side by side ────
                         IntrinsicHeight(
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1394,7 +1758,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                         ),
                         const SizedBox(height: 12),
 
-                        // ── Packet stepper rows ─────────────────────────────
                         _label('Packet quantities'),
                         _SubStepperRow(
                           label: '¼ Ltr  (0.25)',
@@ -1425,7 +1788,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                         const SizedBox(height: 14),
                       ],
 
-                      // ── Row 1: Qty + Unit (non-milk) ───────────────────────
                       if (!_isMilkCategory) ...[
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1454,10 +1816,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                         const SizedBox(height: 12),
                       ],
 
-                      // ── Row 2: Interval ─────────────────────────────────
-                      // Daily → full width row
-                      // Weekly → interval + day of week half/half
-                      // Monthly → interval + date of month half/half
                       if (_orderIntervalId == 'OIID_0000001') ...[
                         _label('Order interval'),
                         _intervalDropdown(),
@@ -1516,7 +1874,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                         const SizedBox(height: 12),
                       ],
 
-                      // ── Row 3: Delivery time + Status side by side ──────
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1524,12 +1881,8 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                _label('Delivery time'),
-                                _segmentedOptions(
-                                  kNoonOptions,
-                                  _noon,
-                                  (v) => setState(() => _noon = v),
-                                ),
+                                _label('Delivery slot *'),
+                                _slotDropdown(),
                               ],
                             ),
                           ),
@@ -1549,6 +1902,28 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
                           ),
                         ],
                       ),
+
+                      if (_selectedSlot != null) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.info_outline_rounded,
+                              size: 12,
+                              color: _kSubtext,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Session: ${_selectedSlot!.noon}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: _kSubtext,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1930,6 +2305,50 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
     ),
   );
 
+  Widget _slotDropdown() => SizedBox(
+    height: 48,
+    child: DropdownButtonFormField<String>(
+      value: widget.slots.any((s) => s.slotId == _slotId) ? _slotId : null,
+      icon: const Icon(
+        Icons.keyboard_arrow_down_rounded,
+        color: _kSubtext,
+        size: 20,
+      ),
+      style: const TextStyle(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        color: _kInk,
+      ),
+      dropdownColor: _kWhite,
+      borderRadius: BorderRadius.circular(_kRadius),
+      isExpanded: true,
+      items:
+          widget.slots
+              .map(
+                (s) => DropdownMenuItem(
+                  value: s.slotId,
+                  child: Text(
+                    s.displayLabel,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _kInk,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(),
+      onChanged: _onSlotChanged,
+      hint: const Text(
+        'Select slot',
+        style: TextStyle(fontSize: 13, color: _kSubtext),
+      ),
+      decoration: _dropdownDecoration(),
+    ),
+  );
+
   Widget _intervalDropdown() => SizedBox(
     height: 48,
     child: DropdownButtonFormField<String>(
@@ -1968,7 +2387,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
         setState(() {
           _orderIntervalId = o['id']!;
           _orderIntervalName = o['name']!;
-          // Reset conditional fields when interval changes (mirrors handleOrderIntervalChange in PHP)
           _dayOfWeek = '';
           _dateOfMonth = '';
         });
@@ -1977,7 +2395,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
     ),
   );
 
-  // ── Shared decoration for all custom dropdowns (matches category field style) ──
   InputDecoration _dropdownDecoration({String? hint}) => InputDecoration(
     hintText: hint,
     hintStyle: const TextStyle(fontSize: 13, color: _kSubtext),
@@ -1999,7 +2416,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
     ),
   );
 
-  // ── Day of week dropdown (shown when interval = Weekly) ─────────────────
   Widget _dayOfWeekDropdown() {
     const days = [
       'Monday',
@@ -2053,7 +2469,6 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
     );
   }
 
-  // ── Date of month field (shown when interval = Monthly) ───────────────────
   Widget _dateOfMonthField() {
     final ctrl = TextEditingController(text: _dateOfMonth);
     return SizedBox(
@@ -2136,7 +2551,7 @@ class _SubscriptionFormSheetState extends State<_SubscriptionFormSheet> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// STEPPER ROW  (mirrors ChangeLogApprovalScreen's _StepperRow)
+// STEPPER ROW
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _SubStepperRow extends StatelessWidget {
@@ -2158,7 +2573,6 @@ class _SubStepperRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        // Label
         Expanded(
           child: Text(
             label,
@@ -2169,13 +2583,11 @@ class _SubStepperRow extends StatelessWidget {
             ),
           ),
         ),
-        // − button
         _SubStepBtn(
           icon: Icons.remove_rounded,
           onTap: onDecrement,
           active: onDecrement != null,
         ),
-        // Value display
         Container(
           width: 56,
           alignment: Alignment.center,
@@ -2194,7 +2606,6 @@ class _SubStepperRow extends StatelessWidget {
             ),
           ),
         ),
-        // + button
         _SubStepBtn(icon: Icons.add_rounded, onTap: onIncrement, active: true),
       ],
     );
@@ -2231,7 +2642,7 @@ class _SubStepBtn extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// UPDATE CHANGE LOG DIALOG (reused from change_log_screen.dart)
+// UPDATE CHANGE LOG DIALOG
 // ─────────────────────────────────────────────────────────────────────────────
 
 typedef AddChangeLogFunction =
@@ -2266,32 +2677,37 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
   ];
 
   String _selectedAction = 'Select Action';
-  String _selectedReason = '';
-  String _selectedNotes = '';
   String _selectedFromDate = '';
   String _selectedToDate = '';
-  String _selectedQty = '';
-  String _selectedQuarter = '';
-  String _selectedHalf = '';
-  String _selectedFull = '';
-
   bool _showReasonNotes = false;
   bool _showDateLayout = false;
   bool _showQuantityLayout = false;
   bool _isSubmitting = false;
   String? _submitError;
 
-  final TextEditingController _reasonController = TextEditingController();
+  // ── Reason dropdown state ────────────────────────────────────────────────
+  String _selectedReason = '';
+  final TextEditingController _customReasonController = TextEditingController();
+
   final TextEditingController _notesController = TextEditingController();
   final TextEditingController _qtyController = TextEditingController();
   final TextEditingController _quarterController = TextEditingController();
   final TextEditingController _halfController = TextEditingController();
   final TextEditingController _fullController = TextEditingController();
 
-  // ── Stepper helpers for Change Quantity ──────────────────────────────────
   double get _dlgPacketQ => double.tryParse(_quarterController.text) ?? 0;
   double get _dlgPacketH => double.tryParse(_halfController.text) ?? 0;
   double get _dlgPacketF => double.tryParse(_fullController.text) ?? 0;
+
+  bool get _isOtherReason => _selectedReason == kOtherReason;
+
+  /// The final reason string that gets submitted to the backend.
+  String get _effectiveReason =>
+      _isOtherReason ? _customReasonController.text.trim() : _selectedReason;
+
+  /// Options for the currently selected action's reason dropdown.
+  List<String> get _reasonOptions =>
+      kActionReasons[_selectedAction] ?? const [];
 
   String _dlgFmt(double v) =>
       v == v.truncateToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
@@ -2320,7 +2736,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
   @override
   void initState() {
     super.initState();
-    // Pre-fill with existing values
     _qtyController.text = widget.subscription.qty.toString();
     _quarterController.text = widget.subscription.packetQuarter.toString();
     _halfController.text = widget.subscription.packetHalf.toString();
@@ -2331,7 +2746,7 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
 
   @override
   void dispose() {
-    _reasonController.dispose();
+    _customReasonController.dispose();
     _notesController.dispose();
     _qtyController.dispose();
     _quarterController.dispose();
@@ -2373,7 +2788,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
         setState(() {
           if (isFrom) {
             _selectedFromDate = apiFormat.format(picked);
-            // Auto-update ToDate if invalid
             if (_selectedToDate.isEmpty ||
                 DateTime.parse(
                   _selectedFromDate,
@@ -2403,12 +2817,14 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
       _showReasonNotes = false;
       _showDateLayout = false;
       _showQuantityLayout = false;
+      // Reset reason dropdown whenever the action changes
+      _selectedReason = '';
+      _customReasonController.clear();
+      _notesController.clear();
     });
 
-    // Mirrors Android's when() block exactly
     switch (action) {
       case 'Start Milk':
-        // resume only — no extra fields
         break;
 
       case 'Stop Milk':
@@ -2417,7 +2833,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
         setState(() => _showReasonNotes = true);
         break;
 
-      // These need reason + date range (like Android)
       case 'Skip Many Days':
       case 'Stop Until Date':
         setState(() {
@@ -2431,7 +2846,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
         setState(() {
           _showDateLayout = true;
           _showQuantityLayout = true;
-          // Pre-fill current subscription values (same as Android)
           _qtyController.text = widget.subscription.qty.toString();
           _quarterController.text =
               widget.subscription.packetQuarter.toString();
@@ -2451,6 +2865,7 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
       return false;
     }
 
+    // ── Reason validation: only for actions that show the reason field ─────
     final stopActions = [
       'Stop Milk',
       'Skip 1 Day',
@@ -2458,12 +2873,19 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
       'Stop Until Date',
       'Stop for Some Days',
     ];
-    if (stopActions.contains(_selectedAction) &&
-        _reasonController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Please enter the reason')));
-      return false;
+    if (stopActions.contains(_selectedAction)) {
+      if (_selectedReason.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Please select a reason')));
+        return false;
+      }
+      if (_isOtherReason && _customReasonController.text.trim().isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please specify the reason')),
+        );
+        return false;
+      }
     }
 
     if (_showDateLayout) {
@@ -2505,31 +2927,31 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
           break;
         case 'Stop Milk':
           vcon['status'] = 'Stop';
-          vcon['reason'] = _reasonController.text.trim();
+          vcon['reason'] = _effectiveReason;
           vcon['notes'] = _notesController.text.trim();
           break;
         case 'Skip 1 Day':
           vcon['status'] = 'Skip';
-          vcon['reason'] = _reasonController.text.trim();
+          vcon['reason'] = _effectiveReason;
           vcon['notes'] = _notesController.text.trim();
           break;
         case 'Skip Many Days':
           vcon['status'] = 'Pause';
-          vcon['reason'] = _reasonController.text.trim();
+          vcon['reason'] = _effectiveReason;
           vcon['notes'] = _notesController.text.trim();
           vcon['from_date'] = _selectedFromDate;
           vcon['to_date'] = _selectedToDate;
           break;
         case 'Stop Until Date':
           vcon['status'] = 'Temp_Stop';
-          vcon['reason'] = _reasonController.text.trim();
+          vcon['reason'] = _effectiveReason;
           vcon['notes'] = _notesController.text.trim();
           vcon['from_date'] = _selectedFromDate;
           vcon['to_date'] = _selectedToDate;
           break;
         case 'Stop for Some Days':
           vcon['status'] = 'Temp_Stop';
-          vcon['reason'] = _reasonController.text.trim();
+          vcon['reason'] = _effectiveReason;
           vcon['notes'] = _notesController.text.trim();
           break;
         case 'Change Quantity':
@@ -2580,7 +3002,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
     }
   }
 
-  // ── Action metadata (icon + color) for the picker ─────────────────────────
   static const Map<String, IconData> _actionIcons = {
     'Start Milk': Icons.play_circle_rounded,
     'Stop Milk': Icons.stop_circle_rounded,
@@ -2609,7 +3030,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
     }
   }
 
-  // ── Internal page state (0 = pick action, 1 = action details) ────────────
   int _page = 0;
 
   void _selectActionAndAdvance(String action) {
@@ -2627,14 +3047,12 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
     });
   }
 
-  // ── Page 0: Choose Action list ────────────────────────────────────────────
   Widget _buildActionListPage() {
     return Column(
       key: const ValueKey('action_list_page'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Header
         Container(
           padding: const EdgeInsets.fromLTRB(18, 18, 12, 16),
           decoration: BoxDecoration(
@@ -2798,7 +3216,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
     );
   }
 
-  // ── Page 1: Selected action's details / form ──────────────────────────────
   Widget _buildDetailsPage() {
     final hasAction = _selectedAction != 'Select Action';
     final actionColor = hasAction ? _actionColor(_selectedAction) : _kSubtext;
@@ -2813,7 +3230,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Header with back arrow + selected action chip
         Container(
           padding: const EdgeInsets.fromLTRB(10, 14, 12, 14),
           decoration: BoxDecoration(
@@ -2901,7 +3317,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
         ),
         const Divider(height: 1, color: _kBorder),
 
-        // ── Body ──────────────────────────────────────────────────────────
         Flexible(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 4),
@@ -2909,7 +3324,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Simple confirmation summary for actions with no extra fields
                 if (isSimpleAction) ...[
                   Container(
                     width: double.infinity,
@@ -2956,29 +3370,85 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
                   const SizedBox(height: 8),
                 ],
 
-                // Reason & Notes
+                // ── Reason & Notes ────────────────────────────────────────
                 if (_showReasonNotes) ...[
-                  TextFormField(
-                    controller: _reasonController,
-                    maxLines: 2,
-                    style: const TextStyle(fontSize: 13.5),
-                    decoration: InputDecoration(
-                      labelText: 'Reason *',
-                      filled: true,
-                      fillColor: _kBg,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
+                  _label('Reason *'),
+                  SizedBox(
+                    height: 48,
+                    child: DropdownButtonFormField<String>(
+                      value: _selectedReason.isEmpty ? null : _selectedReason,
+                      icon: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: _kSubtext,
+                        size: 20,
                       ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
-                          color: _kPrimary,
-                          width: 1.5,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: _kInk,
+                      ),
+                      dropdownColor: _kWhite,
+                      borderRadius: BorderRadius.circular(12),
+                      isExpanded: true,
+                      hint: const Text(
+                        'Select a reason',
+                        style: TextStyle(fontSize: 13, color: _kSubtext),
+                      ),
+                      items:
+                          _reasonOptions
+                              .map(
+                                (r) => DropdownMenuItem(
+                                  value: r,
+                                  child: Text(
+                                    r,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: _kInk,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                      onChanged:
+                          (v) => setState(() {
+                            _selectedReason = v ?? '';
+                            if (!_isOtherReason) {
+                              _customReasonController.clear();
+                            }
+                          }),
+                      decoration: _dialogFieldDecoration(),
+                    ),
+                  ),
+
+                  // ── Free-text field, only when "Other" is selected ────
+                  if (_isOtherReason) ...[
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _customReasonController,
+                      maxLines: 2,
+                      style: const TextStyle(fontSize: 13.5),
+                      decoration: InputDecoration(
+                        labelText: 'Specify reason *',
+                        filled: true,
+                        fillColor: _kBg,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: _kPrimary,
+                            width: 1.5,
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
+
                   const SizedBox(height: 10),
                   TextFormField(
                     controller: _notesController,
@@ -3004,7 +3474,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
                   const SizedBox(height: 16),
                 ],
 
-                // Date Layout
                 if (_showDateLayout) ...[
                   const Text(
                     'DATE RANGE',
@@ -3043,9 +3512,7 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
                                   child: Text(
                                     _selectedFromDate.isEmpty
                                         ? 'From Date'
-                                        : DateFormat('dd MMM yyyy').format(
-                                          DateTime.parse(_selectedFromDate),
-                                        ),
+                                        : _fmtDisplayDate(_selectedFromDate),
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -3093,9 +3560,7 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
                                   child: Text(
                                     _selectedToDate.isEmpty
                                         ? 'To Date'
-                                        : DateFormat('dd MMM yyyy').format(
-                                          DateTime.parse(_selectedToDate),
-                                        ),
+                                        : _fmtDisplayDate(_selectedToDate),
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -3116,7 +3581,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
                   const SizedBox(height: 16),
                 ],
 
-                // Quantity Layout
                 if (_showQuantityLayout) ...[
                   const Text(
                     'PACKETS',
@@ -3210,7 +3674,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
           ),
         ),
 
-        // ── Error banner (shown inside modal, above footer) ──────────────
         if (_submitError != null)
           Container(
             margin: const EdgeInsets.fromLTRB(18, 0, 18, 0),
@@ -3251,7 +3714,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
             ),
           ),
 
-        // ── Footer actions ───────────────────────────────────────────────
         Container(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
           decoration: const BoxDecoration(
@@ -3314,6 +3776,37 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
     );
   }
 
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      text,
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: _kSubtext,
+      ),
+    ),
+  );
+
+  InputDecoration _dialogFieldDecoration() => InputDecoration(
+    filled: true,
+    fillColor: _kBg,
+    isDense: false,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: _kBorder),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: _kBorder),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: _kPrimary, width: 1.5),
+    ),
+  );
+
   Widget _summaryRow(String label, String value) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3361,9 +3854,6 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: (child, animation) {
-              // Slide direction depends on which page is entering:
-              // page 1 (details) slides in from the right; page 0 (list)
-              // slides back in from the left.
               final isDetails = (child.key == const ValueKey('details_page'));
               final beginOffset =
                   isDetails ? const Offset(0.18, 0) : const Offset(-0.18, 0);
@@ -3393,7 +3883,7 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SHARED STEPPER WIDGETS (reused from change_log_screen.dart)
+// SHARED STEPPER WIDGETS
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _StepperRow extends StatelessWidget {

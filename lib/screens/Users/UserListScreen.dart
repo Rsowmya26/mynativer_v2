@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../mixins/page_analytics_mixin.dart';
 import '../../services/api_service.dart';
@@ -2323,6 +2324,213 @@ const List<String> _kCollectionDayOptions = [
   'Sunday',
 ];
 
+// ─────────────────────────────────────────────────────────────────────────────
+// FORM VALIDATORS (shared by the Add / Edit user form)
+// Pure functions: they take a value and return an error message or null.
+// They are also run at submit time against the controllers directly, so
+// validation still works for tabs that are not currently mounted.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _V {
+  _V._();
+
+  static final RegExp _nameChars = RegExp(
+    r"^[\p{L}\p{M}\s.'\-]+$",
+    unicode: true,
+  );
+  static final RegExp _placeChars = RegExp(
+    r"^[\p{L}\p{M}0-9\s.,'\-/()#]+$",
+    unicode: true,
+  );
+  static final RegExp _tagChars = RegExp(
+    r'^[\p{L}\p{M}0-9\s_\-]+$',
+    unicode: true,
+  );
+  static final RegExp _hasLetter = RegExp(r'\p{L}', unicode: true);
+  static final RegExp _mobileRx = RegExp(r'^[6-9]\d{9}$');
+  static final RegExp _emailRx = RegExp(
+    r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$',
+  );
+  static final RegExp _pincodeRx = RegExp(r'^[1-9]\d{5}$');
+  static final RegExp _proofRx = RegExp(r'^[A-Za-z0-9\-/]+$');
+
+  // ── Input formatters (block bad characters while typing) ──
+  static final List<TextInputFormatter> nameFormatters = [
+    FilteringTextInputFormatter.allow(
+      RegExp(r"[\p{L}\p{M}\s.'\-]", unicode: true),
+    ),
+  ];
+  static final List<TextInputFormatter> digitsFormatters = [
+    FilteringTextInputFormatter.digitsOnly,
+  ];
+  static final List<TextInputFormatter> latLongFormatters = [
+    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,\-\s]')),
+  ];
+  static final List<TextInputFormatter> proofFormatters = [
+    FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9\-/]')),
+  ];
+
+  // ── Shared name-style check ──
+  static String? _name(
+    String? v,
+    String label, {
+    required bool required,
+    int min = 2,
+    int max = 50,
+  }) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return required ? '$label is required' : null;
+    if (s.length < min) return '$label must be at least $min characters';
+    if (s.length > max) return '$label must be under $max characters';
+    if (!_nameChars.hasMatch(s) || !_hasLetter.hasMatch(s)) {
+      return '$label can only contain letters';
+    }
+    return null;
+  }
+
+  // ── Basic tab ──
+  static String? firstName(String? v) =>
+      _name(v, 'First name', required: true, min: 2);
+
+  // min 1 so single-letter initials (e.g. "S") are accepted.
+  static String? lastName(String? v) =>
+      _name(v, 'Last name', required: true, min: 1);
+
+  static String? tamilName(String? v) =>
+      _name(v, 'Tamil name', required: false, min: 2, max: 60);
+
+  static String? mobile(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return 'Mobile number is required';
+    if (!RegExp(r'^\d+$').hasMatch(s)) return 'Digits only';
+    if (s.length != 10) return 'Enter a 10-digit mobile number';
+    if (!_mobileRx.hasMatch(s)) return 'Must start with 6, 7, 8 or 9';
+    return null;
+  }
+
+  static String? altMobile(String? v, {required String primary}) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    if (!RegExp(r'^\d+$').hasMatch(s)) return 'Digits only';
+    if (s.length != 10) return 'Enter a 10-digit mobile number';
+    if (!_mobileRx.hasMatch(s)) return 'Must start with 6, 7, 8 or 9';
+    if (s == primary.trim()) {
+      return 'Alternate number must differ from the mobile number';
+    }
+    return null;
+  }
+
+  static String? email(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    if (s.length > 100) return 'Email must be under 100 characters';
+    if (s.contains('..') || !_emailRx.hasMatch(s)) {
+      return 'Enter a valid email address';
+    }
+    return null;
+  }
+
+  static String? cluster(String? v) =>
+      (v == null || v.isEmpty) ? 'Select a cluster' : null;
+
+  static String? purchaseCluster(String? v) =>
+      (v == null || v.isEmpty) ? 'Select a purchase cluster' : null;
+
+  static String? roles(Map<String, bool> roles) =>
+      roles.values.any((e) => e) ? null : 'Select at least one role';
+
+  // If something is typed it must be an actual pick from the list.
+  // (Empty is fine: the parent falls back to the logged-in staff.)
+  static String? staff(String text, String? selectedId) {
+    if (text.trim().isEmpty) return null;
+    return (selectedId == null || selectedId.isEmpty)
+        ? 'Select a staff member from the list'
+        : null;
+  }
+
+  static String? proofId(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    if (s.length < 5) return 'Proof ID must be at least 5 characters';
+    if (s.length > 25) return 'Proof ID must be under 25 characters';
+    if (!_proofRx.hasMatch(s)) return 'Only letters, numbers, - and / allowed';
+    return null;
+  }
+
+  // ── Location tab ──
+  static String? address(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    if (s.length < 5) return 'Address is too short (min 5 characters)';
+    if (s.length > 200) return 'Address must be under 200 characters';
+    return null;
+  }
+
+  static String? area(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    if (s.length < 2) return 'Area must be at least 2 characters';
+    if (s.length > 50) return 'Area must be under 50 characters';
+    if (!_placeChars.hasMatch(s)) return 'Area has invalid characters';
+    return null;
+  }
+
+  static String? city(String? v) =>
+      _name(v, 'City', required: false, min: 2, max: 50);
+
+  static String? pincode(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    if (!RegExp(r'^\d+$').hasMatch(s)) return 'Digits only';
+    if (s.length != 6) return 'Pincode must be 6 digits';
+    if (!_pincodeRx.hasMatch(s)) return 'Pincode cannot start with 0';
+    return null;
+  }
+
+  static String? latLong(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    final parts = s.split(',');
+    if (parts.length != 2) return 'Use the format: latitude, longitude';
+    final lat = double.tryParse(parts[0].trim());
+    final lng = double.tryParse(parts[1].trim());
+    if (lat == null || lng == null) {
+      return 'Latitude and longitude must be numbers';
+    }
+    if (lat < -90 || lat > 90) return 'Latitude must be between -90 and 90';
+    if (lng < -180 || lng > 180) {
+      return 'Longitude must be between -180 and 180';
+    }
+    return null;
+  }
+
+  // ── Collection tab ──
+  static String? slotDescription(String? v) {
+    final s = (v ?? '').trim();
+    if (s.length > 100) return 'Description must be under 100 characters';
+    return null;
+  }
+
+  // ── Hashtags tab ──
+  static String? tags(String? v) {
+    final s = (v ?? '').trim();
+    if (s.isEmpty) return null; // optional
+    final list =
+        s.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (list.length > 15) return 'Maximum 15 tags allowed';
+    final seen = <String>{};
+    for (final t in list) {
+      if (t.length < 2) return 'Tag "$t" is too short (min 2 characters)';
+      if (t.length > 30) return 'Each tag must be under 30 characters';
+      if (!_tagChars.hasMatch(t)) {
+        return 'Tag "$t" has invalid characters (letters, numbers, - and _ only)';
+      }
+      if (!seen.add(t.toLowerCase())) return 'Duplicate tag: "$t"';
+    }
+    return null;
+  }
+}
+
 class _UserFormSheet extends StatefulWidget {
   final String title;
   final AppUser? existingUser;
@@ -2516,13 +2724,11 @@ class _UserFormSheetState extends State<_UserFormSheet>
   // ── Per-step validity (used for the progress dots + step icons) ─────────
 
   bool get _basicValid =>
-      _firstName.text.trim().isNotEmpty && _lastName.text.trim().isNotEmpty;
+      _V.firstName(_firstName.text) == null &&
+      _V.lastName(_lastName.text) == null;
 
-  bool get _contactValid {
-    final mobileOk = _mobile.text.trim().length >= 10;
-    final emailOk = _email.text.trim().isEmpty || _email.text.contains('@');
-    return mobileOk && emailOk;
-  }
+  bool get _contactValid =>
+      _V.mobile(_mobile.text) == null && _V.email(_email.text) == null;
 
   bool get _accountValid =>
       _selectedClusterId != null && _selectedClusterId!.isNotEmpty;
@@ -2563,20 +2769,61 @@ class _UserFormSheetState extends State<_UserFormSheet>
     if (i > 0) _goTo(i - 1);
   }
 
+  // Returns the index of the first tab containing an invalid field, or null.
+  int? _firstInvalidStep() {
+    final isSupplier = _roles['supplier'] ?? false;
+
+    final basicErrors = <String?>[
+      _V.firstName(_firstName.text),
+      _V.lastName(_lastName.text),
+      _V.mobile(_mobile.text),
+      _V.email(_email.text),
+      _V.cluster(_selectedClusterId),
+      _V.roles(_roles),
+      if (isSupplier) _V.purchaseCluster(_selectedPurchaseClusterId),
+      _V.altMobile(_altMobile.text, primary: _mobile.text),
+      _V.tamilName(_tamilName.text),
+      _V.staff(_staffController.text, _selectedStaffId),
+      _V.proofId(_userProofId.text),
+    ];
+    final locationErrors = <String?>[
+      _V.address(_address.text),
+      _V.area(_area.text),
+      _V.city(_city.text),
+      _V.pincode(_pincode.text),
+      _V.latLong(_latLong.text),
+    ];
+    final collectionErrors = <String?>[
+      _V.slotDescription(_slotOneDesc.text),
+      _V.slotDescription(_slotTwoDesc.text),
+    ];
+    final tagErrors = <String?>[_V.tags(_tags.text)];
+
+    final perStep = [basicErrors, locationErrors, collectionErrors, tagErrors];
+    for (var i = 0; i < perStep.length; i++) {
+      if (perStep[i].any((e) => e != null)) return i;
+    }
+    return null;
+  }
+
   // ── Submit ────────────────────────────────────────────────────────────
 
   Future<void> _submit() async {
-    // Validate every step; jump to the first one with a problem.
-    for (var i = 0; i < _stepKeys.length; i++) {
-      final state = _stepKeys[i].currentState;
-      if (state != null && !state.validate()) {
-        _goTo(i);
-        _showFieldSnack(
-          'Please fix the highlighted fields in '
-          '${_kFormSteps[i].label}',
-        );
-        return;
-      }
+    // Validate every step straight from the controllers (not from the Form
+    // widgets) because TabBarView only keeps nearby tabs mounted, so a
+    // Form's currentState can be null for tabs the user has moved away from.
+    final badStep = _firstInvalidStep();
+    if (badStep != null) {
+      _goTo(badStep);
+      // Once the tab is on screen, run its Form validation so the red
+      // error text appears under the offending fields.
+      Future.delayed(const Duration(milliseconds: 350), () {
+        if (mounted) _stepKeys[badStep].currentState?.validate();
+      });
+      _showFieldSnack(
+        'Please fix the highlighted fields in ${_kFormSteps[badStep].label}',
+      );
+      return;
     }
 
     setState(() {
@@ -2992,12 +3239,18 @@ class _UserFormSheetState extends State<_UserFormSheet>
         'First name',
         icon: Icons.person_outline_rounded,
         required: true,
+        maxLength: 50,
+        inputFormatters: _V.nameFormatters,
+        validator: _V.firstName,
       ),
       _textField(
         _lastName,
         'Last name',
         icon: Icons.person_outline_rounded,
         required: true,
+        maxLength: 50,
+        inputFormatters: _V.nameFormatters,
+        validator: _V.lastName,
       ),
       _textField(
         _mobile,
@@ -3006,72 +3259,20 @@ class _UserFormSheetState extends State<_UserFormSheet>
         required: true,
         keyboardType: TextInputType.phone,
         maxLength: 10,
-        validator: (v) {
-          final s = (v ?? '').trim();
-          if (s.isEmpty) return 'Required';
-          if (s.length < 10) return 'Enter a valid 10-digit number';
-          return null;
-        },
+        inputFormatters: _V.digitsFormatters,
+        validator: _V.mobile,
       ),
       _textField(
         _email,
         'Email ID',
         icon: Icons.email_outlined,
         keyboardType: TextInputType.emailAddress,
-        validator: (v) {
-          final s = (v ?? '').trim();
-          if (s.isEmpty) return null;
-          if (!s.contains('@') || !s.contains('.')) {
-            return 'Enter a valid email address';
-          }
-          return null;
-        },
+        maxLength: 100,
+        validator: _V.email,
       ),
       _clusterDropdown(),
       const SizedBox(height: 4),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          const Text(
-            'User roles',
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              color: _kSubtext,
-            ),
-          ),
-          Row(
-            children: [
-              TextButton(
-                onPressed:
-                    () => setState(() {
-                      for (final r in kRoleKeys) {
-                        _roles[r] = true;
-                      }
-                    }),
-                child: const Text(
-                  'Select all',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-              TextButton(
-                onPressed:
-                    () => setState(() {
-                      for (final r in kRoleKeys) {
-                        _roles[r] = false;
-                      }
-                    }),
-                child: const Text(
-                  'Clear all',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-      const SizedBox(height: 8),
-      _rolesGrid(_orderedRoleKeysForGrid()),
+      _rolesSection(),
       const SizedBox(height: 16),
       if (_roles['supplier'] ?? false) ...[_purchaseClusterDropdown()],
       _textField(
@@ -3080,15 +3281,108 @@ class _UserFormSheetState extends State<_UserFormSheet>
         icon: Icons.phone_forwarded_rounded,
         keyboardType: TextInputType.phone,
         maxLength: 10,
+        inputFormatters: _V.digitsFormatters,
+        validator: (v) => _V.altMobile(v, primary: _mobile.text),
       ),
       _textField(
         _tamilName,
         'Tamil name (optional)',
         icon: Icons.translate_rounded,
+        maxLength: 60,
+        inputFormatters: _V.nameFormatters,
+        validator: _V.tamilName,
       ),
       _staffDropdown(),
-      _textField(_userProofId, 'User proof ID', icon: Icons.badge_outlined),
+      _textField(
+        _userProofId,
+        'User proof ID',
+        icon: Icons.badge_outlined,
+        maxLength: 25,
+        inputFormatters: _V.proofFormatters,
+        validator: _V.proofId,
+      ),
     ],
+  );
+
+  // Roles block wrapped in a FormField so "at least one role" can be
+  // validated and shown as an error message like the other fields.
+  Widget _rolesSection() => FormField<bool>(
+    initialValue: _roles.values.any((e) => e),
+    autovalidateMode: AutovalidateMode.onUserInteraction,
+    validator: (_) => _V.roles(_roles),
+    builder: (state) {
+      void changed() {
+        setState(() {});
+        state.didChange(_roles.values.any((e) => e));
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'User roles *',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: _kSubtext,
+                ),
+              ),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      for (final r in kRoleKeys) {
+                        _roles[r] = true;
+                      }
+                      changed();
+                    },
+                    child: const Text(
+                      'Select all',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      for (final r in kRoleKeys) {
+                        _roles[r] = false;
+                      }
+                      changed();
+                    },
+                    child: const Text(
+                      'Clear all',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _rolesGrid(_orderedRoleKeysForGrid(), onChanged: changed),
+          if (state.hasError)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: Text(
+                state.errorText!,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: _kDanger,
+                ),
+              ),
+            ),
+        ],
+      );
+    },
   );
 
   // Customer & supplier are the two most common roles, so show them first
@@ -3113,22 +3407,50 @@ class _UserFormSheetState extends State<_UserFormSheet>
   Widget _buildLocationStep() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      _textField(_address, 'Address', icon: Icons.home_outlined, maxLines: 2),
-      _textField(_area, 'Area', icon: Icons.map_outlined),
-      _textField(_city, 'City', icon: Icons.location_city_rounded),
+      _textField(
+        _address,
+        'Address',
+        icon: Icons.home_outlined,
+        maxLines: 2,
+        maxLength: 200,
+        validator: _V.address,
+      ),
+      _textField(
+        _area,
+        'Area',
+        icon: Icons.map_outlined,
+        maxLength: 50,
+        validator: _V.area,
+      ),
+      _textField(
+        _city,
+        'City',
+        icon: Icons.location_city_rounded,
+        maxLength: 50,
+        inputFormatters: _V.nameFormatters,
+        validator: _V.city,
+      ),
       _textField(
         _pincode,
         'Pincode',
         icon: Icons.local_post_office_outlined,
         keyboardType: TextInputType.number,
         maxLength: 6,
-        validator: (v) {
-          final s = (v ?? '').trim();
-          if (s.isNotEmpty && s.length != 6) return 'Should be 6 digits';
-          return null;
-        },
+        inputFormatters: _V.digitsFormatters,
+        validator: _V.pincode,
       ),
-      _textField(_latLong, 'Lat, long', icon: Icons.my_location_rounded),
+      _textField(
+        _latLong,
+        'Lat, long',
+        icon: Icons.my_location_rounded,
+        keyboardType: const TextInputType.numberWithOptions(
+          decimal: true,
+          signed: true,
+        ),
+        maxLength: 40,
+        inputFormatters: _V.latLongFormatters,
+        validator: _V.latLong,
+      ),
     ],
   );
 
@@ -3164,6 +3486,8 @@ class _UserFormSheetState extends State<_UserFormSheet>
         _slotOneDesc,
         'Time slot 1 description',
         icon: Icons.notes_rounded,
+        maxLength: 100,
+        validator: _V.slotDescription,
       ),
       _dropdown(
         label: 'Time slot 2',
@@ -3176,6 +3500,8 @@ class _UserFormSheetState extends State<_UserFormSheet>
         _slotTwoDesc,
         'Time slot 2 description',
         icon: Icons.notes_rounded,
+        maxLength: 100,
+        validator: _V.slotDescription,
       ),
     ],
   );
@@ -3222,6 +3548,8 @@ class _UserFormSheetState extends State<_UserFormSheet>
           'Tags',
           icon: Icons.sell_outlined,
           maxLines: 2,
+          maxLength: 300,
+          validator: _V.tags,
           onChanged: (_) => setState(() {}), // refresh chips as user types
         ),
         const SizedBox(height: 4),
@@ -3349,6 +3677,7 @@ class _UserFormSheetState extends State<_UserFormSheet>
     TextInputType keyboardType = TextInputType.text,
     String? Function(String?)? validator,
     void Function(String)? onChanged,
+    List<TextInputFormatter>? inputFormatters,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 14),
     child: TextFormField(
@@ -3356,6 +3685,7 @@ class _UserFormSheetState extends State<_UserFormSheet>
       maxLines: maxLines,
       maxLength: maxLength,
       keyboardType: keyboardType,
+      inputFormatters: inputFormatters,
       onChanged: onChanged,
       cursorColor: _kPrimary,
       style: const TextStyle(
@@ -3567,7 +3897,7 @@ class _UserFormSheetState extends State<_UserFormSheet>
           _selectedClusterName = cluster.name;
         });
       },
-      validator: (v) => (v == null || v.isEmpty) ? 'Select a cluster' : null,
+      validator: _V.cluster,
       style: const TextStyle(
         fontSize: 14,
         color: _kInk,
@@ -3616,7 +3946,7 @@ class _UserFormSheetState extends State<_UserFormSheet>
       },
       validator: (v) {
         if (!(_roles['supplier'] ?? false)) return null;
-        return (v == null || v.isEmpty) ? 'Select a purchase cluster' : null;
+        return _V.purchaseCluster(v);
       },
       style: const TextStyle(
         fontSize: 14,
@@ -3654,6 +3984,8 @@ class _UserFormSheetState extends State<_UserFormSheet>
             TextFormField(
               controller: _staffController,
               focusNode: _staffFocusNode,
+              validator:
+                  (_) => _V.staff(_staffController.text, _selectedStaffId),
               style: const TextStyle(
                 fontSize: 14,
                 color: _kInk,
@@ -3672,6 +4004,18 @@ class _UserFormSheetState extends State<_UserFormSheet>
                   fontWeight: FontWeight.w700,
                 ),
                 hintText: 'Tap to search staff name',
+                errorBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(_kFieldRadius),
+                  borderSide: const BorderSide(color: _kDanger, width: 1.2),
+                ),
+                focusedErrorBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(_kFieldRadius),
+                  borderSide: const BorderSide(color: _kDanger, width: 1.6),
+                ),
+                errorStyle: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
                 hintStyle: const TextStyle(fontSize: 13, color: _kSubtext),
                 prefixIcon: _fieldIcon(
                   Icons.support_agent_rounded,
@@ -3830,69 +4174,80 @@ class _UserFormSheetState extends State<_UserFormSheet>
     ),
   );
 
-  Widget _rolesGrid(List<String> roleKeys) => GridView.count(
-    crossAxisCount: 2,
-    shrinkWrap: true,
-    physics: const NeverScrollableScrollPhysics(),
-    mainAxisSpacing: 8,
-    crossAxisSpacing: 8,
-    childAspectRatio: 3.0,
-    children:
-        roleKeys.map((role) {
-          final selected = _roles[role] ?? false;
-          return GestureDetector(
-            onTap: () => setState(() => _roles[role] = !selected),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color:
-                    selected
-                        ? _kPrimary.withOpacity(0.08)
-                        : const Color(0xFFFAFBFD),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: selected ? _kPrimary : _kBorder,
-                  width: selected ? 1.4 : 1,
-                ),
-                boxShadow:
-                    selected
-                        ? [
-                          BoxShadow(
-                            color: _kPrimary.withOpacity(0.12),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ]
-                        : null,
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    selected
-                        ? Icons.check_box_rounded
-                        : Icons.check_box_outline_blank_rounded,
-                    size: 19,
-                    color: selected ? _kPrimary : _kSubtext,
+  Widget _rolesGrid(List<String> roleKeys, {VoidCallback? onChanged}) =>
+      GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        childAspectRatio: 3.0,
+        children:
+            roleKeys.map((role) {
+              final selected = _roles[role] ?? false;
+              return GestureDetector(
+                onTap: () {
+                  _roles[role] = !selected;
+                  if (onChanged != null) {
+                    onChanged();
+                  } else {
+                    setState(() {});
+                  }
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      kRoleLabels[role] ?? role,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: selected ? _kPrimary : _kInk,
-                      ),
+                  decoration: BoxDecoration(
+                    color:
+                        selected
+                            ? _kPrimary.withOpacity(0.08)
+                            : const Color(0xFFFAFBFD),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected ? _kPrimary : _kBorder,
+                      width: selected ? 1.4 : 1,
                     ),
+                    boxShadow:
+                        selected
+                            ? [
+                              BoxShadow(
+                                color: _kPrimary.withOpacity(0.12),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ]
+                            : null,
                   ),
-                ],
-              ),
-            ),
-          );
-        }).toList(),
-  );
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected
+                            ? Icons.check_box_rounded
+                            : Icons.check_box_outline_blank_rounded,
+                        size: 19,
+                        color: selected ? _kPrimary : _kSubtext,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          kRoleLabels[role] ?? role,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? _kPrimary : _kInk,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+      );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

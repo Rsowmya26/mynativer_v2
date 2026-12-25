@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/api_service.dart';
 import 'add_collection_screen.dart';
+import '../LiveOrders/cart_payment_link_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MODEL  — fields match the real API response
@@ -36,23 +37,23 @@ class CollectionAdminItem {
 
   factory CollectionAdminItem.fromJson(Map<String, dynamic> j) =>
       CollectionAdminItem(
-        billId:    j['bill_id']    ?? '',
-        userId:    j['user_id']    ?? '',
-        username:  j['username']   ?? '',
-        cr:        j['cr']?.toString() ?? '0',
-        type:      j['type']       ?? '',
-        billDate:  j['bill_date']  ?? '',
-        staffId:   j['staff_id']   ?? '',
+        billId: j['bill_id'] ?? '',
+        userId: j['user_id'] ?? '',
+        username: j['username'] ?? '',
+        cr: j['cr']?.toString() ?? '0',
+        type: j['type'] ?? '',
+        billDate: j['bill_date'] ?? '',
+        staffId: j['staff_id'] ?? '',
         staffName: j['staff_name'] ?? '',
-        paymentMode:    j['payment_mode']?.toString() ?? '',
-        transactionId:  j['transaction_id']?.toString() ?? '',
+        paymentMode: j['payment_mode']?.toString() ?? '',
+        transactionId: j['transaction_id']?.toString() ?? '',
         paymentRemarks: j['payment_remarks']?.toString() ?? '',
       );
 
   double get crAmount => double.tryParse(cr) ?? 0.0;
-  bool get isCollection    => type == 'collection';
-  bool get hasStaff        => staffId.isNotEmpty;
-  bool get hasPaymentMode  => paymentMode.isNotEmpty;
+  bool get isCollection => type == 'collection';
+  bool get hasStaff => staffId.isNotEmpty;
+  bool get hasPaymentMode => paymentMode.isNotEmpty;
 }
 
 class PaymentModeTotal {
@@ -115,21 +116,25 @@ class CollectionSummary {
     this.staffTotals = const [],
   });
 
-  factory CollectionSummary.fromJson(Map<String, dynamic> j) => CollectionSummary(
+  factory CollectionSummary.fromJson(
+    Map<String, dynamic> j,
+  ) => CollectionSummary(
     totalRecords: (j['total_records'] as num?)?.toInt() ?? 0,
     totalCr: (j['total_cr'] as num?)?.toDouble() ?? 0.0,
     totalCollection: (j['total_collection'] as num?)?.toDouble() ?? 0.0,
     totalSalesReturn: (j['total_sales_return'] as num?)?.toDouble() ?? 0.0,
     uniqueUsers: (j['unique_users'] as num?)?.toInt() ?? 0,
     uniqueStaff: (j['unique_staff'] as num?)?.toInt() ?? 0,
-    paymentModeTotals: (j['payment_mode_totals'] as List? ?? [])
-        .whereType<Map>()
-        .map((e) => PaymentModeTotal.fromJson(Map<String, dynamic>.from(e)))
-        .toList(),
-    staffTotals: (j['staff_totals'] as List? ?? [])
-        .whereType<Map>()
-        .map((e) => StaffTotal.fromJson(Map<String, dynamic>.from(e)))
-        .toList(),
+    paymentModeTotals:
+        (j['payment_mode_totals'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => PaymentModeTotal.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+    staffTotals:
+        (j['staff_totals'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => StaffTotal.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
   );
 }
 
@@ -138,9 +143,8 @@ class CollectionSummary {
 // ─────────────────────────────────────────────────────────────────────────────
 class CollectionAdminScreen extends StatefulWidget {
   /// When true (i.e. reached via the CRM department), the date range is
-  /// restricted to the last 3 days and the FAB opens the Call Log sheet.
-  /// When false (reached via the Admin department), there is no date
-  /// restriction and the FAB opens the Add Collection sheet.
+  /// restricted to the last 3 days. When false (reached via the Admin
+  /// department), there is no date restriction.
   final bool isCrmMode;
 
   const CollectionAdminScreen({super.key, this.isCrmMode = false});
@@ -155,45 +159,48 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   final ScrollController _scrollController = ScrollController();
 
   // ── Design tokens ──────────────────────────────────────────────────────────
-  static const Color _white      = Color(0xFFFFFFFF);
-  static const Color _accent     = Color(0xFF3B6FFF);
+  static const Color _white = Color(0xFFFFFFFF);
+  static const Color _accent = Color(0xFF3B6FFF);
   static const Color _accentDeep = Color(0xFF6C4EFF);
   static const Color _accentSoft = Color(0xFFEAEEFF);
-  static const Color _ink        = Color(0xFF111318);
-  static const Color _inkLight   = Color(0xFF6B7280);
+  static const Color _ink = Color(0xFF111318);
+  static const Color _inkLight = Color(0xFF6B7280);
   static const Color _inkLighter = Color(0xFFB0B8C8);
-  static const Color _surface    = Color(0xFFF5F7FB);
-  static const Color _border     = Color(0xFFE4E8F0);
-  static const Color _success    = Color(0xFF10B981);
-  static const Color _warning    = Color(0xFFF59E0B);
-  static const Color _danger     = Color(0xFFEF4444);
+  static const Color _surface = Color(0xFFF5F7FB);
+  static const Color _border = Color(0xFFE4E8F0);
+  static const Color _success = Color(0xFF10B981);
+  static const Color _warning = Color(0xFFF59E0B);
+  static const Color _danger = Color(0xFFEF4444);
 
   // Additional colorful accents
-  static const Color _purple     = Color(0xFF8B5CF6);
-  static const Color _pink       = Color(0xFFEC4899);
-  static const Color _orange     = Color(0xFFF97316);
-  static const Color _teal       = Color(0xFF14B8A6);
-  static const Color _indigo     = Color(0xFF6366F1);
-  static const Color _rose       = Color(0xFFF43F5E);
-  static const Color _amber      = Color(0xFFF59E0B);
-  static const Color _cyan       = Color(0xFF06B6D4);
+  static const Color _purple = Color(0xFF8B5CF6);
+  static const Color _pink = Color(0xFFEC4899);
+  static const Color _orange = Color(0xFFF97316);
+  static const Color _teal = Color(0xFF14B8A6);
+  static const Color _indigo = Color(0xFF6366F1);
+  static const Color _rose = Color(0xFFF43F5E);
+  static const Color _amber = Color(0xFFF59E0B);
+  static const Color _cyan = Color(0xFF06B6D4);
 
   // ── State ──────────────────────────────────────────────────────────────────
-  List<CollectionAdminItem> _allHistory   = [];
+  List<CollectionAdminItem> _allHistory = [];
   List<CollectionAdminItem> _filteredHistory = [];
   CollectionSummary? _summary;
 
-  bool    _isLoading       = false;
-  bool    _isLoadingMore   = false;
-  bool    _hasMoreData     = true;
-  String  _errorMessage    = '';
+  bool _isLoading = false;
+  bool _isLoadingMore = false;
+  bool _hasMoreData = true;
+  String _errorMessage = '';
 
   // Date range
   DateTime _fromDate = DateTime.now();
-  DateTime _toDate   = DateTime.now();
+  DateTime _toDate = DateTime.now();
 
   // Filter state
   String _search = '';
+  // The search text the currently displayed results were loaded with.
+  // User matches below the payment list follow this (not the live text).
+  String _appliedSearch = '';
   String _filterUserId = '';
   String _filterStaffId = '';
   String _filterPaymentMode = '';
@@ -203,7 +210,12 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   int _totalPages = 0;
 
   // Static payment mode options (mirrors AddCollectionScreen's list)
-  static const List<String> _paymentModeOptions = ['Cash', 'UPI', 'Bank Transfer', 'Card'];
+  static const List<String> _paymentModeOptions = [
+    'Cash',
+    'UPI',
+    'Bank Transfer',
+    'Card',
+  ];
 
   // Dynamic filter data. _userList is fetched via _loadFilterData;
   // _staffList is derived from the loaded summary's staffTotals (see
@@ -214,21 +226,36 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
   String _fmtApi(DateTime d) =>
-      '${d.year}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   String _fmtDisplay(DateTime d) {
-    const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    return '${d.day.toString().padLeft(2,'0')} ${m[d.month-1]} ${d.year}';
+    const m = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${d.day.toString().padLeft(2, '0')} ${m[d.month - 1]} ${d.year}';
   }
 
   String _fmtDDMMYYYY(String raw) {
     if (raw.isEmpty) return raw;
     try {
       final datePart = raw.split(' ').first;
-      final parts    = datePart.split('-');
+      final parts = datePart.split('-');
       if (parts.length != 3) return raw;
       return '${parts[2]}-${parts[1]}-${parts[0]}';
-    } catch (_) { return raw; }
+    } catch (_) {
+      return raw;
+    }
   }
 
   // Format amount in Indian comma separated format
@@ -245,8 +272,8 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
     final remaining = integerPart.substring(0, length - 3);
 
     final remainingWithCommas = remaining.replaceAllMapped(
-        RegExp(r'(\d{1,2})(?=(\d{2})+(?!\d))'),
-            (match) => '${match[1]},'
+      RegExp(r'(\d{1,2})(?=(\d{2})+(?!\d))'),
+      (match) => '${match[1]},',
     );
 
     return '₹$remainingWithCommas,$lastThree$decimalPart';
@@ -256,6 +283,8 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   void initState() {
     super.initState();
     _loadData();
+    // Users are needed so a search can also list matching customers.
+    _loadFilterData();
   }
 
   @override
@@ -277,6 +306,7 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
     setState(() {
       _isLoading = resetPage;
       _errorMessage = '';
+      _appliedSearch = _search.trim();
     });
 
     try {
@@ -290,7 +320,8 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       if (_search.isNotEmpty) vcon['search'] = _search;
       if (_filterUserId.isNotEmpty) vcon['user_id'] = _filterUserId;
       if (_filterStaffId.isNotEmpty) vcon['staff_id'] = _filterStaffId;
-      if (_filterPaymentMode.isNotEmpty) vcon['payment_mode'] = _filterPaymentMode;
+      if (_filterPaymentMode.isNotEmpty)
+        vcon['payment_mode'] = _filterPaymentMode;
 
       final res = await _apiService.callApi(
         requestTag: 'collection_history',
@@ -311,9 +342,14 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       }
 
       final raw = content['collection_history'] as List? ?? [];
-      final items = raw.whereType<Map>()
-          .map((e) => CollectionAdminItem.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+      final items =
+          raw
+              .whereType<Map>()
+              .map(
+                (e) =>
+                    CollectionAdminItem.fromJson(Map<String, dynamic>.from(e)),
+              )
+              .toList();
 
       final pagination = content['pagination'] as Map<String, dynamic>? ?? {};
       final summaryData = content['summary'] as Map<String, dynamic>? ?? {};
@@ -325,23 +361,31 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
           _allHistory.addAll(items);
         }
         _filteredHistory = _allHistory;
-        _summary = summaryData.isNotEmpty ? CollectionSummary.fromJson(summaryData) : null;
+        _summary =
+            summaryData.isNotEmpty
+                ? CollectionSummary.fromJson(summaryData)
+                : null;
         // Staff filter options come straight from this response's
         // staff_totals — i.e. only staff who actually have a collection
         // record in the current range/filters — rather than the full
         // employee list. "Unassigned" (blank staff_id) is dropped since
         // it isn't a selectable staff filter.
-        _staffList = (_summary?.staffTotals ?? const <StaffTotal>[])
-            .where((s) => s.staffId.isNotEmpty)
-            .map((s) => {'employee_id': s.staffId, 'employee_name': s.staffName})
-            .toList();
+        _staffList =
+            (_summary?.staffTotals ?? const <StaffTotal>[])
+                .where((s) => s.staffId.isNotEmpty)
+                .map(
+                  (s) => {
+                    'employee_id': s.staffId,
+                    'employee_name': s.staffName,
+                  },
+                )
+                .toList();
         _totalRecords = pagination['total_records'] ?? _allHistory.length;
         _totalPages = pagination['total_pages'] ?? 0;
         _hasMoreData = _page < _totalPages;
         _isLoading = false;
         _isLoadingMore = false;
       });
-
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -379,11 +423,18 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
         requireAuth: true,
       );
       final userContent = userRes['content'] as Map<String, dynamic>? ?? {};
-      final userRaw = userContent['users'] ?? userContent['user_list'] ?? userContent['data'] ?? [];
+      final userRaw =
+          userContent['users'] ??
+          userContent['user_list'] ??
+          userContent['data'] ??
+          [];
       if (userRaw is List && mounted) {
         setState(() {
-          _userList = userRaw.whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e)).toList();
+          _userList =
+              userRaw
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
         });
         onUpdate?.call();
       }
@@ -393,13 +444,56 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
     onUpdate?.call();
   }
 
+  // ── Search: matching users ─────────────────────────────────────────────────
+  /// Customers matching the applied search (name / mobile / id). Shown below
+  /// the payment records so a customer with no payment can still be opened.
+  List<Map<String, dynamic>> get _matchedUsers {
+    final q = _appliedSearch.toLowerCase();
+    if (q.isEmpty) return const [];
+    final out = <Map<String, dynamic>>[];
+    for (final u in _userList) {
+      final id = (u['user_id'] ?? '').toString().trim();
+      if (id.isEmpty) continue;
+      final name = (u['first_name'] ?? u['user_name'] ?? '').toString();
+      final mobile = (u['mobile_number'] ?? '').toString();
+      if (name.toLowerCase().contains(q) ||
+          mobile.contains(q) ||
+          id.toLowerCase().contains(q)) {
+        out.add(u);
+        if (out.length >= 50) break;
+      }
+    }
+    return out;
+  }
+
+  /// Opens the Add Collection screen with this customer pre-selected.
+  void _openUserCollection(Map<String, dynamic> u) {
+    HapticFeedback.lightImpact();
+    final id = (u['user_id'] ?? '').toString().trim();
+    final name = (u['first_name'] ?? u['user_name'] ?? '').toString();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder:
+            (_) => AddCollectionScreen(
+              isCrmMode: widget.isCrmMode,
+              isFromUser: true,
+              fromUserId: id,
+              fromUserName: name,
+            ),
+      ),
+    ).then((_) => _loadData());
+  }
+
   // ── Date picker ────────────────────────────────────────────────────────────
   /// CRM mode restricts the whole range to "today and the last 3 days";
   /// Admin mode keeps the original unrestricted lower bound.
   DateTime get _minSelectableDate {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    return widget.isCrmMode ? today.subtract(const Duration(days: 3)) : DateTime(2024);
+    return widget.isCrmMode
+        ? today.subtract(const Duration(days: 3))
+        : DateTime(2024);
   }
 
   Future<void> _pickDate(bool isFrom) async {
@@ -409,15 +503,19 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       initialDate: isFrom ? _fromDate : _toDate,
       firstDate: _minSelectableDate,
       lastDate: DateTime.now(),
-      builder: (ctx, child) => Theme(
-        data: Theme.of(ctx).copyWith(
-          colorScheme: const ColorScheme.light(
-            primary: _accent, onPrimary: _white, surface: _white, onSurface: _ink,
+      builder:
+          (ctx, child) => Theme(
+            data: Theme.of(ctx).copyWith(
+              colorScheme: const ColorScheme.light(
+                primary: _accent,
+                onPrimary: _white,
+                surface: _white,
+                onSurface: _ink,
+              ),
+              dialogBackgroundColor: _white,
+            ),
+            child: child!,
           ),
-          dialogBackgroundColor: _white,
-        ),
-        child: child!,
-      ),
     );
     if (picked == null || !mounted) return;
     setState(() {
@@ -445,13 +543,15 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   void _showCrmDateLimitNotice() {
     HapticFeedback.selectionClick();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: const Text("You're able to see only the past 3 days' records"),
-      backgroundColor: _ink,
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      margin: const EdgeInsets.all(12),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text("You're able to see only the past 3 days' records"),
+        backgroundColor: _ink,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.all(12),
+      ),
+    );
   }
 
   void _goToPreviousDay(bool isFrom) {
@@ -497,7 +597,9 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
 
   bool get isToday {
     final now = DateTime.now();
-    return _toDate.year == now.year && _toDate.month == now.month && _toDate.day == now.day;
+    return _toDate.year == now.year &&
+        _toDate.month == now.month &&
+        _toDate.day == now.day;
   }
 
   // ── Filter Dialog ──────────────────────────────────────────────────────────
@@ -514,358 +616,559 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          if (!_filterDataLoading && _userList.isEmpty) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              _loadFilterData(onUpdate: () { if (ctx.mounted) setModal(() {}); });
-            });
-          }
+      builder:
+          (_) => StatefulBuilder(
+            builder: (ctx, setModal) {
+              if (!_filterDataLoading && _userList.isEmpty) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  _loadFilterData(
+                    onUpdate: () {
+                      if (ctx.mounted) setModal(() {});
+                    },
+                  );
+                });
+              }
 
-          int _catCount(String cat) {
-            switch (cat) {
-              case 'user':    return tempUserId.isNotEmpty ? 1 : 0;
-              case 'staff':   return tempStaffId.isNotEmpty ? 1 : 0;
-              case 'payment': return tempPaymentMode.isNotEmpty ? 1 : 0;
-              default:        return 0;
-            }
-          }
+              int _catCount(String cat) {
+                switch (cat) {
+                  case 'user':
+                    return tempUserId.isNotEmpty ? 1 : 0;
+                  case 'staff':
+                    return tempStaffId.isNotEmpty ? 1 : 0;
+                  case 'payment':
+                    return tempPaymentMode.isNotEmpty ? 1 : 0;
+                  default:
+                    return 0;
+                }
+              }
 
-          Widget _catButton(String cat, String label) {
-            final isActive = activeCategory == cat;
-            final count = _catCount(cat);
-            return GestureDetector(
-              onTap: () { HapticFeedback.selectionClick(); setModal(() { activeCategory = cat; searchQuery = ''; }); },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                decoration: BoxDecoration(
-                  color: isActive ? _accent : Colors.transparent,
-                  border: const Border(bottom: BorderSide(color: Color(0xFFF3F4F6))),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(label,
-                          style: TextStyle(fontSize: 13, fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                              color: isActive ? _white : _ink)),
+              Widget _catButton(String cat, String label) {
+                final isActive = activeCategory == cat;
+                final count = _catCount(cat);
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setModal(() {
+                      activeCategory = cat;
+                      searchQuery = '';
+                    });
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
                     ),
-                    if (count > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: isActive ? _white : _accent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text('$count',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800,
-                                color: isActive ? _accent : _white)),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          Widget _radioListTile(String label, String subtitle, String val, String current, ValueChanged<String> onSelect) {
-            final active = current == val;
-            return GestureDetector(
-              onTap: () { HapticFeedback.selectionClick(); onSelect(val); },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                decoration: BoxDecoration(
-                  color: active ? const Color(0xFFEFF6FF) : _white,
-                  border: Border(
-                    bottom: const BorderSide(color: Color(0xFFF3F4F6)),
-                    left: BorderSide(color: active ? _accent : Colors.transparent, width: 3),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(label,
-                              style: TextStyle(fontSize: 13, fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                                  color: active ? _accent : _ink),
-                              overflow: TextOverflow.ellipsis),
-                          if (subtitle.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(subtitle, style: const TextStyle(fontSize: 11, color: _inkLight)),
-                          ],
-                        ],
+                    decoration: BoxDecoration(
+                      color: isActive ? _accent : Colors.transparent,
+                      border: const Border(
+                        bottom: BorderSide(color: Color(0xFFF3F4F6)),
                       ),
                     ),
-                    if (active)
-                      Container(
-                        width: 18, height: 18,
-                        decoration: const BoxDecoration(color: _accent, shape: BoxShape.circle),
-                        child: const Icon(Icons.check_rounded, color: _white, size: 11),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
-
-          Widget _searchBar(ValueChanged<String> onChanged) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-              child: TextField(
-                onChanged: onChanged,
-                style: const TextStyle(fontSize: 13, color: _ink),
-                decoration: InputDecoration(
-                  hintText: 'Search…',
-                  hintStyle: const TextStyle(color: _inkLight, fontSize: 13),
-                  prefixIcon: const Icon(Icons.search_rounded, color: _inkLight, size: 16),
-                  filled: true,
-                  fillColor: _surface,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 6),
-                  border:        OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _border)),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _border)),
-                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _accent, width: 1.5)),
-                ),
-              ),
-            );
-          }
-
-          Widget _emptyState(String msg) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(msg, style: const TextStyle(fontSize: 13, color: _inkLight), textAlign: TextAlign.center),
-            ),
-          );
-
-          Widget _buildRightPanel() {
-            switch (activeCategory) {
-              case 'user':
-                final filteredUsers = _userList.where((u) {
-                  if (searchQuery.isEmpty) return true;
-                  final q = searchQuery.toLowerCase();
-                  final name = (u['first_name'] ?? u['user_name'] ?? '').toString().toLowerCase();
-                  final mobile = (u['mobile_number'] ?? '').toString();
-                  final id = (u['user_id'] ?? '').toString().toLowerCase();
-                  return name.contains(q) || mobile.contains(searchQuery) || id.contains(q);
-                }).toList();
-                return Column(
-                  children: [
-                    _searchBar((v) => setModal(() => searchQuery = v)),
-                    Expanded(
-                      child: _filterDataLoading && _userList.isEmpty
-                          ? const Center(child: CircularProgressIndicator(color: _accent, strokeWidth: 2))
-                          : filteredUsers.isEmpty
-                          ? _emptyState('No users found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        children: filteredUsers.map((u) {
-                          final id = u['user_id']?.toString().trim() ?? '';
-                          if (id.isEmpty) return const SizedBox.shrink();
-                          final name = u['first_name']?.toString() ?? u['user_name']?.toString() ?? '';
-                          return _radioListTile(
-                            name.isNotEmpty ? name : id,
-                            id,
-                            id,
-                            tempUserId,
-                                (v) => setModal(() => tempUserId = tempUserId == v ? '' : v),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-
-              case 'staff':
-                final filteredStaff = _staffList.where((s) {
-                  if (searchQuery.isEmpty) return true;
-                  final q = searchQuery.toLowerCase();
-                  final name = (s['employee_name'] ?? s['staff_name'] ?? '').toString().toLowerCase();
-                  final id = (s['employee_id'] ?? s['staff_id'] ?? '').toString().toLowerCase();
-                  return name.contains(q) || id.contains(q);
-                }).toList();
-                return Column(
-                  children: [
-                    _searchBar((v) => setModal(() => searchQuery = v)),
-                    Expanded(
-                      child: filteredStaff.isEmpty
-                          ? _emptyState('No staff found')
-                          : ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        children: filteredStaff.map((s) {
-                          final id = (s['employee_id']?.toString() ?? s['staff_id']?.toString() ?? '').trim();
-                          if (id.isEmpty) return const SizedBox.shrink();
-                          final name = s['employee_name']?.toString() ?? s['staff_name']?.toString() ?? '';
-                          return _radioListTile(
-                            name.isNotEmpty ? name : id,
-                            id,
-                            id,
-                            tempStaffId,
-                                (v) => setModal(() => tempStaffId = tempStaffId == v ? '' : v),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                );
-
-              case 'payment':
-                return ListView(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  children: _paymentModeOptions.map((mode) {
-                    return _radioListTile(
-                      mode,
-                      '',
-                      mode,
-                      tempPaymentMode,
-                          (v) => setModal(() => tempPaymentMode = tempPaymentMode == v ? '' : v),
-                    );
-                  }).toList(),
-                );
-
-              default:
-                return const SizedBox.shrink();
-            }
-          }
-
-          final totalActive = (tempUserId.isNotEmpty ? 1 : 0) + (tempStaffId.isNotEmpty ? 1 : 0) + (tempPaymentMode.isNotEmpty ? 1 : 0);
-
-          return Container(
-            height: MediaQuery.of(ctx).size.height * 0.75,
-            decoration: const BoxDecoration(
-              color: _white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              children: [
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: _border)),
-                  ),
-                  child: Column(
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 36, height: 4,
-                          decoration: BoxDecoration(
-                              color: _border,
-                              borderRadius: BorderRadius.circular(2)
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight:
+                                  isActive ? FontWeight.w700 : FontWeight.w500,
+                              color: isActive ? _white : _ink,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
+                        if (count > 0)
                           Container(
-                            padding: const EdgeInsets.all(8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                  colors: [_accent, _accentDeep]
-                              ),
+                              color: isActive ? _white : _accent,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Icon(Icons.tune_rounded, color: _white, size: 16),
-                          ),
-                          const SizedBox(width: 10),
-                          const Text('Filter Collections',
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _ink)),
-                          const Spacer(),
-                          if (totalActive > 0)
-                            GestureDetector(
-                              onTap: () => setModal(() {
-                                tempUserId = '';
-                                tempStaffId = '';
-                                tempPaymentMode = '';
-                              }),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: _danger.withOpacity(0.08),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: _danger.withOpacity(0.2)),
-                                ),
-                                child: const Text('Clear all',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _danger)),
+                            child: Text(
+                              '$count',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: isActive ? _accent : _white,
                               ),
                             ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              Widget _radioListTile(
+                String label,
+                String subtitle,
+                String val,
+                String current,
+                ValueChanged<String> onSelect,
+              ) {
+                final active = current == val;
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    onSelect(val);
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: active ? const Color(0xFFEFF6FF) : _white,
+                      border: Border(
+                        bottom: const BorderSide(color: Color(0xFFF3F4F6)),
+                        left: BorderSide(
+                          color: active ? _accent : Colors.transparent,
+                          width: 3,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight:
+                                      active
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                  color: active ? _accent : _ink,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (subtitle.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitle,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: _inkLight,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (active)
+                          Container(
+                            width: 18,
+                            height: 18,
+                            decoration: const BoxDecoration(
+                              color: _accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.check_rounded,
+                              color: _white,
+                              size: 11,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              Widget _searchBar(ValueChanged<String> onChanged) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                  child: TextField(
+                    onChanged: onChanged,
+                    style: const TextStyle(fontSize: 13, color: _ink),
+                    decoration: InputDecoration(
+                      hintText: 'Search…',
+                      hintStyle: const TextStyle(
+                        color: _inkLight,
+                        fontSize: 13,
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        color: _inkLight,
+                        size: 16,
+                      ),
+                      filled: true,
+                      fillColor: _surface,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(
+                          color: _accent,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              Widget _emptyState(String msg) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    msg,
+                    style: const TextStyle(fontSize: 13, color: _inkLight),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              );
+
+              Widget _buildRightPanel() {
+                switch (activeCategory) {
+                  case 'user':
+                    final filteredUsers =
+                        _userList.where((u) {
+                          if (searchQuery.isEmpty) return true;
+                          final q = searchQuery.toLowerCase();
+                          final name =
+                              (u['first_name'] ?? u['user_name'] ?? '')
+                                  .toString()
+                                  .toLowerCase();
+                          final mobile = (u['mobile_number'] ?? '').toString();
+                          final id =
+                              (u['user_id'] ?? '').toString().toLowerCase();
+                          return name.contains(q) ||
+                              mobile.contains(searchQuery) ||
+                              id.contains(q);
+                        }).toList();
+                    return Column(
+                      children: [
+                        _searchBar((v) => setModal(() => searchQuery = v)),
+                        Expanded(
+                          child:
+                              _filterDataLoading && _userList.isEmpty
+                                  ? const Center(
+                                    child: CircularProgressIndicator(
+                                      color: _accent,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                  : filteredUsers.isEmpty
+                                  ? _emptyState('No users found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children:
+                                        filteredUsers.map((u) {
+                                          final id =
+                                              u['user_id']?.toString().trim() ??
+                                              '';
+                                          if (id.isEmpty)
+                                            return const SizedBox.shrink();
+                                          final name =
+                                              u['first_name']?.toString() ??
+                                              u['user_name']?.toString() ??
+                                              '';
+                                          return _radioListTile(
+                                            name.isNotEmpty ? name : id,
+                                            id,
+                                            id,
+                                            tempUserId,
+                                            (v) => setModal(
+                                              () =>
+                                                  tempUserId =
+                                                      tempUserId == v ? '' : v,
+                                            ),
+                                          );
+                                        }).toList(),
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  case 'staff':
+                    final filteredStaff =
+                        _staffList.where((s) {
+                          if (searchQuery.isEmpty) return true;
+                          final q = searchQuery.toLowerCase();
+                          final name =
+                              (s['employee_name'] ?? s['staff_name'] ?? '')
+                                  .toString()
+                                  .toLowerCase();
+                          final id =
+                              (s['employee_id'] ?? s['staff_id'] ?? '')
+                                  .toString()
+                                  .toLowerCase();
+                          return name.contains(q) || id.contains(q);
+                        }).toList();
+                    return Column(
+                      children: [
+                        _searchBar((v) => setModal(() => searchQuery = v)),
+                        Expanded(
+                          child:
+                              filteredStaff.isEmpty
+                                  ? _emptyState('No staff found')
+                                  : ListView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    children:
+                                        filteredStaff.map((s) {
+                                          final id =
+                                              (s['employee_id']?.toString() ??
+                                                      s['staff_id']
+                                                          ?.toString() ??
+                                                      '')
+                                                  .trim();
+                                          if (id.isEmpty)
+                                            return const SizedBox.shrink();
+                                          final name =
+                                              s['employee_name']?.toString() ??
+                                              s['staff_name']?.toString() ??
+                                              '';
+                                          return _radioListTile(
+                                            name.isNotEmpty ? name : id,
+                                            id,
+                                            id,
+                                            tempStaffId,
+                                            (v) => setModal(
+                                              () =>
+                                                  tempStaffId =
+                                                      tempStaffId == v ? '' : v,
+                                            ),
+                                          );
+                                        }).toList(),
+                                  ),
+                        ),
+                      ],
+                    );
+
+                  case 'payment':
+                    return ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      children:
+                          _paymentModeOptions.map((mode) {
+                            return _radioListTile(
+                              mode,
+                              '',
+                              mode,
+                              tempPaymentMode,
+                              (v) => setModal(
+                                () =>
+                                    tempPaymentMode =
+                                        tempPaymentMode == v ? '' : v,
+                              ),
+                            );
+                          }).toList(),
+                    );
+
+                  default:
+                    return const SizedBox.shrink();
+                }
+              }
+
+              final totalActive =
+                  (tempUserId.isNotEmpty ? 1 : 0) +
+                  (tempStaffId.isNotEmpty ? 1 : 0) +
+                  (tempPaymentMode.isNotEmpty ? 1 : 0);
+
+              return Container(
+                height: MediaQuery.of(ctx).size.height * 0.75,
+                decoration: const BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                      decoration: const BoxDecoration(
+                        border: Border(bottom: BorderSide(color: _border)),
+                      ),
+                      child: Column(
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 36,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: _border,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [_accent, _accentDeep],
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
+                                  Icons.tune_rounded,
+                                  color: _white,
+                                  size: 16,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const Text(
+                                'Filter Collections',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: _ink,
+                                ),
+                              ),
+                              const Spacer(),
+                              if (totalActive > 0)
+                                GestureDetector(
+                                  onTap:
+                                      () => setModal(() {
+                                        tempUserId = '';
+                                        tempStaffId = '';
+                                        tempPaymentMode = '';
+                                      }),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _danger.withOpacity(0.08),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: _danger.withOpacity(0.2),
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'Clear all',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: _danger,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 110,
-                        color: const Color(0xFFF9FAFB),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              _catButton('user', 'User'),
-                              _catButton('staff', 'Staff'),
-                              _catButton('payment', 'Payment Mode'),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Container(width: 1, color: _border),
-                      Expanded(child: _buildRightPanel()),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(ctx).padding.bottom + 12),
-                  decoration: const BoxDecoration(
-                    border: Border(top: BorderSide(color: _border)),
-                  ),
-                  child: Row(
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('Cancel', style: TextStyle(color: _inkLight, fontWeight: FontWeight.w600)),
-                      ),
-                      const Spacer(),
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _filterUserId = tempUserId;
-                            _filterStaffId = tempStaffId;
-                            _filterPaymentMode = tempPaymentMode;
-                          });
-                          Navigator.pop(ctx);
-                          _loadData();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(colors: [_accent, _accentDeep]),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.check_rounded, color: _white, size: 14),
-                              const SizedBox(width: 6),
-                              Text(
-                                totalActive > 0 ? 'Apply ($totalActive)' : 'Apply Filters',
-                                style: const TextStyle(color: _white, fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            width: 110,
+                            color: const Color(0xFFF9FAFB),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                children: [
+                                  _catButton('user', 'User'),
+                                  _catButton('staff', 'Staff'),
+                                  _catButton('payment', 'Payment Mode'),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
-                        ),
+                          Container(width: 1, color: _border),
+                          Expanded(child: _buildRightPanel()),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    Container(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        12,
+                        16,
+                        MediaQuery.of(ctx).padding.bottom + 12,
+                      ),
+                      decoration: const BoxDecoration(
+                        border: Border(top: BorderSide(color: _border)),
+                      ),
+                      child: Row(
+                        children: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: _inkLight,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _filterUserId = tempUserId;
+                                _filterStaffId = tempStaffId;
+                                _filterPaymentMode = tempPaymentMode;
+                              });
+                              Navigator.pop(ctx);
+                              _loadData();
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [_accent, _accentDeep],
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.check_rounded,
+                                    color: _white,
+                                    size: 14,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    totalActive > 0
+                                        ? 'Apply ($totalActive)'
+                                        : 'Apply Filters',
+                                    style: const TextStyle(
+                                      color: _white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          );
-        },
-      ),
+              );
+            },
+          ),
     );
   }
 
@@ -884,32 +1187,20 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _surface,
-      floatingActionButton: FloatingActionButton(
-        onPressed: () {
-          HapticFeedback.lightImpact();
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => AddCollectionScreen(isCrmMode: widget.isCrmMode)),
-          ).then((_) => _loadData());
-        },
-        backgroundColor: _accent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        elevation: 6,
-        child: const Icon(Icons.add_rounded, color: _white, size: 28),
-      ),
       body: SafeArea(
         child: Column(
           children: [
             _buildAppBar(),
             _buildFilterBar(),
             Expanded(
-              child: _isLoading
-                  ? _buildShimmer()
-                  : _errorMessage.isNotEmpty
-                  ? _buildError()
-                  : _filteredHistory.isEmpty
-                  ? _buildEmpty()
-                  : _buildBody(),
+              child:
+                  _isLoading
+                      ? _buildShimmer()
+                      : _errorMessage.isNotEmpty
+                      ? _buildError()
+                      : _filteredHistory.isEmpty && _matchedUsers.isEmpty
+                      ? _buildEmpty()
+                      : _buildBody(),
             ),
           ],
         ),
@@ -924,72 +1215,117 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: const BoxDecoration(
-          color: _white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        padding: EdgeInsets.fromLTRB(20, 14, 20, MediaQuery.of(ctx).padding.bottom + 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 36, height: 4,
-                decoration: BoxDecoration(color: _border, borderRadius: BorderRadius.circular(2)),
-              ),
+      builder:
+          (ctx) => Container(
+            decoration: const BoxDecoration(
+              color: _white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             ),
-            const SizedBox(height: 16),
-            Row(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              14,
+              20,
+              MediaQuery.of(ctx).padding.bottom + 20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(9),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [_accent, _accentDeep]),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.receipt_long_rounded, color: _white, size: 18),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(item.username.isNotEmpty ? item.username : '—',
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _ink),
-                          overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 2),
-                      Text(item.billId, style: const TextStyle(fontSize: 11, color: _inkLight)),
-                    ],
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: _border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  _formatIndianCurrency(item.crAmount),
-                  style: TextStyle(
-                    fontSize: 17, fontWeight: FontWeight.w800,
-                    color: item.isCollection ? _success : _warning,
-                  ),
+                const SizedBox(height: 16),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [_accent, _accentDeep],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(
+                        Icons.receipt_long_rounded,
+                        color: _white,
+                        size: 18,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.username.isNotEmpty ? item.username : '—',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: _ink,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            item.billId,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: _inkLight,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _formatIndianCurrency(item.crAmount),
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: item.isCollection ? _success : _warning,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                _detailRow(
+                  Icons.calendar_today_rounded,
+                  'Date',
+                  _fmtDDMMYYYY(item.billDate),
+                ),
+                _detailRow(
+                  Icons.payment_rounded,
+                  'Payment Mode',
+                  item.paymentMode.isNotEmpty ? item.paymentMode : '—',
+                ),
+                _detailRow(
+                  Icons.confirmation_number_outlined,
+                  'Transaction ID',
+                  item.transactionId.isNotEmpty ? item.transactionId : '—',
+                ),
+                _detailRow(
+                  Icons.notes_rounded,
+                  'Remarks',
+                  item.paymentRemarks.isNotEmpty ? item.paymentRemarks : '—',
+                ),
+                _detailRow(
+                  Icons.person_outline_rounded,
+                  'Staff',
+                  item.staffName.isNotEmpty
+                      ? '${item.staffName}${item.staffId.isNotEmpty ? " (${item.staffId})" : ""}'
+                      : '—',
                 ),
               ],
             ),
-            const SizedBox(height: 20),
-            _detailRow(Icons.calendar_today_rounded, 'Date', _fmtDDMMYYYY(item.billDate)),
-            _detailRow(Icons.payment_rounded, 'Payment Mode',
-                item.paymentMode.isNotEmpty ? item.paymentMode : '—'),
-            _detailRow(Icons.confirmation_number_outlined, 'Transaction ID',
-                item.transactionId.isNotEmpty ? item.transactionId : '—'),
-            _detailRow(Icons.notes_rounded, 'Remarks',
-                item.paymentRemarks.isNotEmpty ? item.paymentRemarks : '—'),
-            _detailRow(Icons.person_outline_rounded, 'Staff',
-                item.staffName.isNotEmpty
-                    ? '${item.staffName}${item.staffId.isNotEmpty ? " (${item.staffId})" : ""}'
-                    : '—'),
-          ],
-        ),
-      ),
+          ),
     );
   }
 
@@ -1000,8 +1336,12 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 30, height: 30,
-            decoration: BoxDecoration(color: _accentSoft, borderRadius: BorderRadius.circular(8)),
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: _accentSoft,
+              borderRadius: BorderRadius.circular(8),
+            ),
             child: Icon(icon, size: 15, color: _accent),
           ),
           const SizedBox(width: 10),
@@ -1009,9 +1349,23 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: const TextStyle(fontSize: 11, color: _inkLight, fontWeight: FontWeight.w600)),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: _inkLight,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 const SizedBox(height: 2),
-                Text(value, style: const TextStyle(fontSize: 13.5, color: _ink, fontWeight: FontWeight.w600)),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: _ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1024,91 +1378,160 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   // scoped to the selected date range + active filters — not just loaded pages) ──
   void _showSummaryInfo() {
     HapticFeedback.lightImpact();
-    final paymentTotals = _summary?.paymentModeTotals ?? const <PaymentModeTotal>[];
-    final staffTotals   = _summary?.staffTotals ?? const <StaffTotal>[];
+    final paymentTotals =
+        _summary?.paymentModeTotals ?? const <PaymentModeTotal>[];
+    final staffTotals = _summary?.staffTotals ?? const <StaffTotal>[];
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DraggableScrollableSheet(
-        initialChildSize: 0.6,
-        minChildSize: 0.35,
-        maxChildSize: 0.9,
-        expand: false,
-        builder: (ctx, scrollController) => Container(
-          decoration: const BoxDecoration(
-            color: _white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-              Container(width: 36, height: 4,
-                  decoration: BoxDecoration(color: _border, borderRadius: BorderRadius.circular(2))),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(9),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(colors: [_accent, _accentDeep]),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(Icons.insights_rounded, color: _white, size: 18),
+      builder:
+          (_) => DraggableScrollableSheet(
+            initialChildSize: 0.6,
+            minChildSize: 0.35,
+            maxChildSize: 0.9,
+            expand: false,
+            builder:
+                (ctx, scrollController) => Container(
+                  decoration: const BoxDecoration(
+                    color: _white,
+                    borderRadius: BorderRadius.vertical(
+                      top: Radius.circular(24),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Collection Breakdown',
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _ink)),
-                          Text(
-                            '${_fmtDisplay(_fromDate)} – ${_fmtDisplay(_toDate)}',
-                            style: const TextStyle(fontSize: 11, color: _inkLight),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, color: _inkLight, size: 20),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1, color: _border),
-              Expanded(
-                child: (paymentTotals.isEmpty && staffTotals.isEmpty)
-                    ? ListView(controller: scrollController, children: [
-                  Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Text('No records for this date range', textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 13, color: _inkLight)),
                   ),
-                ])
-                    : ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                  children: [
-                    const Text('Payment Mode wise Total',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _inkLight)),
-                    const SizedBox(height: 8),
-                    ...paymentTotals.map((e) => _breakdownRow(e.paymentMode, e.total, e.recordCount)),
-                    const SizedBox(height: 20),
-                    const Text('Staff wise Total',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _inkLight)),
-                    const SizedBox(height: 8),
-                    ...staffTotals.map((e) => _breakdownRow(e.staffName, e.total, e.recordCount)),
-                  ],
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 10),
+                      Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: _border,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [_accent, _accentDeep],
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.insights_rounded,
+                                color: _white,
+                                size: 18,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Collection Breakdown',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: _ink,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${_fmtDisplay(_fromDate)} – ${_fmtDisplay(_toDate)}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: _inkLight,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: _inkLight,
+                                size: 20,
+                              ),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1, color: _border),
+                      Expanded(
+                        child:
+                            (paymentTotals.isEmpty && staffTotals.isEmpty)
+                                ? ListView(
+                                  controller: scrollController,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.all(32),
+                                      child: Text(
+                                        'No records for this date range',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          color: _inkLight,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                                : ListView(
+                                  controller: scrollController,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    14,
+                                    20,
+                                    24,
+                                  ),
+                                  children: [
+                                    const Text(
+                                      'Payment Mode wise Total',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _inkLight,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    ...paymentTotals.map(
+                                      (e) => _breakdownRow(
+                                        e.paymentMode,
+                                        e.total,
+                                        e.recordCount,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 20),
+                                    const Text(
+                                      'Staff wise Total',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _inkLight,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    ...staffTotals.map(
+                                      (e) => _breakdownRow(
+                                        e.staffName,
+                                        e.total,
+                                        e.recordCount,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
           ),
-        ),
-      ),
     );
   }
 
@@ -1128,20 +1551,45 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _ink),
-                      overflow: TextOverflow.ellipsis),
-                  Text('$recordCount record${recordCount == 1 ? '' : 's'}',
-                      style: const TextStyle(fontSize: 10, color: _inkLight)),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _ink,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '$recordCount record${recordCount == 1 ? '' : 's'}',
+                    style: const TextStyle(fontSize: 10, color: _inkLight),
+                  ),
                 ],
               ),
             ),
-            Text(_formatIndianCurrency(value),
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _accent)),
+            Text(
+              _formatIndianCurrency(value),
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: _accent,
+              ),
+            ),
           ],
         ),
       ),
     );
+  }
+
+  // ── Razorpay collection link ────────────────────────────────────────────────
+  Future<void> _openPaymentLink() async {
+    HapticFeedback.lightImpact();
+    final generated = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => CartPaymentLinkScreen.collection()),
+    );
+    // a link was generated → refresh the list
+    if (generated == true && mounted) _loadData();
   }
 
   // ── AppBar ──────────────────────────────────────────────────────────────────
@@ -1162,16 +1610,27 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       child: Row(
         children: [
           GestureDetector(
-            onTap: () { HapticFeedback.lightImpact(); Navigator.pop(context); },
+            onTap: () {
+              HapticFeedback.lightImpact();
+              Navigator.pop(context);
+            },
             child: Container(
-              width: 34, height: 34,
+              width: 34,
+              height: 34,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [_accent.withOpacity(0.1), _accentDeep.withOpacity(0.1)],
+                  colors: [
+                    _accent.withOpacity(0.1),
+                    _accentDeep.withOpacity(0.1),
+                  ],
                 ),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.arrow_back_rounded, color: _accent, size: 19),
+              child: const Icon(
+                Icons.arrow_back_rounded,
+                color: _accent,
+                size: 19,
+              ),
             ),
           ),
           const SizedBox(width: 10),
@@ -1185,7 +1644,11 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
               ),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(Icons.account_balance_wallet_rounded, color: _white, size: 18),
+            child: const Icon(
+              Icons.account_balance_wallet_rounded,
+              color: _white,
+              size: 18,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1211,7 +1674,11 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
               ),
               child: Text(
                 '${_allHistory.length}/$_totalRecords',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _accent),
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _accent,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1219,12 +1686,38 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
           GestureDetector(
             onTap: _showSummaryInfo,
             child: Container(
-              width: 34, height: 34,
+              width: 34,
+              height: 34,
               decoration: BoxDecoration(
                 color: _accentSoft,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.insights_rounded, color: _accent, size: 17),
+              child: const Icon(
+                Icons.insights_rounded,
+                color: _accent,
+                size: 17,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Razorpay payment-link button
+          Tooltip(
+            message: 'Razorpay payment link',
+            child: GestureDetector(
+              onTap: _openPaymentLink,
+              child: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [_accent, _accentDeep],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.link_rounded, color: _white, size: 18),
+              ),
             ),
           ),
         ],
@@ -1254,33 +1747,42 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
                   controller: _searchController,
                   style: const TextStyle(fontSize: 14, color: _ink),
                   decoration: InputDecoration(
-                    hintText: 'Search by name, bill ID…',
+                    hintText: 'Search payments or users…',
                     hintStyle: const TextStyle(color: _inkLight, fontSize: 14),
-                    prefixIcon: const Icon(Icons.search_rounded, color: _accent, size: 18),
-                    suffixIcon: _search.isNotEmpty
-                        ? IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 16, color: _inkLight),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _search = '');
-                        _loadData();
-                      },
-                    )
-                        : null,
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      color: _accent,
+                      size: 18,
+                    ),
+                    suffixIcon:
+                        _search.isNotEmpty
+                            ? IconButton(
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: _inkLight,
+                              ),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _search = '');
+                                _loadData();
+                              },
+                            )
+                            : null,
                     filled: true,
                     fillColor: _surface,
                     contentPadding: const EdgeInsets.symmetric(vertical: 8),
                     border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: _border)
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: _border),
                     ),
                     enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: _border)
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: _border),
                     ),
                     focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: _accent, width: 1.5)
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: _accent, width: 1.5),
                     ),
                   ),
                   onChanged: (v) => setState(() => _search = v),
@@ -1291,29 +1793,50 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
               GestureDetector(
                 onTap: _showFilterDialog,
                 child: Container(
-                  width: 44, height: 44,
+                  width: 44,
+                  height: 44,
                   decoration: BoxDecoration(
-                    gradient: _activeFilterCount > 0
-                        ? const LinearGradient(colors: [_accent, _accentDeep])
-                        : LinearGradient(
-                      colors: [_accentSoft, _accentSoft.withOpacity(0.5)],
-                    ),
+                    gradient:
+                        _activeFilterCount > 0
+                            ? const LinearGradient(
+                              colors: [_accent, _accentDeep],
+                            )
+                            : LinearGradient(
+                              colors: [
+                                _accentSoft,
+                                _accentSoft.withOpacity(0.5),
+                              ],
+                            ),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      Icon(Icons.tune_rounded,
-                          color: _activeFilterCount > 0 ? _white : _accent, size: 20),
+                      Icon(
+                        Icons.tune_rounded,
+                        color: _activeFilterCount > 0 ? _white : _accent,
+                        size: 20,
+                      ),
                       if (_activeFilterCount > 0)
                         Positioned(
-                          right: 6, top: 6,
+                          right: 6,
+                          top: 6,
                           child: Container(
-                            width: 14, height: 14,
-                            decoration: const BoxDecoration(color: _white, shape: BoxShape.circle),
+                            width: 14,
+                            height: 14,
+                            decoration: const BoxDecoration(
+                              color: _white,
+                              shape: BoxShape.circle,
+                            ),
                             child: Center(
-                              child: Text('$_activeFilterCount',
-                                  style: const TextStyle(fontSize: 8, fontWeight: FontWeight.w800, color: _accent)),
+                              child: Text(
+                                '$_activeFilterCount',
+                                style: const TextStyle(
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.w800,
+                                  color: _accent,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -1339,13 +1862,22 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       child: Row(
         children: [
           GestureDetector(
-            onTap: prevDisabled ? _showCrmDateLimitNotice : () => _goToPreviousDay(isFrom),
+            onTap:
+                prevDisabled
+                    ? _showCrmDateLimitNotice
+                    : () => _goToPreviousDay(isFrom),
             child: Opacity(
               opacity: prevDisabled ? 0.35 : 1,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                child: Icon(Icons.chevron_left_rounded, size: 18,
-                    color: prevDisabled ? _inkLighter : _accent),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
+                child: Icon(
+                  Icons.chevron_left_rounded,
+                  size: 18,
+                  color: prevDisabled ? _inkLighter : _accent,
+                ),
               ),
             ),
           ),
@@ -1359,7 +1891,11 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
                   const SizedBox(width: 5),
                   Text(
                     _fmtDisplay(date),
-                    style: const TextStyle(fontSize: 13, color: _ink, fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: _ink,
+                      fontWeight: FontWeight.w700,
+                    ),
                     textAlign: TextAlign.center,
                   ),
                 ],
@@ -1391,11 +1927,26 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Row(
         children: [
-          _statCard('Total', _formatIndianCurrency(s.totalCr), _accent, Icons.attach_money_rounded),
+          _statCard(
+            'Total',
+            _formatIndianCurrency(s.totalCr),
+            _accent,
+            Icons.attach_money_rounded,
+          ),
           const SizedBox(width: 6),
-          _statCard('Collection', _formatIndianCurrency(s.totalCollection), _success, Icons.arrow_downward_rounded),
+          _statCard(
+            'Collection',
+            _formatIndianCurrency(s.totalCollection),
+            _success,
+            Icons.arrow_downward_rounded,
+          ),
           const SizedBox(width: 6),
-          _statCard('Returns', _formatIndianCurrency(s.totalSalesReturn), _warning, Icons.arrow_upward_rounded),
+          _statCard(
+            'Returns',
+            _formatIndianCurrency(s.totalSalesReturn),
+            _warning,
+            Icons.arrow_upward_rounded,
+          ),
           const SizedBox(width: 6),
           _statCard('Users', '${s.uniqueUsers}', _purple, Icons.people_rounded),
         ],
@@ -1429,13 +1980,21 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
             const SizedBox(height: 4),
             Text(
               value,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _white),
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: _white,
+              ),
               overflow: TextOverflow.ellipsis,
             ),
             const SizedBox(height: 2),
             Text(
               label,
-              style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: _white),
+              style: const TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+                color: _white,
+              ),
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -1447,7 +2006,36 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
   }
 
   // ── Body ───────────────────────────────────────────────────────────────────
+  Widget _buildSectionHeader(IconData icon, String label, {double top = 10}) {
+    return Padding(
+      padding: EdgeInsets.only(top: top, bottom: 2),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: _accent),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: _ink,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Expanded(child: Divider(color: _border, height: 1)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBody() {
+    final matchedUsers = _matchedUsers;
+    final n = _filteredHistory.length;
+    // Layout: [Payments header] [payment cards…] [Users header] [user cards…]
+    // [footer — "all caught up" / load more — always last]
+    final h = n > 0 ? 1 : 0;
+    final userExtra = matchedUsers.isEmpty ? 0 : matchedUsers.length + 1;
+    final footerIndex = h + n + userExtra;
     return Column(
       children: [
         _buildStatsStrip(),
@@ -1459,18 +2047,46 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
               controller: _scrollController,
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              itemCount: _filteredHistory.length + 1,
+              itemCount: footerIndex + 1,
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (ctx, i) {
-                if (i == _filteredHistory.length) {
-                  return _buildLoadMoreFooter();
+                if (i == footerIndex) return _buildLoadMoreFooter();
+                if (h == 1 && i == 0) {
+                  return _buildSectionHeader(
+                    Icons.receipt_long_rounded,
+                    'Payments ($_totalRecords)',
+                    top: 2,
+                  );
                 }
-
-                final serialNo = i + 1;
-                return _CollectionCard(
-                  item: _filteredHistory[i],
-                  serialNo: serialNo,
-                  onTap: () => _showCollectionDetail(_filteredHistory[i]),
+                final r = i - h;
+                if (r < n) {
+                  final item = _filteredHistory[r];
+                  return _CollectionCard(
+                    item: item,
+                    serialNo: r + 1,
+                    // S.No circle -> details popup
+                    onSerialTap: () => _showCollectionDetail(item),
+                    // anywhere else on the card -> Add Collection (prefilled)
+                    onTap:
+                        () => _openUserCollection({
+                          'user_id': item.userId,
+                          'first_name': item.username,
+                        }),
+                  );
+                }
+                final k = r - n;
+                if (k == 0) {
+                  return _buildSectionHeader(
+                    Icons.people_alt_rounded,
+                    'Users (${matchedUsers.length})',
+                  );
+                }
+                final u = matchedUsers[k - 1];
+                return _UserSearchCard(
+                  name: (u['first_name'] ?? u['user_name'] ?? '').toString(),
+                  userId: (u['user_id'] ?? '').toString(),
+                  mobile: (u['mobile_number'] ?? '').toString(),
+                  onTap: () => _openUserCollection(u),
                 );
               },
             ),
@@ -1503,12 +2119,24 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
           border: Border.all(color: _border),
         ),
         child: Center(
-          child: _isLoadingMore
-              ? const SizedBox(
-              width: 18, height: 18,
-              child: CircularProgressIndicator(color: _accent, strokeWidth: 2))
-              : const Text('Load More',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _accent)),
+          child:
+              _isLoadingMore
+                  ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      color: _accent,
+                      strokeWidth: 2,
+                    ),
+                  )
+                  : const Text(
+                    'Load More',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: _accent,
+                    ),
+                  ),
         ),
       ),
     );
@@ -1540,21 +2168,39 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
                 ),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.error_outline_rounded, size: 36, color: _danger),
+              child: const Icon(
+                Icons.error_outline_rounded,
+                size: 36,
+                color: _danger,
+              ),
             ),
             const SizedBox(height: 16),
-            const Text('Could not load collections',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _ink)),
+            const Text(
+              'Could not load collections',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: _ink,
+              ),
+            ),
             const SizedBox(height: 8),
-            Text(_errorMessage, textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: _inkLight)),
+            Text(
+              _errorMessage,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, color: _inkLight),
+            ),
             const SizedBox(height: 24),
             GestureDetector(
               onTap: _loadData,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(colors: [_accent, _accentDeep]),
+                  gradient: const LinearGradient(
+                    colors: [_accent, _accentDeep],
+                  ),
                   borderRadius: BorderRadius.circular(12),
                   boxShadow: [
                     BoxShadow(
@@ -1569,7 +2215,14 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
                   children: [
                     Icon(Icons.refresh_rounded, color: _white, size: 16),
                     SizedBox(width: 6),
-                    Text('Retry', style: TextStyle(color: _white, fontSize: 13, fontWeight: FontWeight.w700)),
+                    Text(
+                      'Retry',
+                      style: TextStyle(
+                        color: _white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1599,21 +2252,25 @@ class _CollectionAdminScreenState extends State<CollectionAdminScreen> {
               child: Icon(Icons.inbox_rounded, color: _accent, size: 36),
             ),
             const SizedBox(height: 16),
-            const Text('No collection records',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _ink)),
+            const Text(
+              'No collection records',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: _ink,
+              ),
+            ),
             const SizedBox(height: 6),
             Text(
               '${_fmtDisplay(_fromDate)} – ${_fmtDisplay(_toDate)}',
               style: const TextStyle(fontSize: 13, color: _inkLight),
             ),
-            if (_filterUserId.isNotEmpty || _filterStaffId.isNotEmpty || _filterPaymentMode.isNotEmpty) ...[
+            if (_filterUserId.isNotEmpty ||
+                _filterStaffId.isNotEmpty ||
+                _filterPaymentMode.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(
-                'Filtered by: ${[
-                  if (_filterUserId.isNotEmpty) 'User $_filterUserId',
-                  if (_filterStaffId.isNotEmpty) 'Staff $_filterStaffId',
-                  if (_filterPaymentMode.isNotEmpty) _filterPaymentMode,
-                ].join(' & ')}',
+                'Filtered by: ${[if (_filterUserId.isNotEmpty) 'User $_filterUserId', if (_filterStaffId.isNotEmpty) 'Staff $_filterStaffId', if (_filterPaymentMode.isNotEmpty) _filterPaymentMode].join(' & ')}',
                 style: TextStyle(fontSize: 12, color: _accent),
               ),
             ],
@@ -1631,24 +2288,26 @@ class _CollectionCard extends StatelessWidget {
   final CollectionAdminItem item;
   final int serialNo;
   final VoidCallback? onTap;
+  final VoidCallback? onSerialTap;
 
-  static const Color _white      = Color(0xFFFFFFFF);
-  static const Color _ink        = Color(0xFF111318);
-  static const Color _inkLight   = Color(0xFF6B7280);
-  static const Color _border     = Color(0xFFE4E8F0);
-  static const Color _accent     = Color(0xFF3B6FFF);
+  static const Color _white = Color(0xFFFFFFFF);
+  static const Color _ink = Color(0xFF111318);
+  static const Color _inkLight = Color(0xFF6B7280);
+  static const Color _border = Color(0xFFE4E8F0);
+  static const Color _accent = Color(0xFF3B6FFF);
   static const Color _accentDeep = Color(0xFF6C4EFF);
   static const Color _accentSoft = Color(0xFFEAEEFF);
-  static const Color _success    = Color(0xFF10B981);
-  static const Color _warning    = Color(0xFFF59E0B);
+  static const Color _success = Color(0xFF10B981);
+  static const Color _warning = Color(0xFFF59E0B);
 
   const _CollectionCard({
     required this.item,
     required this.serialNo,
     this.onTap,
+    this.onSerialTap,
   });
 
-  Color  get _typeColor  => item.isCollection ? _success : _warning;
+  Color get _typeColor => item.isCollection ? _success : _warning;
 
   String get _shortUserId {
     final id = item.userId;
@@ -1659,10 +2318,12 @@ class _CollectionCard extends StatelessWidget {
     if (raw.isEmpty) return raw;
     try {
       final datePart = raw.split(' ').first;
-      final parts    = datePart.split('-');
+      final parts = datePart.split('-');
       if (parts.length != 3) return raw;
       return '${parts[2]}-${parts[1]}-${parts[0]}';
-    } catch (_) { return raw; }
+    } catch (_) {
+      return raw;
+    }
   }
 
   String _formatIndianCurrency(String amount) {
@@ -1680,8 +2341,8 @@ class _CollectionCard extends StatelessWidget {
       final remaining = integerPart.substring(0, length - 3);
 
       final remainingWithCommas = remaining.replaceAllMapped(
-          RegExp(r'(\d{1,2})(?=(\d{2})+(?!\d))'),
-              (match) => '${match[1]},'
+        RegExp(r'(\d{1,2})(?=(\d{2})+(?!\d))'),
+        (match) => '${match[1]},',
       );
 
       return '₹$remainingWithCommas,$lastThree$decimalPart';
@@ -1713,29 +2374,38 @@ class _CollectionCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // S.No circle — single consistent colour for all rows
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [_accent, _accentDeep],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: _accent.withOpacity(0.2),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
+              // S.No circle — tap opens the details popup
+              GestureDetector(
+                onTap: onSerialTap,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [_accent, _accentDeep],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ],
-                ),
-                child: Center(
-                  child: Text('$serialNo',
-                      style: const TextStyle(fontSize: 14,
-                          fontWeight: FontWeight.w800, color: _white)),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: _accent.withOpacity(0.2),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Center(
+                    child: Text(
+                      '$serialNo',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: _white,
+                      ),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -1744,24 +2414,43 @@ class _CollectionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(item.username.isNotEmpty ? item.username : '—',
-                        style: const TextStyle(fontSize: 14,
-                            fontWeight: FontWeight.w700, color: _ink),
-                        overflow: TextOverflow.ellipsis),
+                    Text(
+                      item.username.isNotEmpty ? item.username : '—',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: _ink,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     const SizedBox(height: 2),
                     Wrap(
                       spacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         if (_shortUserId.isNotEmpty)
-                          Text(_shortUserId,
-                              style: const TextStyle(fontSize: 11,
-                                  fontWeight: FontWeight.w500, color: _inkLight),
-                              overflow: TextOverflow.ellipsis),
+                          Text(
+                            _shortUserId,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: _inkLight,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         if (item.billDate.isNotEmpty) ...[
-                          Icon(Icons.calendar_today_rounded, size: 10, color: _inkLight),
-                          Text(_fmtDDMMYYYY(item.billDate),
-                              style: const TextStyle(fontSize: 11, color: _inkLight)),
+                          Icon(
+                            Icons.calendar_today_rounded,
+                            size: 10,
+                            color: _inkLight,
+                          ),
+                          Text(
+                            _fmtDDMMYYYY(item.billDate),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: _inkLight,
+                            ),
+                          ),
                         ],
                       ],
                     ),
@@ -1772,16 +2461,118 @@ class _CollectionCard extends StatelessWidget {
               SizedBox(
                 height: 38,
                 child: Center(
-                  child: Text(_formatIndianCurrency(item.cr),
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: _typeColor,
-                      )),
+                  child: Text(
+                    _formatIndianCurrency(item.cr),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: _typeColor,
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// USER SEARCH CARD  (customer matched by search — tap opens Add Collection)
+// ─────────────────────────────────────────────────────────────────────────────
+class _UserSearchCard extends StatelessWidget {
+  final String name;
+  final String userId;
+  final String mobile;
+  final VoidCallback onTap;
+
+  static const Color _white = Color(0xFFFFFFFF);
+  static const Color _ink = Color(0xFF111318);
+  static const Color _inkLight = Color(0xFF6B7280);
+  static const Color _border = Color(0xFFE4E8F0);
+  static const Color _accent = Color(0xFF3B6FFF);
+  static const Color _accentSoft = Color(0xFFEAEEFF);
+
+  const _UserSearchCard({
+    required this.name,
+    required this.userId,
+    required this.mobile,
+    required this.onTap,
+  });
+
+  String get _shortUserId =>
+      userId.length > 8 ? userId.substring(userId.length - 8) : userId;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = name.isNotEmpty ? name : userId;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque, // whole card is tappable
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: _white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _border.withOpacity(0.3)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: const BoxDecoration(
+                color: _accentSoft,
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: Text(
+                  title.isNotEmpty ? title[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: _accent,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: _ink,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      if (mobile.isNotEmpty) mobile,
+                      if (_shortUserId.isNotEmpty) _shortUserId,
+                    ].join('  •  '),
+                    style: const TextStyle(fontSize: 11, color: _inkLight),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: _inkLight),
+          ],
         ),
       ),
     );
@@ -1798,26 +2589,41 @@ class _ShimmerCard extends StatefulWidget {
   State<_ShimmerCard> createState() => _ShimmerCardState();
 }
 
-class _ShimmerCardState extends State<_ShimmerCard> with SingleTickerProviderStateMixin {
+class _ShimmerCardState extends State<_ShimmerCard>
+    with SingleTickerProviderStateMixin {
   late AnimationController _ctrl;
-  late Animation<double>   _anim;
+  late Animation<double> _anim;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat(reverse: true);
-    _anim = Tween<double>(begin: 0.35, end: 0.85).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1000),
+    )..repeat(reverse: true);
+    _anim = Tween<double>(
+      begin: 0.35,
+      end: 0.85,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
   }
 
   @override
-  void dispose() { _ctrl.dispose(); super.dispose(); }
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _anim,
       builder: (_, __) {
-        final c = Color.lerp(const Color(0xFFE4E8F0), const Color(0xFFF6F7FA), _anim.value)!;
+        final c =
+            Color.lerp(
+              const Color(0xFFE4E8F0),
+              const Color(0xFFF6F7FA),
+              _anim.value,
+            )!;
         return Container(
           height: 90,
           decoration: BoxDecoration(
@@ -1829,20 +2635,45 @@ class _ShimmerCardState extends State<_ShimmerCard> with SingleTickerProviderSta
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Container(width: 38, height: 38, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Container(width: 120, height: 13, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(6))),
+                    Container(
+                      width: 120,
+                      height: 13,
+                      decoration: BoxDecoration(
+                        color: c,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
                     const SizedBox(height: 6),
-                    Container(width: 180, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(6))),
+                    Container(
+                      width: 180,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: c,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
                   ],
                 ),
               ),
-              Container(width: 60, height: 20, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(6))),
+              Container(
+                width: 60,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: c,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
             ],
           ),
         );

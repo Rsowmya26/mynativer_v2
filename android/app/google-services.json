@@ -1,0 +1,42 @@
+{
+  "project_info": {
+    "project_number": "536141134475",
+    "project_id": "my-nativer-eaf20",
+    "storage_bucket": "my-nativer-eaf20.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:536141134475:android:edfb4025d2065cfd94f28e",
+        "android_client_info": {
+          "package_name": "com.example.hyviun_admin_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "536141134475-q35upvksk6p9pvu2mr4dd068sufhkut6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.hyviun_admin_app",
+            "certificate_hash": "dcc5639a83b1fb20cecf60e5c91ea8edf7cc8ecb"
+          }
+        },
+        {
+          "client_id": "536141134475-hr866n1g72i12m3k18tlier083gkpik2.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBNjOD_wBVSDZvwlMjXrJ02LWPJNKAGZ4E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

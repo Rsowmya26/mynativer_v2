@@ -91,20 +91,20 @@ class DepartmentConfig {
           subtitle: 'Manage customer accounts',
           gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
         ),
-        // ── NEW OFFER SMART REACH ─────────────────────────────────────────
+        // ── NEW OFFER SMART REACH (2nd menu) ───────────────────────────────
         DeptPageConfig(
           id: 'offer_smart_reach',
           moduleTag: 'offer_smart_reach_crista',
           icon: Icons.campaign_rounded,
           title: 'Offer Smart Reach',
-          subtitle: 'Send targeted offer campaigns to customers',
-          gradientColors: [Color(0xFFEC4899), Color(0xFF8B5CF6)],
+          subtitle: 'Reach customers with offers via call, WhatsApp & SMS',
+          gradientColors: [Color(0xFFEC4899), Color(0xFF7C3AED)],
         ),
         DeptPageConfig(
           id: 'notifications',
           moduleTag: 'notifications_crista',
           icon: Icons.notifications_active_rounded,
-          title: 'Notifications',
+          title: 'Campaign Manager',
           subtitle: 'Dashboard & alert history',
           gradientColors: [Color(0xFFF59E0B), Color(0xFFEA580C)],
         ),
@@ -116,6 +116,24 @@ class DepartmentConfig {
           title: 'Price List',
           subtitle: 'View product SPU & offer prices',
           gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
+        ),
+        // ── NEW RAZORPAY PAYMENT LINK ─────────────────────────────────────
+        DeptPageConfig(
+          id: 'razorpay_payment_link',
+          moduleTag: 'razorpay_payment_link_crista',
+          icon: Icons.payments_rounded,
+          title: 'Razorpay Package Payment Link',
+          subtitle: 'Generate package payment links & view history',
+          gradientColors: [Color(0xFF0EA5E9), Color(0xFF2563EB)],
+        ),
+        // ── NEW RAZORPAY PAYMENT HISTORY (same access key as payment link) ─
+        DeptPageConfig(
+          id: 'razorpay_payment_history',
+          moduleTag: 'razorpay_payment_link_crista',
+          icon: Icons.history_rounded,
+          title: 'Razorpay Payment History',
+          subtitle: 'View paid, pending & expired payment records',
+          gradientColors: [Color(0xFF6366F1), Color(0xFF4338CA)],
         ),
         // ── NEW COLLECTION (view-only) ──────────────────────────────────────
         DeptPageConfig(
@@ -259,6 +277,97 @@ class DepartmentConfig {
           subtitle: 'View & manage all products',
           gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
         ),
+        // ── NEW PACKAGE MANAGEMENT ──────────────────────────────────────────
+        DeptPageConfig(
+          id: 'package_management',
+          moduleTag: 'package_management_crista',
+          icon: Icons.inventory_2_rounded,
+          title: 'Package Management',
+          subtitle: 'Create, edit & manage all packages',
+          gradientColors: [Color(0xFF16803C), Color(0xFF0F5F2B)],
+        ),
+        // ── NEW PRODUCT APPROVAL ─────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'product_approval',
+          moduleTag: 'product_approval_crista',
+          icon: Icons.fact_check_rounded,
+          title: 'Product Approval',
+          subtitle: 'Review & approve pending product and price changes',
+          gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+        ),
+        // ── NEW SUPPLIER BILLS GROUP ────────────────────────────────────────
+        DeptPageConfig(
+          id: 'supplier_bill',
+          moduleTag: 'supplier_bill_crista',
+          icon: Icons.receipt_long_rounded,
+          title: 'Supplier Bill',
+          subtitle: 'View & manage supplier bill rates',
+          gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
+        ),
+        DeptPageConfig(
+          id: 'download_supplier_bill',
+          moduleTag: 'download_supplier_bill_crista',
+          icon: Icons.download_rounded,
+          title: 'Download Supplier Bill',
+          subtitle: 'View & download supplier bill PDF reports',
+          gradientColors: [Color(0xFF3B82F6), Color(0xFF1D4ED8)],
+        ),
+        DeptPageConfig(
+          id: 'manage_supplier_bill',
+          moduleTag: 'manage_supplier_bill_crista',
+          icon: Icons.tune_rounded,
+          title: 'Manage Supplier Bill',
+          subtitle: 'Delete or hide supplier bill entries',
+          gradientColors: [Color(0xFFEF4444), Color(0xFFB91C1C)],
+        ),
+        DeptPageConfig(
+          id: 'weekly_supplier_bill',
+          moduleTag: 'weekly_supplier_bill_crista',
+          icon: Icons.assignment_rounded,
+          title: 'Weekly Supplier Bill',
+          subtitle: 'Generate & download weekly all-supplier bills',
+          gradientColors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
+        ),
+        DeptPageConfig(
+          id: 'expense_entry',
+          moduleTag: 'expense_crista', // ✅ Matches DB
+          icon: Icons.receipt_long_rounded,
+          title: 'Expense',
+          subtitle: 'Record & manage daily expenses',
+          gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
+        ),
+        DeptPageConfig(
+          id: 'expense_ledger',
+          moduleTag: 'expense_ledger_crista', // ✅ Matches DB
+          icon: Icons.account_balance_wallet_rounded,
+          title: 'Expense Ledger',
+          subtitle: 'View detailed expense ledger',
+          gradientColors: [Color(0xFF3B82F6), Color(0xFF1D4ED8)],
+        ),
+        DeptPageConfig(
+          id: 'expense_report',
+          moduleTag: 'expense_ledger_crista', // ✅ Shares key with ledger
+          icon: Icons.table_chart_rounded,
+          title: 'Expense Report',
+          subtitle: 'Grouped expense summary by category',
+          gradientColors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
+        ),
+        DeptPageConfig(
+          id: 'supplier_ledger',
+          moduleTag: 'expense_ledger_crista', // ✅ Shares key with ledger
+          icon: Icons.local_shipping_rounded,
+          title: 'Supplier Ledger',
+          subtitle: 'View supplier-wise expense ledger',
+          gradientColors: [Color(0xFFF59E0B), Color(0xFFEA580C)],
+        ),
+        DeptPageConfig(
+          id: 'expense_category',
+          moduleTag: 'expense_category_crista', // ✅ Matches DB
+          icon: Icons.category_rounded,
+          title: 'Expense Category',
+          subtitle: 'Manage expense categories & types',
+          gradientColors: [Color(0xFF06B6D4), Color(0xFF0891B2)],
+        ),
         // ── NEW COMBO LISTING ────────────────────────────────────────────────
         DeptPageConfig(
           id: 'combo_listing',
@@ -322,6 +431,33 @@ class DepartmentConfig {
           subtitle: 'Campaign, employee & daily communication totals',
           gradientColors: [Color(0xFFEC4899), Color(0xFF7C3AED)],
         ),
+        // ── NEW CASHBACK ────────────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'cashback',
+          moduleTag: 'cashback_crista',
+          icon: Icons.currency_rupee_rounded,
+          title: 'Cashback',
+          subtitle: 'Approve & disburse customer cashback refunds',
+          gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
+        ),
+        // ── NEW COUPONS ─────────────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'coupons',
+          moduleTag: 'coupons_crista',
+          icon: Icons.confirmation_number_rounded,
+          title: 'Coupons',
+          subtitle: 'Manage coupon campaigns & customer coupons',
+          gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+        ),
+        // ── NEW STOCK APPROVAL (Manual vs Live Stock) ───────────────────────
+        DeptPageConfig(
+          id: 'stock_approval',
+          moduleTag: 'stock_approval_crista',
+          icon: Icons.rule_rounded,
+          title: 'Stock Approval',
+          subtitle: 'Compare manual vs live stock & approve differences',
+          gradientColors: [Color(0xFF14B8A6), Color(0xFF0F766E)],
+        ),
       ],
     ),
 
@@ -349,6 +485,33 @@ class DepartmentConfig {
           subtitle: 'Track & manage real-time orders',
           gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
         ),
+        // ── PACKAGE ORDERS ──────────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'package_orders',
+          moduleTag: 'package_orders_crista',
+          icon: Icons.inventory_rounded,
+          title: 'Package Orders',
+          subtitle: 'Manage live packages, schedules & cancellations',
+          gradientColors: [Color(0xFF16803C), Color(0xFF0F5F2B)],
+        ),
+        // ── NEW PACKAGE ACTIVATION ──────────────────────────────────────────
+        DeptPageConfig(
+          id: 'package_activation',
+          moduleTag: 'package_activation_crista',
+          icon: Icons.playlist_add_check_circle_rounded,
+          title: 'Package Activation',
+          subtitle: 'Browse active packages & place package orders',
+          gradientColors: [Color(0xFF16803C), Color(0xFF0F5F2B)],
+        ),
+        // ── NEW ORDER TRACKING ──────────────────────────────────────────────
+        DeptPageConfig(
+          id: 'order_tracking',
+          moduleTag: 'order_tracking_crista',
+          icon: Icons.timeline_rounded,
+          title: 'Order Tracking',
+          subtitle: 'Track every order across pipeline stages, table-wise',
+          gradientColors: [Color(0xFF0EA5E9), Color(0xFF0369A1)],
+        ),
         DeptPageConfig(
           id: 'packing',
           moduleTag: 'packing_crista',
@@ -356,6 +519,15 @@ class DepartmentConfig {
           title: 'Packing',
           subtitle: 'Manage packing & dispatch',
           gradientColors: [Color(0xFFF59E0B), Color(0xFFEA580C)],
+        ),
+        // ── NEW BILLS (Billed / Cancelled orders) ─────────────────────────
+        DeptPageConfig(
+          id: 'billed_cancelled_orders',
+          moduleTag: 'billed_cancelled_orders_crista',
+          icon: Icons.receipt_long_rounded,
+          title: 'Bills',
+          subtitle: 'View billed & cancelled orders',
+          gradientColors: [Color(0xFF475569), Color(0xFF1E293B)],
         ),
         DeptPageConfig(
           id: 'modifier_admin',
@@ -402,7 +574,7 @@ class DepartmentConfig {
           id: 'payment_approver',
           moduleTag: 'payment_approver_crista',
           icon: Icons.price_check_rounded,
-          title: 'Payment Approver',
+          title: 'Payment Approval',
           subtitle: 'Review & approve payment requests',
           gradientColors: [Color(0xFF10B981), Color(0xFF059669)],
         ),
@@ -426,7 +598,7 @@ class DepartmentConfig {
           id: 'intra_dcm_allocation',
           moduleTag: 'intra_dcm_allocation',
           icon: Icons.compare_arrows_rounded,
-          title: 'Intra DCM Allocation',
+          title: 'Inter DCM Allocation',
           subtitle: 'Move stock between DCMs & track handovers',
           gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
         ),

@@ -68,6 +68,22 @@ Future<TimeOfDay?> _pickMaterialTime(
   );
 }
 
+/// Validates the description of a custom task.
+///  - at least 5 characters (after trimming)
+///  - must contain at least one letter, so pure numbers, pure special
+///    symbols, or numbers + symbols only (e.g. "12345", "!!!!!", "12-34-56")
+///    are rejected.
+/// Returns an error message, or null when the text is valid.
+String? _validateTaskDescription(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return 'Please enter description';
+  if (text.length < 5) return 'Description must be at least 5 characters';
+  if (!RegExp(r'\p{L}', unicode: true).hasMatch(text)) {
+    return 'Description must contain letters - only numbers or symbols are not allowed';
+  }
+  return null;
+}
+
 /// Parses a "h:mm AM/PM" style string (e.g. "9:05 AM") into a [TimeOfDay].
 /// Returns null if [raw] is null/empty or doesn't match the expected format.
 TimeOfDay? _parseAmPmTimeString(String? raw) {
@@ -477,7 +493,7 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
         _selectedDate.month == now.month &&
         _selectedDate.day == now.day;
     if (!isToday) return false;
-    return now.hour >= 20; // 8:00 PM and beyond
+    return now.hour >= 23; // 11:00 PM and beyond
   }
 
   String get _formattedDate {
@@ -911,6 +927,43 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
     );
   }
 
+  /// Minutes-since-midnight of the time shown in the card's green badge:
+  /// actual start/end when both exist, otherwise scheduled start/end.
+  /// Returns a very large number when no time is available (sorts last).
+  int _taskSortMinutes(Map<String, dynamic> task, {required bool end}) {
+    const int none = 1 << 30;
+    final actual = task['actual_time'];
+    final actStarts =
+        (actual is Map ? actual['start_times'] : null) as List? ?? [];
+    final actEnds = (actual is Map ? actual['end_times'] : null) as List? ?? [];
+    final hasActual = actStarts.isNotEmpty && actEnds.isNotEmpty;
+
+    String? raw;
+    if (hasActual) {
+      raw = end ? actEnds.last?.toString() : actStarts.first?.toString();
+    } else {
+      final sched = task['scheduled_time'];
+      if (sched is Map) {
+        raw = (end ? sched['end'] : sched['start'])?.toString();
+      }
+    }
+    if (raw == null || raw.trim().isEmpty) return none;
+
+    final m = RegExp(
+      r'^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$',
+      caseSensitive: false,
+    ).firstMatch(raw.trim());
+    if (m == null) return none;
+    int h = int.tryParse(m.group(1)!) ?? 0;
+    final min = int.tryParse(m.group(2)!) ?? 0;
+    final ap = m.group(3)?.toUpperCase();
+    if (ap != null) {
+      h = h % 12;
+      if (ap == 'PM') h += 12;
+    }
+    return h * 60 + min;
+  }
+
   Widget _buildTaskList() {
     if (_tasks.isEmpty) {
       return Center(
@@ -954,35 +1007,56 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
             .length;
     final pending = _tasks.length - completed;
 
-    // Group tasks by sop id to detect multiple instances from API
-    // Build an ordered list of (sopId, [task, task, ...]) preserving
-    // first-seen order so the list renders top-to-bottom correctly.
-    final seenOrder = <int>[];
-    final grouped = <int, List<Map<String, dynamic>>>{};
-    for (final task in _tasks) {
+    // Sort ascending by the time shown in the green badge on each card
+    // (actual start/end if present, otherwise scheduled start/end).
+    // Tasks without any time go to the bottom. Ties keep API order.
+    final indexed = _tasks.asMap().entries.toList();
+    indexed.sort((x, y) {
+      final c1 = _taskSortMinutes(
+        x.value,
+        end: false,
+      ).compareTo(_taskSortMinutes(y.value, end: false));
+      if (c1 != 0) return c1;
+      final c2 = _taskSortMinutes(
+        x.value,
+        end: true,
+      ).compareTo(_taskSortMinutes(y.value, end: true));
+      if (c2 != 0) return c2;
+      return x.key.compareTo(y.key);
+    });
+    final sortedTasks = indexed.map((e) => e.value).toList();
+
+    // Count entries per sop id so we know which tasks have multiple instances.
+    final groupSize = <int, int>{};
+    for (final task in sortedTasks) {
       final id = task['id'] as int? ?? 0;
-      if (!grouped.containsKey(id)) {
-        seenOrder.add(id);
-        grouped[id] = [];
-      }
-      grouped[id]!.add(task);
+      groupSize[id] = (groupSize[id] ?? 0) + 1;
     }
 
-    // Flat list of display items, each carrying its global card index
-    // and the instance number within its sop group (1-based).
+    // Flat list of display items in time order, each carrying its card index
+    // and instance number (1-based, in time order) when the same sop_id has
+    // multiple entries.
     final displayItems = <Map<String, dynamic>>[];
+    final seenCount = <int, int>{};
     int globalIndex = 0;
-    for (final id in seenOrder) {
-      final group = grouped[id]!;
-      for (int g = 0; g < group.length; g++) {
-        globalIndex++;
-        displayItems.add({
-          'task': group[g],
-          'cardIndex': globalIndex,
-          // instanceNumber > 0 only when the same sop_id has multiple entries
-          'instanceNumber': group.length > 1 ? g + 1 : 0,
-        });
-      }
+    for (final task in sortedTasks) {
+      final id = task['id'] as int? ?? 0;
+      seenCount[id] = (seenCount[id] ?? 0) + 1;
+      globalIndex++;
+      displayItems.add({
+        'task': task,
+        'cardIndex': globalIndex,
+        'instanceNumber': (groupSize[id] ?? 1) > 1 ? seenCount[id]! : 0,
+      });
+    }
+    // Last position of each sop id — local (unsaved) instance cards are
+    // rendered only under the last occurrence.
+    final lastIndexOfId = <int, int>{};
+    for (int k = 0; k < displayItems.length; k++) {
+      lastIndexOfId[(displayItems[k]['task'] as Map<String, dynamic>)['id']
+                  as int? ??
+              0] =
+          k;
     }
 
     return Column(
@@ -998,8 +1072,8 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
                   : "All tasks done! You're amazing 🎉",
         ),
         const SizedBox(height: 12),
-        _buildCheckInOutRow(),
-        const SizedBox(height: 12),
+        // Check In / Check Out is available for the current date only.
+        if (_isToday) ...[_buildCheckInOutRow(), const SizedBox(height: 12)],
         Expanded(
           child: ListView.builder(
             physics: const BouncingScrollPhysics(),
@@ -1026,10 +1100,7 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
                   ),
                   // Only show local instance cards for the LAST item in
                   // this group — avoids rendering them under every duplicate.
-                  if (i == displayItems.length - 1 ||
-                      (displayItems[i + 1]['task']
-                              as Map<String, dynamic>)['id'] !=
-                          taskId)
+                  if (lastIndexOfId[taskId] == i)
                     ...localInstances.asMap().entries.map((entry) {
                       final idx = entry.key;
                       final instance = entry.value;
@@ -1132,10 +1203,15 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
   // Check-in is allowed only when neither check-in nor check-out has
   // happened yet today. Once checked in, Check In locks and Check Out
   // unlocks (until checked out, after which both stay locked for the day).
+  // Both are also restricted to the current date - never on previous dates.
   bool get _canCheckIn =>
-      _attendanceCheckInTime == null && _attendanceCheckOutTime == null;
+      _isToday &&
+      _attendanceCheckInTime == null &&
+      _attendanceCheckOutTime == null;
   bool get _canCheckOut =>
-      _attendanceCheckInTime != null && _attendanceCheckOutTime == null;
+      _isToday &&
+      _attendanceCheckInTime != null &&
+      _attendanceCheckOutTime == null;
 
   Widget _buildCheckInOutRow() {
     final anyBusy = _checkInBusy || _checkOutBusy;
@@ -1439,6 +1515,14 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
   }
 
   Future<void> _handleCheckIn() async {
+    if (_checkInBusy) return; // ignore double taps
+    if (!_isToday) {
+      _showCheckSnack(
+        'Check In is available for the current date only',
+        success: false,
+      );
+      return;
+    }
     final task = await _showTaskSelectDialog('Check In');
     if (task == null || !mounted) return;
 
@@ -1468,6 +1552,13 @@ class _MySopScreenState extends State<MySopScreen> with PageAnalyticsMixin {
   }
 
   Future<void> _handleCheckOut() async {
+    if (!_isToday) {
+      _showCheckSnack(
+        'Check Out is available for the current date only',
+        success: false,
+      );
+      return;
+    }
     final task = await _showTaskSelectDialog('Check Out');
     if (task == null || !mounted) return;
 
@@ -3036,6 +3127,33 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final Map<String, bool> _savingLabel = {};
   // Tracks the task_time_id returned after first submission (for edits)
   String? _submittedTaskTimeId;
+
+  /// Description typed by the user in the "Edit Time & Description" popup
+  /// before the task record exists on the server. Sent with add_task_report.
+  String? _localDescription;
+
+  /// Description that will be sent with add_task_report.
+  /// Priority: what the user typed here -> SOP description -> saved
+  /// description -> remarks. Empty string when nothing is available.
+  String _effectiveDescription(TaskDetail task) {
+    final local = (_localDescription ?? '').trim();
+    if (local.isNotEmpty) return local;
+    if (task.description.trim().isNotEmpty) return task.description.trim();
+    if (task.tzDescription.trim().isNotEmpty) return task.tzDescription.trim();
+    return task.remarks.trim();
+  }
+
+  /// Asks for a description by opening the Edit Time & Description popup.
+  Future<void> _askForDescription() async {
+    _snack(
+      'Please enter a description for this task before submitting',
+      success: false,
+    );
+    if (mounted && _task != null) {
+      await _showEditTimeDescPopup(_task!, descRequired: true);
+    }
+  }
+
   // Whether we're in "edit mode" after a completed submission
   bool _isEditMode = false;
   // Track if any KPI/time update was made so list refreshes on back
@@ -3044,6 +3162,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   // Prevents a race condition where tapping a 2nd option before the first
   // response arrives would create a duplicate record.
   bool _isFirstSavePending = false;
+  // True when the user tapped more KPIs while the first save was running.
+  // Those taps are saved afterwards as an edit of the same record.
+  bool _dirtyAfterFirstSave = false;
   // Mutable copy of the instance time — updated when user edits time inside
   // this screen so subsequent KRI saves use the corrected time.
   String? _instanceStartTime;
@@ -3170,6 +3291,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 
   Future<void> _submit() async {
+    // Ignore if a save is already running (prevents duplicate add_task_report).
+    if (_isSubmitting || _isFirstSavePending) return;
     final task = _task;
     if (task == null) return;
 
@@ -3188,6 +3311,23 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       if (mounted && _task != null) {
         await _showEditTimeDescPopup(_task!);
       }
+      return;
+    }
+
+    // A new record (add_task_report) needs a description — the API rejects
+    // an empty one. Ask for it instead of sending an empty value.
+    final submitTimeId =
+        widget.isNewInstance
+            ? _submittedTaskTimeId
+            : (_submittedTaskTimeId ?? task.taskTimeId);
+    final submitIsEdit =
+        widget.isNewInstance
+            ? submitTimeId != null
+            : (_isEditMode ||
+                _submittedTaskTimeId != null ||
+                task.actionRequired == 'edit_task');
+    if (!submitIsEdit && _effectiveDescription(task).isEmpty) {
+      await _askForDescription();
       return;
     }
 
@@ -3241,7 +3381,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           'task_name': task.taskName,
           'department': task.department,
           'date': widget.completionDate,
-          'description': task.description,
+          'description': _effectiveDescription(task),
         },
       };
 
@@ -3293,6 +3433,16 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       return;
     }
 
+    // First save of a record = add_task_report, which needs a description.
+    final instantTimeId =
+        widget.isNewInstance
+            ? _submittedTaskTimeId
+            : (_submittedTaskTimeId ?? task.taskTimeId);
+    if (instantTimeId == null && _effectiveDescription(task).isEmpty) {
+      await _askForDescription();
+      return;
+    }
+
     final key = '${kra.id}_${kpi.id}';
 
     // Update selection immediately for instant UI feedback
@@ -3326,7 +3476,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       // user taps another option, skip — the in-flight save will include all
       // current selections because kraDetails is built from _selections which
       // was already updated above via setState.
-      if (widget.isNewInstance && _isFirstSavePending) return;
+      if (_isFirstSavePending) {
+        // First add still in-flight: remember this tap and save it afterwards.
+        _dirtyAfterFirstSave = true;
+        return;
+      }
 
       final existingTimeId =
           widget.isNewInstance
@@ -3336,7 +3490,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       final tag = isEdit ? 'edit_task_report' : 'add_task_report';
 
       // Mark first save as pending so concurrent taps are dropped.
-      if (widget.isNewInstance && !isEdit) {
+      if (!isEdit) {
         setState(() => _isFirstSavePending = true);
       }
 
@@ -3359,7 +3513,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           'task_name': task.taskName,
           'department': task.department,
           'date': widget.completionDate,
-          'description': task.description,
+          'description': _effectiveDescription(task),
         },
       };
 
@@ -3377,6 +3531,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         if (mounted) {
           setState(() {
             _isFirstSavePending = false;
+            _dirtyAfterFirstSave = false;
             _selections[kra.id]?.remove(kpi.id);
             if (_selections[kra.id]?.isEmpty ?? false)
               _selections.remove(kra.id);
@@ -3403,6 +3558,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                 false; // first add complete; subsequent taps use edit
             _hasMadeChanges = true;
           });
+          // Taps made while waiting: save them now as an edit (same record).
+          if (_dirtyAfterFirstSave && mounted) {
+            _dirtyAfterFirstSave = false;
+            await _instantSaveLabel(kra, kpi, sl);
+          }
         }
       } else if (responseContent != null && responseContent['error'] == true) {
         // Server rejected the save (e.g. time conflict). Show the error,
@@ -3414,6 +3574,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
         if (mounted) {
           setState(() {
             _isFirstSavePending = false;
+            _dirtyAfterFirstSave = false;
             // Remove the optimistically-added selection so it doesn't appear saved.
             _selections[kra.id]?.remove(kpi.id);
             if (_selections[kra.id]?.isEmpty ?? false)
@@ -3427,7 +3588,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isFirstSavePending = false);
+        setState(() {
+          _isFirstSavePending = false;
+          _dirtyAfterFirstSave = false;
+        });
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted)
             _snack(
@@ -3487,7 +3651,10 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     return endMins > startMins;
   }
 
-  Future<void> _showEditTimeDescPopup(TaskDetail task) async {
+  Future<void> _showEditTimeDescPopup(
+    TaskDetail task, {
+    bool descRequired = false,
+  }) async {
     HapticFeedback.lightImpact();
 
     // For new instances, pre-fill with the time already chosen in the instance
@@ -3518,12 +3685,18 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
 
     final descCtrl = TextEditingController(
       text:
-          task.tzDescription.isNotEmpty
+          (_localDescription ?? '').trim().isNotEmpty
+              ? _localDescription!.trim()
+              : task.tzDescription.isNotEmpty
               ? task.tzDescription
               : (task.remarks.isNotEmpty ? task.remarks : task.description),
     );
 
     bool timeError = false;
+    String? descError =
+        descRequired && descCtrl.text.trim().isEmpty
+            ? 'Description is required to submit this task'
+            : null;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -3796,20 +3969,33 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                             decoration: BoxDecoration(
                               color: _surface,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: _border),
+                              border: Border.all(
+                                color:
+                                    descError != null
+                                        ? _danger.withOpacity(0.5)
+                                        : _border,
+                              ),
                             ),
                             child: TextField(
                               controller: descCtrl,
                               maxLines: 3,
+                              autofocus: descRequired,
+                              onChanged: (_) {
+                                if (descError != null) {
+                                  setSt(() => descError = null);
+                                }
+                              },
                               style: const TextStyle(fontSize: 15, color: _ink),
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 border: InputBorder.none,
-                                contentPadding: EdgeInsets.all(12),
+                                contentPadding: const EdgeInsets.all(12),
                                 hintText: 'Enter description...',
-                                hintStyle: TextStyle(
+                                hintStyle: const TextStyle(
                                   color: _inkLighter,
                                   fontSize: 15,
                                 ),
+                                errorText: descError,
+                                errorMaxLines: 2,
                               ),
                             ),
                           ),
@@ -3833,6 +4019,23 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                               endIsAm,
                                             )) {
                                               setSt(() => timeError = true);
+                                              return;
+                                            }
+                                            // A task record that isn't on the
+                                            // server yet needs a description.
+                                            final hasRecord =
+                                                (widget.isNewInstance
+                                                    ? _submittedTaskTimeId
+                                                    : (_submittedTaskTimeId ??
+                                                        task.taskTimeId)) !=
+                                                null;
+                                            if (!hasRecord &&
+                                                descCtrl.text.trim().isEmpty) {
+                                              setSt(
+                                                () =>
+                                                    descError =
+                                                        'Please enter a description',
+                                              );
                                               return;
                                             }
                                             setBtn(() => isSaving = true);
@@ -3870,10 +4073,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                                                     _instanceStartTime =
                                                         newStart;
                                                     _instanceEndTime = newEnd;
+                                                    _localDescription = newDesc;
                                                   });
                                                   Navigator.pop(ctx);
                                                   _snack(
-                                                    'Time updated — will be saved with your first submission',
+                                                    'Time & description updated — will be saved with your first submission',
                                                     success: true,
                                                   );
                                                 }
@@ -4304,6 +4508,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   final TextEditingController _customSubTaskCtrl = TextEditingController();
   final TextEditingController _customDeptCtrl = TextEditingController();
   final TextEditingController _customDescCtrl = TextEditingController();
+  String? _customDescError;
   String _customTaskNameVal = ''; // mirrors controller for dropdown
   String _customSubTaskVal = ''; // mirrors controller for dropdown
   double _customCompletion = 100;
@@ -4396,6 +4601,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       "$h:${m.toString().padLeft(2, '0')} ${am ? 'AM' : 'PM'}";
 
   Future<void> _submitCustomTask(TaskDetail task) async {
+    final descErr = _validateTaskDescription(_customDescCtrl.text);
+    if (descErr != null) {
+      setState(() => _customDescError = descErr);
+      _snack(descErr, success: false);
+      return;
+    }
     final startStr = _to24(_ctStartHour, _ctStartMin, _ctStartAm);
     final endStr = _to24(_ctEndHour, _ctEndMin, _ctEndAm);
     final sM =
@@ -5004,26 +5215,15 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                     style: const TextStyle(fontSize: 16, color: _ink),
                     onChanged:
                         canEdit
-                            ? (val) {
-                              if (val.trim().isNotEmpty &&
-                                  RegExp(r'^\d+$').hasMatch(val.trim())) {
-                                final prev = _customDescCtrl.text.substring(
-                                  0,
-                                  (_customDescCtrl.text.length - 1).clamp(
-                                    0,
-                                    _customDescCtrl.text.length,
-                                  ),
-                                );
-                                _customDescCtrl.value = TextEditingValue(
-                                  text: prev,
-                                  selection: TextSelection.collapsed(
-                                    offset: prev.length,
-                                  ),
-                                );
+                            ? (_) {
+                              if (_customDescError != null) {
+                                setState(() => _customDescError = null);
                               }
                             }
                             : null,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
+                      errorText: _customDescError,
+                      errorMaxLines: 2,
                       border: InputBorder.none,
                       contentPadding: EdgeInsets.all(14),
                       hintText: 'Enter description...',
@@ -5973,6 +6173,7 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
   bool _closeIsAm = true;
 
   final TextEditingController _descCtrl = TextEditingController();
+  String? _descError;
   double _completion = 100;
   bool _isSubmitting = false;
 
@@ -6027,15 +6228,21 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
 
   // ── Snack ─────────────────────────────────────────────────────────────────
   void _snack(String msg, {bool success = true}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: success ? _success : _danger,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-      ),
-    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: success ? _success : _danger,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          margin: const EdgeInsets.all(16),
+          duration: const Duration(seconds: 4),
+        ),
+      );
   }
 
   // ── Submit ────────────────────────────────────────────────────────────────
@@ -6050,8 +6257,10 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
       _snack('Please select a sub task from the dropdown', success: false);
       return;
     }
-    if (_descCtrl.text.trim().isEmpty) {
-      _snack('Please enter description', success: false);
+    final descErr = _validateTaskDescription(_descCtrl.text);
+    if (descErr != null) {
+      setState(() => _descError = descErr);
+      _snack(descErr, success: false);
       return;
     }
 
@@ -6072,7 +6281,7 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
 
     setState(() => _isSubmitting = true);
     try {
-      await widget.apiService.callApi(
+      final resp = await widget.apiService.callApi(
         requestTag: 'add_task_report',
         vcon: {
           'employee_id': widget.employeeId,
@@ -6088,9 +6297,25 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
         },
         requireAuth: true,
       );
+      // The server answers HTTP 200 even for business-rule failures (e.g.
+      // time conflict) and flags them with content.error == true, so the
+      // response must be checked before closing the screen.
+      final content = resp['content'] as Map<String, dynamic>?;
+      if (content == null || content['error'] == true) {
+        final msg =
+            (content?['message'] ?? 'Failed to add task. Please try again.')
+                .toString();
+        if (mounted) _snack(msg, success: false);
+        return; // stay on the screen so the user can fix the time
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) _snack(e.toString(), success: false);
+      if (mounted) {
+        _snack(
+          e.toString().replaceFirst(RegExp(r'^Exception:\s*'), ''),
+          success: false,
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -6441,23 +6666,14 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
                                   fontSize: 16,
                                   color: _ink,
                                 ),
-                                onChanged: (val) {
-                                  // If pure numbers, revert to previous valid value
-                                  if (val.trim().isNotEmpty &&
-                                      RegExp(r'^\d+$').hasMatch(val.trim())) {
-                                    final prev = _descCtrl.text.substring(
-                                      0,
-                                      _descCtrl.text.length - 1,
-                                    );
-                                    _descCtrl.value = TextEditingValue(
-                                      text: prev,
-                                      selection: TextSelection.collapsed(
-                                        offset: prev.length,
-                                      ),
-                                    );
+                                onChanged: (_) {
+                                  if (_descError != null) {
+                                    setState(() => _descError = null);
                                   }
                                 },
-                                decoration: const InputDecoration(
+                                decoration: InputDecoration(
+                                  errorText: _descError,
+                                  errorMaxLines: 2,
                                   hintText: 'Enter task description...',
                                   hintStyle: TextStyle(color: _inkLighter),
                                   border: InputBorder.none,
@@ -6616,28 +6832,20 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     required ValueChanged<String?>? onChanged,
   }) {
     final enabled = onChanged != null;
+    FocusNode? fieldFocus; // captured so we can close the list after a pick
     return Autocomplete<String>(
       key: key,
       initialValue: TextEditingValue(text: value ?? ''),
       optionsBuilder: (textEditingValue) {
         final query = textEditingValue.text.trim().toLowerCase();
         if (query.isEmpty) return items;
+        // When the field already holds an exact item (i.e. something was
+        // selected), show the full list again instead of only that item.
+        if (items.any((s) => s.toLowerCase() == query)) return items;
         return items.where((s) => s.toLowerCase().contains(query));
       },
       fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
-        // Clear the selected value whenever the typed text no longer
-        // exactly matches the currently selected item — this prevents
-        // submitting a stale dropdown selection after the user edits the field.
-        controller.addListener(() {
-          if (enabled && controller.text != (value ?? '')) {
-            // Only notify if a value was previously selected and text changed
-            final currentText = controller.text;
-            final isExactMatch = items.contains(currentText);
-            if (!isExactMatch && value != null && value!.isNotEmpty) {
-              onChanged!(null);
-            }
-          }
-        });
+        fieldFocus = focusNode;
         return Container(
           decoration: BoxDecoration(
             color: enabled ? _white : _surface.withOpacity(0.7),
@@ -6648,6 +6856,17 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
             controller: controller,
             focusNode: focusNode,
             enabled: enabled,
+            // Fires only when the USER types (not when a pick fills the
+            // field). Clears a stale selection once the text no longer
+            // matches an item, so a wrong value can't be submitted.
+            onChanged: (text) {
+              if (enabled &&
+                  value != null &&
+                  value.isNotEmpty &&
+                  !items.contains(text)) {
+                onChanged?.call(null);
+              }
+            },
             style: const TextStyle(
               fontSize: 15,
               color: _ink,
@@ -6720,7 +6939,14 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
           ),
         );
       },
-      onSelected: onChanged,
+      onSelected: (selection) {
+        onChanged?.call(selection);
+        // Close the dropdown right after a pick (drop focus once the
+        // field text has been updated), so it no longer stays open.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          fieldFocus?.unfocus();
+        });
+      },
     );
   }
 }
@@ -6757,11 +6983,39 @@ class _AddTaskPopupState extends State<_AddTaskPopup> {
   static const String _customKey = '__custom__';
   String? _selected; // key
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+  bool _open = false; // is the option list visible?
+  bool _filtering = false; // true only while the user is typing a query
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _focusNode.dispose();
     super.dispose();
+  }
+
+  /// Full list when opened by tap (even if something is selected);
+  /// filtered list only while the user is typing.
+  List<Map<String, String>> get _visibleOptions {
+    if (!_filtering) return _options;
+    final q = _searchCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return _options;
+    return _options
+        .where((o) => o['label']!.toLowerCase().contains(q))
+        .toList();
+  }
+
+  void _pick(Map<String, String> opt) {
+    setState(() {
+      _selected = opt['key'];
+      _searchCtrl.text = opt['label']!;
+      _searchCtrl.selection = TextSelection.collapsed(
+        offset: _searchCtrl.text.length,
+      );
+      _open = false;
+      _filtering = false;
+    });
+    _focusNode.unfocus();
   }
 
   List<Map<String, String>> get _options => [
@@ -6854,137 +7108,147 @@ class _AddTaskPopupState extends State<_AddTaskPopup> {
               ),
             ),
             const SizedBox(height: 8),
-            // Autocomplete
-            Autocomplete<Map<String, String>>(
-              optionsBuilder: (textEditingValue) {
-                final query = textEditingValue.text.trim().toLowerCase();
-                if (query.isEmpty) return _options;
-                return _options.where(
-                  (opt) => opt['label']!.toLowerCase().contains(query),
-                );
-              },
-              displayStringForOption: (opt) => opt['label']!,
-              fieldViewBuilder: (
-                context,
-                controller,
-                focusNode,
-                onFieldSubmitted,
-              ) {
-                // Sync external controller text when option is selected
-                _searchCtrl.addListener(() {});
-                return Container(
-                  decoration: BoxDecoration(
-                    color: _white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: _border),
+            // Searchable dropdown (controlled): tapping always shows the FULL
+            // list with the selected item highlighted; typing filters it.
+            Container(
+              decoration: BoxDecoration(
+                color: _white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _open ? _accent : _border),
+              ),
+              child: TextField(
+                controller: _searchCtrl,
+                focusNode: _focusNode,
+                onTap: () {
+                  // Tapping the field toggles the list. When a value is
+                  // already selected, the list shows ALL options again.
+                  setState(() {
+                    _open = !_open;
+                    if (_open) _filtering = false;
+                  });
+                },
+                onChanged: (_) {
+                  setState(() {
+                    _open = true;
+                    _filtering = true; // user is typing → filter list
+                    _selected = null; // typed text isn't a selection yet
+                  });
+                },
+                style: const TextStyle(
+                  fontSize: 15,
+                  color: _ink,
+                  fontWeight: FontWeight.w500,
+                ),
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 13,
                   ),
-                  child: TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      color: _ink,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    decoration: InputDecoration(
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 13,
-                      ),
-                      hintText: '-- Search or select a task --',
-                      hintStyle: const TextStyle(
-                        color: _inkLighter,
-                        fontSize: 15,
-                      ),
-                      suffixIcon: const Icon(
-                        Icons.search_rounded,
-                        color: _inkLight,
-                        size: 18,
-                      ),
-                    ),
+                  hintText: '-- Search or select a task --',
+                  hintStyle: const TextStyle(color: _inkLighter, fontSize: 15),
+                  suffixIcon: Icon(
+                    _open
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: _inkLight,
+                    size: 22,
                   ),
-                );
-              },
-              optionsViewBuilder: (context, onSelected, options) {
-                return Align(
-                  alignment: Alignment.topLeft,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: Container(
-                      constraints: const BoxConstraints(maxHeight: 220),
-                      decoration: BoxDecoration(
-                        color: _white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _border),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.08),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
+                ),
+              ),
+            ),
+            if (_open) ...[
+              const SizedBox(height: 6),
+              Container(
+                constraints: const BoxConstraints(maxHeight: 220),
+                decoration: BoxDecoration(
+                  color: _white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: _border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child:
+                    _visibleOptions.isEmpty
+                        ? const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: Text(
+                            'No tasks found',
+                            style: TextStyle(fontSize: 14, color: _inkLight),
                           ),
-                        ],
-                      ),
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        shrinkWrap: true,
-                        children:
-                            options.map((opt) {
-                              final isCustom = opt['key'] == _customKey;
-                              return InkWell(
-                                onTap: () => onSelected(opt),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      if (isCustom) ...[
-                                        Container(
-                                          padding: const EdgeInsets.all(3),
-                                          decoration: BoxDecoration(
-                                            color: _accentSoft,
-                                            borderRadius: BorderRadius.circular(
-                                              4,
+                        )
+                        : ListView(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          shrinkWrap: true,
+                          children:
+                              _visibleOptions.map((opt) {
+                                final isCustom = opt['key'] == _customKey;
+                                final isSelected = opt['key'] == _selected;
+                                return InkWell(
+                                  onTap: () => _pick(opt),
+                                  child: Container(
+                                    color:
+                                        isSelected
+                                            ? _accentSoft
+                                            : Colors.transparent,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        if (isCustom) ...[
+                                          Container(
+                                            padding: const EdgeInsets.all(3),
+                                            decoration: BoxDecoration(
+                                              color: _accentSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: const Icon(
+                                              Icons.edit_rounded,
+                                              size: 10,
+                                              color: _accent,
                                             ),
                                           ),
-                                          child: const Icon(
-                                            Icons.edit_rounded,
-                                            size: 10,
+                                          const SizedBox(width: 8),
+                                        ],
+                                        Expanded(
+                                          child: Text(
+                                            opt['label']!,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight:
+                                                  (isCustom || isSelected)
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                              color:
+                                                  (isCustom || isSelected)
+                                                      ? _accent
+                                                      : _ink,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        if (isSelected)
+                                          const Icon(
+                                            Icons.check_rounded,
+                                            size: 18,
                                             color: _accent,
                                           ),
-                                        ),
-                                        const SizedBox(width: 8),
                                       ],
-                                      Expanded(
-                                        child: Text(
-                                          opt['label']!,
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight:
-                                                isCustom
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
-                                            color: isCustom ? _accent : _ink,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                              );
-                            }).toList(),
-                      ),
-                    ),
-                  ),
-                );
-              },
-              onSelected: (opt) {
-                setState(() => _selected = opt['key']);
-              },
-            ),
+                                );
+                              }).toList(),
+                        ),
+              ),
+            ],
             const SizedBox(height: 20),
             // Confirm button
             SizedBox(

@@ -18,10 +18,11 @@
 //                order-card UI/colors used on the Live Orders screen
 //
 // Features:
-//   • Date picker + Slot dropdown (loaded from get_slots, auto-defaults to
-//     whichever slot the current time falls into)
+//   • Date picker + Slot dropdown (loaded from get_slots, defaults to
+//     "All Slots")
 //   • Real-time search with 500ms debounce → triggers backend search + resets page
-//   • Packed / Unpacked filter chip (defaults to Unpacked on load)
+//   • Summary cards (Total / Unpacked / Packed) with live counts, styled like
+//     the Payment Approval status chips — defaults to Unpacked on load
 //   • Paginated card list (prev / next)
 //   • "Pack Now" bottom sheet: qty input + image picker with compress/resize
 //   • Image thumbnail viewer (full-screen dialog)
@@ -50,20 +51,49 @@ export '../../shared/stage_orders_tab.dart'
         StageOrdersTab,
         openOrderDetailReadOnly;
 
-// ─── Design tokens (matches OperationsDepartmentScreen palette) ──────────────
-const Color _kBg = Color(0xFFF2F4FA);
+// ─── Design tokens (blue theme — matches the Payment Approval screen) ────────
+const Color _kBg = Color(0xFFF5F7FB); // payment approver: _surface
 const Color _kWhite = Color(0xFFFFFFFF);
 const Color _kInk = Color(0xFF111318);
-const Color _kSubtext = Color(0xFF6B7280);
+const Color _kSubtext = Color(0xFF6B7280); // payment approver: _inkLight
+const Color _kSubtextLight = Color(0xFFB0B8C8); // payment approver: _inkLighter
 const Color _kBorder = Color(0xFFE4E8F0);
-const Color _kPrimary = Color(0xFF6366F1); // indigo-500
+const Color _kPrimary = Color(0xFF3B6FFF); // payment approver: _accent (blue)
+const Color _kPrimaryDeep = Color(0xFF6C4EFF); // payment approver: _accentDeep
+const Color _kPrimarySoft = Color(0xFFEAEEFF); // payment approver: _accentSoft
 const Color _kSuccess = Color(0xFF10B981); // emerald-500
 const Color _kWarning = Color(0xFFF59E0B); // amber-500
 const Color _kDanger = Color(0xFFEF4444); // red-500
-const Color _kInfo = Color(0xFF3B82F6); // blue-500
+const Color _kInfo = _kPrimary;
 
 // Shared height for the date field and slot dropdown so they line up exactly.
 const double _kFilterFieldHeight = 44;
+
+// ─── Quantity formatting (same rule as the Payment Approval screen) ──────────
+// Whole numbers drop the decimal entirely ("2"), fractional values keep only
+// their significant digits ("1.5", not "1.500"). The value is rounded to 3 dp
+// first — the packing qty input allows at most 3 decimals — so float noise from
+// requested_qty × qs_qty (e.g. 0.30000000000000004) never leaks into the UI.
+String _fmtQty(double qty) {
+  final rounded = double.parse(qty.toStringAsFixed(3));
+  if (rounded == rounded.roundToDouble()) return rounded.toInt().toString();
+  String s = rounded.toString();
+  if (s.contains('.')) {
+    s = s.replaceFirst(RegExp(r'0+$'), '');
+    s = s.replaceFirst(RegExp(r'\.$'), '');
+  }
+  return s;
+}
+
+/// Qty display rule: unit "Count" -> whole number (no decimals);
+/// any other unit -> rounded to 3 decimals; no unit -> trimmed _fmtQty.
+/// Count: 15 -> "15 Count" | Kg: 1.5 -> "1.500 Kg" | Ltr: 0.2506 -> "0.251 Ltr"
+String _qtyLabel(double qty, String unit) {
+  final u = unit.trim();
+  if (u.isEmpty) return _fmtQty(qty);
+  if (u.toLowerCase() == 'count') return '${qty.toStringAsFixed(0)} $u';
+  return '${qty.toStringAsFixed(3)} $u';
+}
 
 // Packing image upload endpoint
 const String _kPackingImageUploadUrl =
@@ -321,6 +351,11 @@ class PackingOrderGroup {
     required this.items,
   });
 
+  /// The genuine guoru_id for display. [guoruId] falls back to the change-log
+  /// id when the API sent no guoru_id (it's only a grouping key then), so the
+  /// card reads the raw value from the items instead.
+  String get displayGuoruId => items.isNotEmpty ? items.first.guoruId : '';
+
   /// True if every item in the group is packed
   bool get allPacked => items.isNotEmpty && items.every((e) => e.packed);
 
@@ -399,6 +434,22 @@ class _Pagination {
   );
 }
 
+/// Counts shown on the summary cards (Total / Unpacked / Packed).
+class _PackingCounts {
+  final int total;
+  final int unpacked;
+  final int packed;
+
+  const _PackingCounts({this.total = 0, this.unpacked = 0, this.packed = 0});
+
+  _PackingCounts copyWith({int? total, int? unpacked, int? packed}) =>
+      _PackingCounts(
+        total: total ?? this.total,
+        unpacked: unpacked ?? this.unpacked,
+        packed: packed ?? this.packed,
+      );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SCREEN
 // ─────────────────────────────────────────────────────────────────────────────
@@ -431,12 +482,14 @@ class _PackingScreenState extends State<PackingScreen>
 
   // Slot state (replaces the old AM/PM session toggle)
   List<Slot> _slots = [];
-  String _selectedSlotId = ''; // '' = All Slots
+  String _selectedSlotId = ''; // '' = All Slots (the default on load)
   bool _slotsLoading = false;
 
   // Data
   List<PackingOrderGroup> _groups = [];
   _Pagination _pagination = _Pagination.empty();
+  _PackingCounts _counts = const _PackingCounts();
+  int _countsRequestId = 0; // guards against out-of-order count responses
   bool _loading = false;
   bool _isRefresh = false;
   String? _error;
@@ -498,47 +551,18 @@ class _PackingScreenState extends State<PackingScreen>
       final rawList =
           (contentMap['data'] as List? ?? []).whereType<Map<String, dynamic>>();
       final slots = rawList.map((j) => Slot.fromJson(j)).toList();
+      // Slot stays on "All Slots" ('') — the list loads every slot, unpacked.
       if (mounted) {
         setState(() {
           _slots = slots;
-          _selectedSlotId = _resolveCurrentSlotId(slots);
           _slotsLoading = false;
         });
       }
     } catch (_) {
-      // If slots fail to load, fall back to "All Slots" so packing still works.
+      // If slots fail to load the dropdown just stays on "All Slots".
       if (mounted) setState(() => _slotsLoading = false);
     }
     _fetchEntries();
-  }
-
-  /// Picks the slot that "now" falls inside; if now is between slots, picks
-  /// the most recently started one; if before every slot, picks the earliest.
-  String _resolveCurrentSlotId(List<Slot> slots) {
-    if (slots.isEmpty) return '';
-    final now = DateTime.now();
-    final nowMinutes = now.hour * 60 + now.minute;
-
-    for (final s in slots) {
-      if (nowMinutes >= s.startMinutes && nowMinutes < s.endMinutes) {
-        return s.slotId;
-      }
-    }
-
-    Slot? mostRecentlyStarted;
-    for (final s in slots) {
-      if (s.startMinutes <= nowMinutes) {
-        if (mostRecentlyStarted == null ||
-            s.startMinutes > mostRecentlyStarted.startMinutes) {
-          mostRecentlyStarted = s;
-        }
-      }
-    }
-    if (mostRecentlyStarted != null) return mostRecentlyStarted.slotId;
-
-    final sorted = [...slots]
-      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
-    return sorted.first.slotId;
   }
 
   // ── Fetch packing history ───────────────────────────────────────────────────
@@ -554,23 +578,10 @@ class _PackingScreenState extends State<PackingScreen>
     });
 
     try {
-      final dateStr =
-          '${_selectedDate.year.toString().padLeft(4, '0')}'
-          '-${_selectedDate.month.toString().padLeft(2, '0')}'
-          '-${_selectedDate.day.toString().padLeft(2, '0')}';
-
-      final vcon = <String, dynamic>{
-        'packing_date': dateStr,
-        'page': _currentPage,
-        'per_page': _perPage,
-      };
-
-      if (_selectedSlotId.isNotEmpty) vcon['slot_id'] = _selectedSlotId;
-
-      final search = _searchCtrl.text.trim();
-      if (search.isNotEmpty) vcon['search'] = search;
-
-      if (_packedFilter != 'all') vcon['status_filter'] = _packedFilter;
+      final vcon =
+          _baseVcon(_packedFilter)
+            ..['page'] = _currentPage
+            ..['per_page'] = _perPage;
 
       // FIX: callApi throws Exception for error:true responses (including
       // "no records found"). Catch those and show _EmptyState, not _ErrorState.
@@ -582,19 +593,16 @@ class _PackingScreenState extends State<PackingScreen>
           requireAuth: true,
         );
       } on Exception catch (e) {
-        final msg = e.toString().toLowerCase();
-        if (msg.contains('no record') ||
-            msg.contains('not found') ||
-            msg.contains('no data') ||
-            msg.contains('empty') ||
-            msg.contains('no packing')) {
-          if (mounted)
+        if (_isNoRecordsError(e)) {
+          if (mounted) {
             setState(() {
               _groups = [];
               _pagination = _Pagination.empty();
               _loading = false;
               _isRefresh = false;
             });
+            _refreshCounts(activeFilter: _packedFilter, activeTotal: 0);
+          }
           return;
         }
         rethrow;
@@ -643,13 +651,33 @@ class _PackingScreenState extends State<PackingScreen>
               )
               : _Pagination.empty();
 
-      if (mounted)
+      if (mounted) {
         setState(() {
           _groups = PackingOrderGroup.groupEntries(list);
           _pagination = pag;
           _loading = false;
           _isRefresh = false;
         });
+
+        // Prefer server-provided counts if the API returns them (same shape as
+        // Payment Approval's `status_counts`); otherwise derive them.
+        final sc = contentMap['status_counts'];
+        if (sc is Map) {
+          int n(String k) => int.tryParse(sc[k]?.toString() ?? '') ?? 0;
+          setState(() {
+            _counts = _PackingCounts(
+              total: n('total'),
+              unpacked: n('unpacked'),
+              packed: n('packed'),
+            );
+          });
+        } else {
+          _refreshCounts(
+            activeFilter: _packedFilter,
+            activeTotal: pag.totalRecords,
+          );
+        }
+      }
     } catch (e) {
       if (mounted)
         setState(() {
@@ -658,6 +686,111 @@ class _PackingScreenState extends State<PackingScreen>
           _isRefresh = false;
         });
     }
+  }
+
+  // ── Shared request filters ──────────────────────────────────────────────────
+  /// date + slot + search + status filter — used by the list request and by the
+  /// summary-card count requests so they always agree with each other.
+  Map<String, dynamic> _baseVcon(String statusFilter) {
+    final dateStr =
+        '${_selectedDate.year.toString().padLeft(4, '0')}'
+        '-${_selectedDate.month.toString().padLeft(2, '0')}'
+        '-${_selectedDate.day.toString().padLeft(2, '0')}';
+
+    final vcon = <String, dynamic>{'packing_date': dateStr};
+    if (_selectedSlotId.isNotEmpty) vcon['slot_id'] = _selectedSlotId;
+
+    final search = _searchCtrl.text.trim();
+    if (search.isNotEmpty) vcon['search'] = search;
+
+    // Always send status_filter explicitly (including 'all') now that the
+    // backend has real combined-mode support — previously omitting it for
+    // 'all' relied on the server's default, which was 'unpacked', causing
+    // the Total count/list to silently match Unpacked instead of both.
+    vcon['status_filter'] = statusFilter;
+    return vcon;
+  }
+
+  /// callApi throws for error:true responses, including "no records found".
+  bool _isNoRecordsError(Object e) {
+    final msg = e.toString().toLowerCase();
+    return msg.contains('no record') ||
+        msg.contains('not found') ||
+        msg.contains('no data') ||
+        msg.contains('empty') ||
+        msg.contains('no packing');
+  }
+
+  // ── Summary-card counts ─────────────────────────────────────────────────────
+  /// Total for one status filter under the current date / slot / search.
+  /// Returns null on a real failure so the card keeps its previous number
+  /// instead of flashing a misleading 0.
+  Future<int?> _countFor(String filter) async {
+    try {
+      final data = await _api.callApi(
+        requestTag: 'get_packing_history',
+        vcon:
+            _baseVcon(filter)
+              ..['page'] = 1
+              ..['per_page'] = 1,
+        requireAuth: true,
+      );
+      final content = data['content'] as Map<String, dynamic>? ?? {};
+      final pag = content['pagination'];
+      if (pag is! Map) return 0;
+      return int.tryParse(pag['total_records']?.toString() ?? '') ?? 0;
+    } catch (e) {
+      return _isNoRecordsError(e) ? 0 : null;
+    }
+  }
+
+  /// The active filter's total is already known from the list response; the
+  /// other two are fetched with 1-row queries in parallel.
+  Future<void> _refreshCounts({
+    required String activeFilter,
+    required int activeTotal,
+  }) async {
+    final requestId = ++_countsRequestId;
+
+    if (mounted) {
+      setState(() {
+        switch (activeFilter) {
+          case 'unpacked':
+            _counts = _counts.copyWith(unpacked: activeTotal);
+            break;
+          case 'packed':
+            _counts = _counts.copyWith(packed: activeTotal);
+            break;
+          default:
+            _counts = _counts.copyWith(total: activeTotal);
+        }
+      });
+    }
+
+    final others = ['all', 'unpacked', 'packed']..remove(activeFilter);
+    final results = await Future.wait(others.map(_countFor));
+
+    // A newer refresh (or a disposed screen) supersedes this one.
+    if (!mounted || requestId != _countsRequestId) return;
+
+    setState(() {
+      var next = _counts;
+      for (var i = 0; i < others.length; i++) {
+        final v = results[i];
+        if (v == null) continue;
+        switch (others[i]) {
+          case 'unpacked':
+            next = next.copyWith(unpacked: v);
+            break;
+          case 'packed':
+            next = next.copyWith(packed: v);
+            break;
+          default:
+            next = next.copyWith(total: v);
+        }
+      }
+      _counts = next;
+    });
   }
 
   // ── Search debounce ─────────────────────────────────────────────────────────
@@ -740,14 +873,6 @@ class _PackingScreenState extends State<PackingScreen>
     );
   }
 
-  // ── Details dialog ──────────────────────────────────────────────────────────
-  void _viewDetails(PackingEntry entry) {
-    showDialog(
-      context: context,
-      builder: (_) => _DetailsDialog(entry: entry, onViewImage: _viewImage),
-    );
-  }
-
   // ─────────────────────────────────────────────────────────────────────────────
   // BUILD
   // ─────────────────────────────────────────────────────────────────────────────
@@ -755,13 +880,22 @@ class _PackingScreenState extends State<PackingScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: _buildAppBar(),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          _buildProductsTab(),
-          const StageOrdersTab(stageName: 'Packed'),
-        ],
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildAppBar(),
+            Expanded(
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  _buildProductsTab(),
+                  const StageOrdersTab(stageName: 'Packed'),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -776,6 +910,7 @@ class _PackingScreenState extends State<PackingScreen>
           selectedSlotId: _selectedSlotId,
           slotsLoading: _slotsLoading,
           packedFilter: _packedFilter,
+          counts: _counts,
           searchCtrl: _searchCtrl,
           onPickDate: _pickDate,
           onPrevDate: _prevDate,
@@ -801,124 +936,134 @@ class _PackingScreenState extends State<PackingScreen>
     );
   }
 
-  AppBar _buildAppBar() {
+  // ── Header: back arrow → gradient icon tile → title → actions, with the
+  // tab bar underneath. Same layout as PreOrdersListScreen's shared AppBar.
+  Widget _buildAppBar() {
     final hasPrev = _pagination.hasPrev;
     final hasNext = _pagination.hasNext;
     final totalPages = _pagination.totalPages;
     final onProductsTab = _tabController.index == 0;
 
-    return AppBar(
-      backgroundColor: _kWhite,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      leading: IconButton(
-        icon: const Icon(Icons.arrow_back_rounded, color: _kInk),
-        onPressed: () => Navigator.pop(context),
-      ),
-      title: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          decoration: const BoxDecoration(
+            color: _kWhite,
+            border: Border(bottom: BorderSide(color: _kBorder)),
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                icon: const Icon(
+                  Icons.arrow_back_rounded,
+                  color: _kInk,
+                  size: 24,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  Navigator.pop(context);
+                },
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
               ),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.inventory_2_rounded,
-              size: 18,
-              color: _kWhite,
-            ),
-          ),
-          const SizedBox(width: 10),
-          const Text(
-            'Packing',
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: _kInk,
-              letterSpacing: -0.3,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        if (onProductsTab && _isRefresh)
-          const Padding(
-            padding: EdgeInsets.only(right: 8),
-            child: Center(
-              child: SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: _kPrimary,
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [_kPrimary, _kPrimaryDeep],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.inventory_2_rounded,
+                  size: 18,
+                  color: _kWhite,
                 ),
               ),
-            ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Packing',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: _kInk,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ),
+              if (onProductsTab && _isRefresh)
+                const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _kPrimary,
+                    ),
+                  ),
+                ),
+              if (onProductsTab && totalPages > 1) ...[
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32),
+                  icon: Icon(
+                    Icons.chevron_left_rounded,
+                    size: 26,
+                    color: hasPrev ? _kPrimary : _kSubtextLight,
+                  ),
+                  onPressed: hasPrev && !_loading ? _prevPage : null,
+                ),
+                Text(
+                  '${_pagination.currentPage}/$totalPages',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _kInk,
+                  ),
+                ),
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32),
+                  icon: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 26,
+                    color: hasNext ? _kPrimary : _kSubtextLight,
+                  ),
+                  onPressed: hasNext && !_loading ? _nextPage : null,
+                ),
+              ],
+            ],
           ),
-        if (onProductsTab && totalPages > 1) ...[
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32),
-            icon: Icon(
-              Icons.chevron_left_rounded,
-              size: 30,
-              color: hasPrev ? _kPrimary : _kSubtext,
-            ),
-            onPressed: hasPrev && !_loading ? _prevPage : null,
-          ),
-          Text(
-            '${_pagination.currentPage}/$totalPages',
-            style: const TextStyle(
+        ),
+        Container(
+          color: _kWhite,
+          child: TabBar(
+            controller: _tabController,
+            labelColor: _kPrimary,
+            unselectedLabelColor: _kSubtext,
+            indicatorColor: _kPrimary,
+            indicatorWeight: 2.5,
+            labelStyle: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: _kInk,
             ),
+            unselectedLabelStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+            tabs: const [Tab(text: 'Products'), Tab(text: 'Orders')],
           ),
-          IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32),
-            icon: Icon(
-              Icons.chevron_right_rounded,
-              size: 30,
-              color: hasNext ? _kPrimary : _kSubtext,
-            ),
-            onPressed: hasNext && !_loading ? _nextPage : null,
-          ),
-          const SizedBox(width: 4),
-        ],
-      ],
-      bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(45),
-        child: Column(
-          children: [
-            Container(
-              color: _kWhite,
-              child: TabBar(
-                controller: _tabController,
-                labelColor: _kPrimary,
-                unselectedLabelColor: _kSubtext,
-                indicatorColor: _kPrimary,
-                indicatorWeight: 3,
-                labelStyle: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-                unselectedLabelStyle: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-                tabs: const [Tab(text: 'Products'), Tab(text: 'Orders')],
-              ),
-            ),
-            Container(height: 1, color: _kBorder),
-          ],
         ),
-      ),
+      ],
     );
   }
 
@@ -941,7 +1086,6 @@ class _PackingScreenState extends State<PackingScreen>
           (_, i) => _OrderCard(
             key: ValueKey('order_${_groups[i].guoruId}'),
             group: _groups[i],
-            onDetails: _viewDetails,
             onViewImage: _viewImage,
             api: _api,
             employeeId: _employeeId,
@@ -950,7 +1094,6 @@ class _PackingScreenState extends State<PackingScreen>
           ),
     );
   }
-
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -963,6 +1106,7 @@ class _FilterBar extends StatelessWidget {
   final String selectedSlotId;
   final bool slotsLoading;
   final String packedFilter;
+  final _PackingCounts counts;
   final TextEditingController searchCtrl;
   final VoidCallback onPickDate;
   final VoidCallback onPrevDate;
@@ -977,6 +1121,7 @@ class _FilterBar extends StatelessWidget {
     required this.selectedSlotId,
     required this.slotsLoading,
     required this.packedFilter,
+    required this.counts,
     required this.searchCtrl,
     required this.onPickDate,
     required this.onPrevDate,
@@ -1252,35 +1397,41 @@ class _FilterBar extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          // Row 3: Packed filter — equal-width rectangle cards filling the row
+          // Row 3: Summary cards (Total / Unpacked / Packed) — equal-width chips
+          // with live counts, same look as the Payment Approval status chips.
           Row(
             children: [
               Expanded(
-                child: _FilterChip(
-                  label: 'All',
-                  value: 'all',
-                  selected: packedFilter == 'all',
-                  onTap: onFilterChange,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _StatusFilterChip(
+                    label: 'Total',
+                    selected: packedFilter == 'all',
+                    color: _kPrimary,
+                    count: counts.total,
+                    onTap: () => _selectStatus('all'),
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
               Expanded(
-                child: _FilterChip(
-                  label: 'Unpacked',
-                  value: 'unpacked',
-                  selected: packedFilter == 'unpacked',
-                  onTap: onFilterChange,
-                  color: _kWarning,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _StatusFilterChip(
+                    label: 'Unpacked',
+                    selected: packedFilter == 'unpacked',
+                    color: _kWarning,
+                    count: counts.unpacked,
+                    onTap: () => _selectStatus('unpacked'),
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
               Expanded(
-                child: _FilterChip(
+                child: _StatusFilterChip(
                   label: 'Packed',
-                  value: 'packed',
                   selected: packedFilter == 'packed',
-                  onTap: onFilterChange,
                   color: _kSuccess,
+                  count: counts.packed,
+                  onTap: () => _selectStatus('packed'),
                 ),
               ),
             ],
@@ -1289,50 +1440,97 @@ class _FilterBar extends StatelessWidget {
       ),
     );
   }
+
+  void _selectStatus(String value) {
+    if (value == packedFilter) return;
+    HapticFeedback.selectionClick();
+    onFilterChange(value);
+  }
 }
 
-class _FilterChip extends StatelessWidget {
+/// Summary card — mirrors Payment Approval's `_StatusFilterChip`.
+class _StatusFilterChip extends StatelessWidget {
   final String label;
-  final String value;
   final bool selected;
-  final ValueChanged<String> onTap;
   final Color color;
+  final int count;
+  final VoidCallback onTap;
 
-  const _FilterChip({
+  const _StatusFilterChip({
     required this.label,
-    required this.value,
     required this.selected,
+    required this.color,
+    required this.count,
     required this.onTap,
-    this.color = _kPrimary,
   });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: () => onTap(value),
+      onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? color.withOpacity(0.12) : _kBg,
+          color: selected ? color.withOpacity(0.10) : _kBg,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected ? color : _kBorder,
-            width: selected ? 1.5 : 1,
+            width: selected ? 1.4 : 1,
           ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: selected ? color : _kSubtext,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? color : _kInk,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _StatusCountBadge(count, color: color, dim: !selected),
+          ],
         ),
       ),
     );
   }
+}
+
+class _StatusCountBadge extends StatelessWidget {
+  final int count;
+  final Color color;
+  final bool dim;
+  const _StatusCountBadge(
+    this.count, {
+    this.color = _kPrimary,
+    this.dim = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: dim ? _kSubtextLight.withOpacity(0.5) : color,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Text(
+      '$count',
+      style: const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: _kWhite,
+      ),
+    ),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1344,7 +1542,6 @@ class _FilterChip extends StatelessWidget {
 
 class _OrderCard extends StatelessWidget {
   final PackingOrderGroup group;
-  final ValueChanged<PackingEntry> onDetails;
   final ValueChanged<PackingEntry> onViewImage;
   final ApiService api;
   final String employeeId;
@@ -1354,7 +1551,6 @@ class _OrderCard extends StatelessWidget {
   const _OrderCard({
     super.key,
     required this.group,
-    required this.onDetails,
     required this.onViewImage,
     required this.api,
     required this.employeeId,
@@ -1385,64 +1581,80 @@ class _OrderCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Order header (tap → full order detail, read-only) ──────────────
-          GestureDetector(
-            onTap: () => openOrderDetailReadOnly(context, group.guoruId),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: _kBg,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(17),
+          // ── Order header ──────────────────────────────────────────────────
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: _kBg,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(17),
+              ),
+              border: Border(bottom: BorderSide(color: _kBorder)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        group.userName,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: _kInk,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      // user id  •  guoru id  (same as Payment Approval)
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text:
+                                  group.userId.length > 5
+                                      ? group.userId.substring(5)
+                                      : group.userId,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: _kSubtext,
+                              ),
+                            ),
+                            if (group.displayGuoruId.isNotEmpty) ...[
+                              const TextSpan(
+                                text: '  •  ',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: _kSubtextLight,
+                                ),
+                              ),
+                              TextSpan(
+                                text: group.displayGuoruId,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: _kSubtext,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
-                border: Border(bottom: BorderSide(color: _kBorder)),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          group.userName,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                            color: _kInk,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          group.userId.length > 5
-                              ? group.userId.substring(5)
-                              : group.userId,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: _kSubtext,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  _Badge(
-                    label:
-                        '${group.itemsCount} item${group.itemsCount == 1 ? '' : 's'}',
-                    color: _kInfo,
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: _kSubtext,
-                  ),
-                ],
-              ),
+                const SizedBox(width: 8),
+                _Badge(
+                  label:
+                      '${group.itemsCount} item${group.itemsCount == 1 ? '' : 's'}',
+                  color: _kInfo,
+                ),
+              ],
             ),
           ),
 
@@ -1452,7 +1664,6 @@ class _OrderCard extends StatelessWidget {
             _PackingItemTile(
               key: ValueKey('item_${group.items[i].changeLogId}'),
               entry: group.items[i],
-              onDetails: onDetails,
               onViewImage: onViewImage,
               api: api,
               employeeId: employeeId,
@@ -1466,9 +1677,23 @@ class _OrderCard extends StatelessWidget {
   }
 }
 
+/// A packing photo that has already been through the image proxy
+/// (ImageProcessor: resized, badge stamped) and is waiting in memory for Save
+/// to send it to PackingImageUpload.php.
+class _ProcessedPhoto {
+  final Uint8List bytes;
+  final String fileName;
+  const _ProcessedPhoto(this.bytes, this.fileName);
+}
+
+Uint8List _asUint8List(List<int> b) =>
+    b is Uint8List ? b : Uint8List.fromList(b);
+
+// Last successful GPS fix — fallback when a fresh fix is slow or fails.
+String _packingLastLocation = 'N/A';
+
 class _PackingItemTile extends StatefulWidget {
   final PackingEntry entry;
-  final ValueChanged<PackingEntry> onDetails;
   final ValueChanged<PackingEntry> onViewImage;
   // callbacks needed by the unpacked inline section
   final ApiService api;
@@ -1479,7 +1704,6 @@ class _PackingItemTile extends StatefulWidget {
   const _PackingItemTile({
     super.key,
     required this.entry,
-    required this.onDetails,
     required this.onViewImage,
     required this.api,
     required this.employeeId,
@@ -1505,13 +1729,16 @@ class _PackingItemTileState extends State<_PackingItemTile> {
 
   final _picker = ImagePicker();
 
+  // Result of the image-proxy resize, kept in memory until Save uploads it.
+  _ProcessedPhoto? _processed;
+  bool _processing = false; // true while the resize is running
+  Future<void>? _processingFuture;
+
   @override
   void initState() {
     super.initState();
     final e = widget.entry;
-    _qtyCtrl = TextEditingController(
-      text: e.displayRequestedQty.toStringAsFixed(3),
-    );
+    _qtyCtrl = TextEditingController(text: _fmtQty(e.displayRequestedQty));
   }
 
   @override
@@ -1532,13 +1759,32 @@ class _PackingItemTileState extends State<_PackingItemTile> {
   // ── Image pick ──────────────────────────────────────────────────────────────
   // Pick at full quality — ImageProcessor.smartProcess() handles
   // resize (>1080px), JPEG conversion, badge stamping, and quality (70).
+  // The resize starts right away in the background; the upload to
+  // PackingImageUpload.php only happens when Save is tapped.
   Future<void> _pickImage(ImageSource source) async {
+    // Start GPS now, while the camera / gallery is open, so the location is
+    // ready by the time the photo comes back.
+    final locationFuture = _fetchLocation();
     try {
-      final picked = await _picker.pickImage(source: source);
+      // Ask the native picker to downscale + re-encode the photo as a clean
+      // JPEG at pick time. Raw camera files (Ultra HDR / motion-photo / MPF
+      // extras, truncated trailers) can make the pure-Dart `image` decoder in
+      // ImageProcessor throw "RangeError (length): Invalid value: Not in
+      // inclusive range 0..N: N+1". Re-encoding natively sanitises the file;
+      // ImageProcessor still stamps the badge and applies its own quality-70
+      // pass afterwards. (maxWidth/maxHeight keep aspect ratio.)
+      final picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 1080,
+        maxHeight: 1080,
+        imageQuality: 90,
+      );
       if (picked == null) return;
       setState(() {
         _pickedXFile = picked;
         _imageError = null;
+        _processed = null;
+        _processing = true; // spinner on the thumbnail = "resizing"
         if (kIsWeb) {
           // On web, XFile.path is an object URL — use Image.network
           _webImageUrl = picked.path;
@@ -1548,9 +1794,54 @@ class _PackingItemTileState extends State<_PackingItemTile> {
           _webImageUrl = null;
         }
       });
+      // Not awaited: runs in the background; Save waits for it if needed.
+      _processingFuture = _processPickedImage(picked, locationFuture);
     } catch (e) {
       setState(() => _imageError = 'Failed to pick image');
     }
+  }
+
+  // GPS fix with a time limit. Never throws: on timeout or failure it falls
+  // back to the last known location (or 'N/A').
+  Future<String> _fetchLocation() async {
+    try {
+      final loc = await ImageProcessor.getCurrentLocation().timeout(
+        const Duration(seconds: 6),
+        onTimeout: () => _packingLastLocation,
+      );
+      _packingLastLocation = loc;
+      return loc;
+    } catch (_) {
+      return _packingLastLocation;
+    }
+  }
+
+  // Resizes the freshly-picked photo and keeps the result in memory. Ignored
+  // if the user picked a different photo while this was running. If it fails,
+  // Save simply processes the photo then.
+  Future<void> _processPickedImage(
+    XFile picked,
+    Future<String> locationFuture,
+  ) async {
+    _ProcessedPhoto? processed;
+    try {
+      final location = await locationFuture;
+      processed = await _processImage(
+        picked,
+        location: location,
+        timestamp: ImageProcessor.formatTimestamp(DateTime.now()),
+      );
+    } catch (e) {
+      debugPrint(
+        '[Packing] Resize failed at pick-time, will retry on Save: $e',
+      );
+    }
+    final result = processed;
+    if (!mounted || !identical(_pickedXFile, picked)) return;
+    setState(() {
+      _processed = result;
+      _processing = false;
+    });
   }
 
   void _showImageSource() {
@@ -1623,35 +1914,28 @@ class _PackingItemTileState extends State<_PackingItemTile> {
     return true;
   }
 
-  // ── Image upload via ImageProcessor (mirrors StockEntryScreen._uploadImage) ─
-  // • Fetches GPS location
+  // ── Image processing via ImageProcessor (mirrors StockEntryScreen) ──────────
+  // Runs at PICK time and does NOT upload anything:
   // • Calls smartProcess: resize if >1080px, white bg, staff badge, JPEG q70
-  // • Uploads processed bytes to PackingImageUpload.php
   // • Accepts XFile so it works on both mobile (File) and web (bytes)
-  // In _PackingItemTileState - Replace the entire _uploadImage method
-
-  Future<String> _uploadImage(XFile xfile) async {
+  // Returns the processed bytes + suggested file name, which are held in
+  // memory until Save sends them to PackingImageUpload.php.
+  Future<_ProcessedPhoto> _processImage(
+    XFile xfile, {
+    required String location,
+    required String timestamp,
+  }) async {
     final entry = widget.entry;
 
     debugPrint(
-      '[Packing] Starting upload for changeLogId=${entry.changeLogId}',
+      '[Packing] Processing image for changeLogId=${entry.changeLogId}',
     );
     debugPrint('[Packing] kIsWeb=$kIsWeb  path=${xfile.path}');
-
-    // ✅ Add GPS timeout (prevents waiting 5-10 seconds)
-    final location = await ImageProcessor.getCurrentLocation().timeout(
-      Duration(seconds: 3),
-      onTimeout: () => 'N/A',
-    );
-
-    final timestamp = ImageProcessor.formatTimestamp(DateTime.now());
-
     debugPrint('[Packing] GPS: $location');
 
-    // ✅ Use smartProcess for mobile (exactly like StockEntryScreen)
-    // ✅ Use smartProcessBytes only for web
+    // ✅ smartProcess(File) on mobile (fast, like StockEntryScreen)
+    // ✅ smartProcessBytes only on web
     if (kIsWeb) {
-      // Web: read bytes and process
       final rawBytes = await xfile.readAsBytes();
       debugPrint('[Packing] Raw bytes: ${rawBytes.length ~/ 1024} KB');
 
@@ -1671,13 +1955,11 @@ class _PackingItemTileState extends State<_PackingItemTile> {
         '[ImageProcessor/Packing] actions=${result.actions} '
         '${result.originalSize ~/ 1024}KB → ${result.outputSize ~/ 1024}KB',
       );
-
-      return await widget.api.uploadPackingImage(
-        result.bytes,
+      return _ProcessedPhoto(
+        _asUint8List(result.bytes),
         result.suggestedFileName,
       );
     } else {
-      // ✅ MOBILE: Use File directly (FAST - exactly like StockEntryScreen)
       final file = File(xfile.path);
 
       final result = await ImageProcessor.smartProcess(
@@ -1698,12 +1980,34 @@ class _PackingItemTileState extends State<_PackingItemTile> {
       debugPrint(
         '[ImageProcessor/Packing] suggestedFileName=${result.suggestedFileName}',
       );
-
-      return await widget.api.uploadPackingImage(
-        result.bytes,
+      return _ProcessedPhoto(
+        _asUint8List(result.bytes),
         result.suggestedFileName,
       );
     }
+  }
+
+  // Runs on Save: uploads the already-resized copy to PackingImageUpload.php.
+  // If the pick-time resize is still running it waits for it; only if that
+  // resize failed does it process the photo now.
+  Future<String> _uploadImage(XFile xfile) async {
+    final pending = _processingFuture;
+    if (pending != null) await pending;
+
+    var processed = identical(_pickedXFile, xfile) ? _processed : null;
+    if (processed == null) {
+      final location = await _fetchLocation();
+      processed = await _processImage(
+        xfile,
+        location: location,
+        timestamp: ImageProcessor.formatTimestamp(DateTime.now()),
+      );
+    }
+
+    return await widget.api.uploadPackingImage(
+      processed.bytes,
+      processed.fileName,
+    );
   }
 
   Future<void> _save() async {
@@ -1720,6 +2024,11 @@ class _PackingItemTileState extends State<_PackingItemTile> {
     try {
       final entry = widget.entry;
 
+      // If the resize started at pick-time is still running, wait for it
+      // (status stays on "Processing image…"), then upload.
+      final pending = _processingFuture;
+      if (pending != null) await pending;
+
       setState(() => _statusMsg = 'Uploading image…');
       final uploaded = await _uploadImage(_pickedXFile!);
 
@@ -1735,6 +2044,15 @@ class _PackingItemTileState extends State<_PackingItemTile> {
 
       final displayQty = double.parse(_qtyCtrl.text.trim());
       final storedQty = displayQty / entry.qsQty;
+
+      // 'hyviun' | 'velon' — picks the brand of the "Order Packed" email.
+      // A failure here must never block packing, so fall back to '' (server -> hyviun).
+      var businessType = '';
+      try {
+        final profile = await widget.api.getEmployeeProfile();
+        businessType = (profile['current_business_type'] ?? '').toString();
+      } catch (_) {}
+
       await widget.api.callApi(
         requestTag: 'update_packing_qty',
         vcon: {
@@ -1742,6 +2060,7 @@ class _PackingItemTileState extends State<_PackingItemTile> {
           'packed_qty': storedQty.toStringAsFixed(6),
           'packed_staff_id': widget.employeeId,
           'packed_staff_name': widget.employeeName,
+          'business_type': businessType,
         },
         requireAuth: true,
       );
@@ -1772,129 +2091,174 @@ class _PackingItemTileState extends State<_PackingItemTile> {
     final isPacked = entry.packed;
     final hasImage = entry.packedImageName.isNotEmpty;
 
-    return GestureDetector(
-      onTap: () => widget.onDetails(entry),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ── LEFT: image panel (fixed height, no IntrinsicHeight) ──────
-            GestureDetector(
-              onTap: () {
-                if (isPacked && hasImage) {
-                  widget.onViewImage(entry);
-                } else if (!isPacked && !_isPastDate) {
-                  _showImageSource();
-                }
-              },
-              child: ClipRRect(
-                borderRadius: const BorderRadius.only(
-                  bottomLeft: Radius.circular(17),
-                ),
-                child: SizedBox(
-                  width: 110,
-                  height: 160,
-                  child:
-                      isPacked && hasImage
-                          ? _PackingImage(
-                            imageName: entry.packedImageName,
-                            width: 110,
-                            height: 160,
-                            fit: BoxFit.cover,
-                          )
-                          : !isPacked &&
-                              (_imageFile != null || _webImageUrl != null)
-                          ? (kIsWeb
-                              ? Image.network(
-                                _webImageUrl!,
-                                width: 110,
-                                height: 160,
-                                fit: BoxFit.cover,
-                              )
-                              : Image.file(
-                                _imageFile!,
-                                width: 110,
-                                height: 160,
-                                fit: BoxFit.cover,
-                              ))
-                          : Container(
-                            color: _kBg,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  isPacked
-                                      ? Icons.image_not_supported_outlined
-                                      : Icons.add_a_photo_outlined,
-                                  size: 28,
-                                  color:
-                                      _imageError != null
-                                          ? _kDanger
-                                          : _kSubtext,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  isPacked ? 'No Image' : 'Tap to add',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── LEFT: image panel (fixed height, no IntrinsicHeight) ──────
+          GestureDetector(
+            onTap: () {
+              if (isPacked && hasImage) {
+                widget.onViewImage(entry);
+              } else if (!isPacked && !_isPastDate) {
+                _showImageSource();
+              }
+            },
+            child: ClipRRect(
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(17),
+              ),
+              child: Stack(
+                children: [
+                  SizedBox(
+                    width: 110,
+                    height: 160,
+                    child:
+                        isPacked && hasImage
+                            ? _PackingImage(
+                              imageName: entry.packedImageName,
+                              width: 110,
+                              height: 160,
+                              fit: BoxFit.cover,
+                            )
+                            : !isPacked &&
+                                (_imageFile != null || _webImageUrl != null)
+                            ? (kIsWeb
+                                ? Image.network(
+                                  _webImageUrl!,
+                                  width: 110,
+                                  height: 160,
+                                  fit: BoxFit.cover,
+                                )
+                                : Image.file(
+                                  _imageFile!,
+                                  width: 110,
+                                  height: 160,
+                                  fit: BoxFit.cover,
+                                ))
+                            : Container(
+                              color: _kBg,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    isPacked
+                                        ? Icons.image_not_supported_outlined
+                                        : Icons.add_a_photo_outlined,
+                                    size: 28,
                                     color:
                                         _imageError != null
                                             ? _kDanger
                                             : _kSubtext,
                                   ),
-                                  textAlign: TextAlign.center,
-                                ),
-                              ],
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    isPacked ? 'No Image' : 'Tap to add',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color:
+                                          _imageError != null
+                                              ? _kDanger
+                                              : _kSubtext,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
+                            ),
+                  ),
+                  // Resizing spinner — shown while the photo goes through
+                  // the image proxy right after it is picked.
+                  if (_processing && !isPacked)
+                    Positioned.fill(
+                      child: Container(
+                        color: Colors.black38,
+                        child: const Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: _kWhite,
                             ),
                           ),
-                ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
+          ),
 
-            // divider line
-            Container(width: 1, color: _kBorder),
+          // divider line
+          Container(width: 1, color: _kBorder),
 
-            // ── RIGHT: info + actions ──────────────────────────────────
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Product name
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            entry.productName,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: _kInk,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+          // ── RIGHT: info + actions ──────────────────────────────────
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Product name
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          entry.productName,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: _kInk,
                           ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: 6),
-                        Icon(
-                          isPacked
-                              ? Icons.check_circle_rounded
-                              : Icons.schedule_rounded,
-                          size: 18,
-                          color: isPacked ? _kSuccess : _kWarning,
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        isPacked
+                            ? Icons.check_circle_rounded
+                            : Icons.schedule_rounded,
+                        size: 18,
+                        color: isPacked ? _kSuccess : _kWarning,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  // Req qty
+                  Row(
+                    children: [
+                      const Text(
+                        'Reqstd qty: ',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: _kSubtext,
+                          fontWeight: FontWeight.w500,
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    // Req qty
+                      ),
+                      Text(
+                        _qtyLabel(entry.displayRequestedQty, entry.qsUnit),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: _kInk,
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 6),
+
+                  // ── PACKED: read-only packed qty ───────────────────
+                  if (isPacked) ...[
                     Row(
                       children: [
                         const Text(
-                          'Reqstd qty: ',
+                          'Packed qty: ',
                           style: TextStyle(
                             fontSize: 13,
                             color: _kSubtext,
@@ -1902,237 +2266,211 @@ class _PackingItemTileState extends State<_PackingItemTile> {
                           ),
                         ),
                         Text(
-                          '${entry.displayRequestedQty.toStringAsFixed(3)} ${entry.qsUnit}',
+                          _qtyLabel(entry.displayPackedQty, entry.qsUnit),
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
-                            color: _kInk,
+                            color: _kSuccess,
                           ),
                         ),
                       ],
                     ),
-
-                    const SizedBox(height: 6),
-
-                    // ── PACKED: read-only packed qty ───────────────────
-                    if (isPacked) ...[
+                    const SizedBox(height: 8),
+                    if (entry.packedStaffName.isNotEmpty)
                       Row(
                         children: [
-                          const Text(
-                            'Packed qty: ',
-                            style: TextStyle(
-                              fontSize: 13,
+                          const Icon(
+                            Icons.person_outline_rounded,
+                            size: 13,
+                            color: _kPrimary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            entry.packedStaffName,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: _kInk,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (entry.updatedAt.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.access_time_rounded,
+                            size: 13,
+                            color: _kSubtext,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            entry.updatedAt,
+                            style: const TextStyle(
+                              fontSize: 12,
                               color: _kSubtext,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
+                        ],
+                      ),
+                    ],
+                  ]
+                  // ── PAST DATE ──────────────────────────────────────
+                  else if (_isPastDate)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _kSubtext.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.event_busy_rounded,
+                            size: 12,
+                            color: _kSubtext,
+                          ),
+                          SizedBox(width: 4),
                           Text(
-                            '${entry.displayPackedQty.toStringAsFixed(3)} ${entry.qsUnit}',
-                            style: const TextStyle(
-                              fontSize: 13,
+                            'Past Date',
+                            style: TextStyle(
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: _kSuccess,
+                              color: _kSubtext,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      if (entry.packedStaffName.isNotEmpty)
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.person_outline_rounded,
-                              size: 13,
-                              color: _kPrimary,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              entry.packedStaffName,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: _kInk,
+                    )
+                  // ── UNPACKED: qty input + save ─────────────────────
+                  else ...[
+                    TextField(
+                      controller: _qtyCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                          RegExp(r'^\d*\.?\d*'),
+                        ),
+                      ],
+                      onChanged: (_) => setState(() => _qtyError = null),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _kInk,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Packed qty',
+                        hintStyle: const TextStyle(
+                          fontSize: 11,
+                          color: _kSubtext,
+                        ),
+                        filled: true,
+                        fillColor: _kPrimarySoft,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 10,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: _kBorder),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: _qtyError != null ? _kDanger : _kPrimary,
+                            width: 1.5,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(
+                            color: _kPrimary,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_qtyError != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        _qtyError!,
+                        style: const TextStyle(fontSize: 9, color: _kDanger),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 36,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _kPrimary,
+                          foregroundColor: _kWhite,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          elevation: 0,
+                          padding: EdgeInsets.zero,
+                        ),
+                        onPressed: _saving ? null : _save,
+                        child:
+                            _saving
+                                ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    color: _kWhite,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                                : const Text(
+                                  'Save',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                      ),
+                    ),
+                    if (_statusMsg != null) ...[
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          Icon(
+                            _statusIsError
+                                ? Icons.error_outline_rounded
+                                : Icons.check_circle_outline_rounded,
+                            size: 11,
+                            color: _statusIsError ? _kDanger : _kSuccess,
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              _statusMsg!,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: _statusIsError ? _kDanger : _kSuccess,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                          ],
-                        ),
-                      if (entry.updatedAt.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.access_time_rounded,
-                              size: 13,
-                              color: _kSubtext,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              entry.updatedAt,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: _kSubtext,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ]
-                    // ── PAST DATE ──────────────────────────────────────
-                    else if (_isPastDate)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _kSubtext.withOpacity(0.08),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.event_busy_rounded,
-                              size: 12,
-                              color: _kSubtext,
-                            ),
-                            SizedBox(width: 4),
-                            Text(
-                              'Past Date',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: _kSubtext,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    // ── UNPACKED: qty input + save ─────────────────────
-                    else ...[
-                      TextField(
-                        controller: _qtyCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                            RegExp(r'^\d*\.?\d*'),
                           ),
                         ],
-                        onChanged: (_) => setState(() => _qtyError = null),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: _kInk,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Packed qty',
-                          hintStyle: const TextStyle(
-                            fontSize: 11,
-                            color: _kSubtext,
-                          ),
-                          filled: true,
-                          fillColor: const Color(0xFFEFF6FF),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 10,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: const BorderSide(color: _kBorder),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(
-                              color: _qtyError != null ? _kDanger : _kPrimary,
-                              width: 1.5,
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: const BorderSide(
-                              color: _kPrimary,
-                              width: 2,
-                            ),
-                          ),
-                        ),
                       ),
-                      if (_qtyError != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          _qtyError!,
-                          style: const TextStyle(fontSize: 9, color: _kDanger),
-                        ),
-                      ],
-                      const SizedBox(height: 6),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 36,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _kPrimary,
-                            foregroundColor: _kWhite,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            elevation: 0,
-                            padding: EdgeInsets.zero,
-                          ),
-                          onPressed: _saving ? null : _save,
-                          child:
-                              _saving
-                                  ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      color: _kWhite,
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                  : const Text(
-                                    'Save',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                        ),
-                      ),
-                      if (_statusMsg != null) ...[
-                        const SizedBox(height: 5),
-                        Row(
-                          children: [
-                            Icon(
-                              _statusIsError
-                                  ? Icons.error_outline_rounded
-                                  : Icons.check_circle_outline_rounded,
-                              size: 11,
-                              color: _statusIsError ? _kDanger : _kSuccess,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                _statusMsg!,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: _statusIsError ? _kDanger : _kSuccess,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
                     ],
                   ],
-                ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -2173,146 +2511,6 @@ class _SourceBtn extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// DETAILS DIALOG
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _DetailsDialog extends StatelessWidget {
-  final PackingEntry entry;
-  final ValueChanged<PackingEntry> onViewImage;
-
-  const _DetailsDialog({required this.entry, required this.onViewImage});
-
-  @override
-  Widget build(BuildContext context) {
-    final isPacked = entry.packed;
-    final hasImage = entry.packedImageName.isNotEmpty;
-
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Packing Details · #${entry.changeLogId}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: _kInk,
-                      ),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => Navigator.pop(context),
-                    child: const Icon(Icons.close_rounded, color: _kSubtext),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              _StatusBadge(packed: isPacked),
-              const Divider(height: 20),
-
-              _DetailRow('Category', entry.productCategoryName),
-              _DetailRow('Product', entry.productName),
-              _DetailRow('Customer', entry.userName),
-              if (entry.mobileNumber.isNotEmpty)
-                _DetailRow('Mobile', entry.mobileNumber),
-              _DetailRow(
-                'Reqstd qty',
-                '${entry.displayRequestedQty.toStringAsFixed(3)} ${entry.qsUnit}',
-              ),
-              _DetailRow('Date', entry.modifyDate),
-              _DetailRow(
-                'Session',
-                entry.deliverySlot.isNotEmpty
-                    ? '${entry.deliverySlot} (${entry.modifyNoon})'
-                    : (entry.modifyNoon == 'AM'
-                        ? 'Morning (AM)'
-                        : 'Evening (PM)'),
-              ),
-              if (entry.clusterName.isNotEmpty)
-                _DetailRow('Cluster', entry.clusterName),
-              if (entry.teamName.isNotEmpty) _DetailRow('Team', entry.teamName),
-              if (entry.orderSource.isNotEmpty)
-                _DetailRow('Order Source', entry.orderSource),
-              if (entry.paymentStatus.isNotEmpty)
-                _DetailRow('Payment', entry.paymentStatus),
-              _DetailRow('Status', entry.status),
-              _DetailRow('Type', entry.type),
-
-              if (isPacked) ...[
-                const Divider(height: 20),
-                const Text(
-                  'Packing Info',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: _kInk,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _DetailRow(
-                  'Packed qty',
-                  '${entry.displayPackedQty.toStringAsFixed(3)} ${entry.qsUnit}',
-                ),
-                if (entry.packedStaffName.isNotEmpty)
-                  _DetailRow('Packed By', entry.packedStaffName),
-                _DetailRow('Updated At', entry.updatedAt),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DetailRow extends StatelessWidget {
-  final String label;
-  final String value;
-  const _DetailRow(this.label, this.value);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 100,
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 12,
-                color: _kSubtext,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 12,
-                color: _kInk,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

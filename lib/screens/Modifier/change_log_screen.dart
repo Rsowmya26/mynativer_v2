@@ -18,6 +18,8 @@ const Color _kSubtext = Color(0xFF7A849A);
 const Color _kPrimary = Color(0xFF2563EB);
 const Color _kPrimaryLight = Color(0xFF60A5FA);
 const Color _kPrimaryDark = Color(0xFF1D4ED8);
+const Color _kPrimaryDeep = Color(0xFF6C4EFF);
+const Color _kSubtextLight = Color(0xFFB0B8C8);
 const Color _kSuccess = Color(0xFF10B981);
 const Color _kDanger = Color(0xFFEF4444);
 const Color _kWarning = Color(0xFFF59E0B);
@@ -132,6 +134,8 @@ class ChangeLogHistoryItem {
   final String type;
   final String productCategoryId;
   final String qsProductId;
+  final String slotId;
+  final String slotName;
 
   ChangeLogHistoryItem({
     required this.changeLogId,
@@ -147,6 +151,8 @@ class ChangeLogHistoryItem {
     required this.productCategoryId,
     required this.userName,
     required this.qsProductId,
+    this.slotId = '',
+    this.slotName = '',
   });
 
   factory ChangeLogHistoryItem.fromJson(Map<String, dynamic> json) {
@@ -164,6 +170,8 @@ class ChangeLogHistoryItem {
       type: json['type']?.toString() ?? '',
       productCategoryId: json['product_category_id']?.toString() ?? '',
       qsProductId: json['qs_product_id']?.toString() ?? '',
+      slotId: json['slot_id']?.toString() ?? '',
+      slotName: json['slot_name']?.toString() ?? '',
     );
   }
 }
@@ -243,6 +251,29 @@ class ProductListData {
   }
 }
 
+class SlotOption {
+  final String slotId;
+  final String slotName;
+  final String startTimeFormatted;
+  final String endTimeFormatted;
+
+  const SlotOption({
+    required this.slotId,
+    required this.slotName,
+    this.startTimeFormatted = '',
+    this.endTimeFormatted = '',
+  });
+
+  String get timeRange => '$startTimeFormatted – $endTimeFormatted';
+
+  factory SlotOption.fromJson(Map<String, dynamic> json) => SlotOption(
+    slotId: json['slot_id']?.toString() ?? '',
+    slotName: json['slot_name']?.toString() ?? '',
+    startTimeFormatted: json['start_time_formatted']?.toString() ?? '',
+    endTimeFormatted: json['end_time_formatted']?.toString() ?? '',
+  );
+}
+
 class UnitsListData {
   final String unitId;
   final String unitName;
@@ -317,10 +348,21 @@ class ChangeLogApiService {
     }
   }
 
+  // ── API: Get Slots (filter dropdown) ──
+  Future<List<SlotOption>> getSlots() async {
+    try {
+      final list = await _api.getSlots();
+      return list.map((e) => SlotOption.fromJson(e)).toList();
+    } catch (e) {
+      print('Error fetching slots: $e');
+      return [];
+    }
+  }
+
   // ── API: Get Change Log History (paginated) ──
   Future<Map<String, dynamic>> getChangeLogHistory(
-    String date,
-    String noon, {
+    String date, {
+    String? slotId,
     int page = 1,
     int limit = 10,
     String search = '',
@@ -328,10 +370,10 @@ class ChangeLogApiService {
     try {
       final vcon = <String, dynamic>{
         'change_log_date': date,
-        'change_log_noon': noon,
         'page': page,
         'limit': limit,
       };
+      if (slotId != null && slotId.isNotEmpty) vcon['slot_id'] = slotId;
       if (search.isNotEmpty) vcon['search'] = search;
       final data = await _api.callApi(
         requestTag: 'get_change_log_history',
@@ -496,11 +538,14 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
   bool _refreshing = false;
   String? _error;
 
-  // Date & Noon
+  // Date & Slot
   DateTime _selectedDateTime = DateTime.now();
   String _selectedDate = '';
   String _selectedDBDate = '';
-  String _selectedNoon = '';
+
+  List<SlotOption> _slots = [];
+  SlotOption? _selectedSlot;
+  bool _loadingSlots = false;
 
   // Pagination
   int _currentPage = 1;
@@ -531,12 +576,13 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
 
   Future<void> _initialize() async {
     await _apiService.initEmployee();
-    _setDefaultDateAndNoon();
+    _setDefaultDate();
+    await _loadSlots();
     await _loadUserList();
     await _loadChangeLogs();
   }
 
-  void _setDefaultDateAndNoon() {
+  void _setDefaultDate() {
     final now = DateTime.now();
     final sdf = DateFormat('dd/MM/yyyy');
     final dbsdf = DateFormat('yyyy-MM-dd');
@@ -545,8 +591,23 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
       _selectedDateTime = now;
       _selectedDate = sdf.format(now);
       _selectedDBDate = dbsdf.format(now);
-      _selectedNoon = now.hour < 12 ? 'AM' : 'PM';
     });
+  }
+
+  Future<void> _loadSlots() async {
+    setState(() => _loadingSlots = true);
+    try {
+      final slots = await _apiService.getSlots();
+      if (!mounted) return;
+      setState(() {
+        _slots = slots;
+        _loadingSlots = false;
+      });
+    } catch (e) {
+      print('Error loading slots: $e');
+      if (!mounted) return;
+      setState(() => _loadingSlots = false);
+    }
   }
 
   Future<void> _loadUserList() async {
@@ -571,7 +632,7 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
     try {
       final result = await _apiService.getChangeLogHistory(
         _selectedDBDate,
-        _selectedNoon,
+        slotId: _selectedSlot?.slotId,
         page: _currentPage,
         limit: _perPage,
         search: _searchQuery,
@@ -652,10 +713,14 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
     _loadChangeLogs(resetPage: true);
   }
 
-  void _setNoon(String noon) {
-    setState(() => _selectedNoon = noon);
+  void _onSlotChanged(SlotOption? slot) {
+    HapticFeedback.selectionClick();
+    setState(() => _selectedSlot = slot);
     _loadChangeLogs(resetPage: true);
   }
+
+  String get _selectedSlotLabel =>
+      _selectedSlot == null ? 'All Slots' : _selectedSlot!.slotName;
 
   void _showChooseCustomerDialog() {
     showModalBottomSheet(
@@ -686,83 +751,118 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _kBg,
-      appBar: _buildAppBar(),
-      body: Column(
-        children: [_buildFilterBar(), Expanded(child: _buildBody())],
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _buildAppBar(),
+            _buildFilterBar(),
+            Expanded(child: _buildBody()),
+          ],
+        ),
       ),
     );
   }
 
-  AppBar _buildAppBar() {
-    return AppBar(
-      backgroundColor: _kWhite,
-      elevation: 0,
-      scrolledUnderElevation: 1,
-      shadowColor: _kBorder,
-      surfaceTintColor: Colors.transparent,
-      leading: IconButton(
-        icon: const Icon(Icons.arrow_back_rounded, color: _kInk),
-        onPressed: () => Navigator.pop(context),
+  // ── Header: back arrow → gradient icon tile → title → actions
+  // (same layout as the Packing screen header) ──────────────────────────────
+  Widget _buildAppBar() {
+    final hasPrev = _currentPage > 1;
+    final hasNext = _currentPage < _totalPages;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: const BoxDecoration(
+        color: _kWhite,
+        border: Border(bottom: BorderSide(color: _kBorder)),
       ),
-      title: const Text(
-        'Change Log',
-        style: TextStyle(
-          fontSize: 17,
-          fontWeight: FontWeight.w800,
-          color: _kInk,
-          letterSpacing: -0.3,
-        ),
-      ),
-      actions: [
-        if (_totalPages > 1) ...[
+      child: Row(
+        children: [
           IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: _kInk, size: 24),
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              Navigator.pop(context);
+            },
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32),
-            icon: Icon(
-              Icons.chevron_left_rounded,
-              size: 30,
-              color: _currentPage > 1 ? _kPrimary : _kSubtext,
-            ),
-            onPressed:
-                _currentPage > 1 && !_loading
-                    ? () {
-                      setState(() => _currentPage--);
-                      _loadChangeLogs();
-                    }
-                    : null,
+            constraints: const BoxConstraints(),
           ),
-          Text(
-            '$_currentPage/$_totalPages',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: _kInk,
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [_kPrimary, _kPrimaryDeep],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(Icons.history_rounded, size: 18, color: _kWhite),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Change Log',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: _kInk,
+                letterSpacing: -0.3,
+              ),
             ),
           ),
+          if (_totalPages > 1) ...[
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32),
+              icon: Icon(
+                Icons.chevron_left_rounded,
+                size: 26,
+                color: hasPrev ? _kPrimary : _kSubtextLight,
+              ),
+              onPressed:
+                  hasPrev && !_loading
+                      ? () {
+                        setState(() => _currentPage--);
+                        _loadChangeLogs();
+                      }
+                      : null,
+            ),
+            Text(
+              '$_currentPage/$_totalPages',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: _kInk,
+              ),
+            ),
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32),
+              icon: Icon(
+                Icons.chevron_right_rounded,
+                size: 26,
+                color: hasNext ? _kPrimary : _kSubtextLight,
+              ),
+              onPressed:
+                  hasNext && !_loading
+                      ? () {
+                        setState(() => _currentPage++);
+                        _loadChangeLogs();
+                      }
+                      : null,
+            ),
+          ],
           IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32),
-            icon: Icon(
-              Icons.chevron_right_rounded,
-              size: 30,
-              color: _currentPage < _totalPages ? _kPrimary : _kSubtext,
-            ),
-            onPressed:
-                _currentPage < _totalPages && !_loading
-                    ? () {
-                      setState(() => _currentPage++);
-                      _loadChangeLogs();
-                    }
-                    : null,
+            icon: const Icon(Icons.add_rounded, color: _kPrimary),
+            onPressed: _showChooseCustomerDialog,
+            tooltip: 'Add Change Log',
           ),
-          const SizedBox(width: 4),
         ],
-        IconButton(
-          icon: const Icon(Icons.add_rounded, color: _kPrimary),
-          onPressed: _showChooseCustomerDialog,
-          tooltip: 'Add Change Log',
-        ),
-      ],
+      ),
     );
   }
 
@@ -871,47 +971,103 @@ class _ChangeLogScreenState extends State<ChangeLogScreen>
                 ),
               ),
               const SizedBox(width: 8),
-              // AM / PM inline toggle (matches PackingScreen exactly)
-              Container(
-                decoration: BoxDecoration(
-                  border: Border.all(color: _kBorder),
-                  borderRadius: BorderRadius.circular(10),
-                  color: _kBg,
-                ),
-                child: Row(
-                  children:
-                      ['AM', 'PM']
-                          .map(
-                            (s) => GestureDetector(
-                              onTap: () => _setNoon(s),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 160),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 9,
-                                ),
-                                decoration: BoxDecoration(
-                                  color:
-                                      _selectedNoon == s
-                                          ? _kPrimary
-                                          : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: Text(
-                                  s,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color:
-                                        _selectedNoon == s
-                                            ? _kWhite
-                                            : _kSubtext,
-                                  ),
-                                ),
+              // Slot filter dropdown (replaces the old AM/PM toggle)
+              Expanded(
+                child: SizedBox(
+                  height: 40,
+                  child: PopupMenuButton<SlotOption?>(
+                    enabled: !_loadingSlots,
+                    onSelected: _onSlotChanged,
+                    offset: const Offset(0, 40),
+                    color: _kWhite,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      side: const BorderSide(color: _kBorder),
+                    ),
+                    itemBuilder: (ctx) {
+                      return [
+                        PopupMenuItem<SlotOption?>(
+                          value: null,
+                          child: Text(
+                            'All Slots',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight:
+                                  _selectedSlot == null
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                              color: _selectedSlot == null ? _kPrimary : _kInk,
+                            ),
+                          ),
+                        ),
+                        for (final s in _slots)
+                          PopupMenuItem<SlotOption?>(
+                            value: s,
+                            child: Text(
+                              s.slotName,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight:
+                                    _selectedSlot?.slotId == s.slotId
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                color:
+                                    _selectedSlot?.slotId == s.slotId
+                                        ? _kPrimary
+                                        : _kInk,
                               ),
                             ),
-                          )
-                          .toList(),
+                          ),
+                      ];
+                    },
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: _kBg,
+                        border: Border.all(color: _kBorder),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _loadingSlots
+                              ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 1.5,
+                                  color: _kPrimary,
+                                ),
+                              )
+                              : const Icon(
+                                Icons.schedule_rounded,
+                                size: 14,
+                                color: _kPrimary,
+                              ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _selectedSlotLabel,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _kInk,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.expand_more_rounded,
+                            size: 16,
+                            color: _kSubtext,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1555,6 +1711,7 @@ class _ChangeLogCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
+                  flex: 4,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1575,22 +1732,49 @@ class _ChangeLogCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Text(
-                      'Qty',
-                      style: TextStyle(fontSize: 10, color: _kSubtext),
-                    ),
-                    Text(
-                      log.requestedQty,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: _kPrimary,
+                // Slot (centered)
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Slot',
+                        style: TextStyle(fontSize: 10, color: _kSubtext),
                       ),
-                    ),
-                  ],
+                      Text(
+                        log.slotName.isNotEmpty ? log.slotName : '-',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: log.slotName.isNotEmpty ? _kInk : _kSubtext,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'Qty',
+                        style: TextStyle(fontSize: 10, color: _kSubtext),
+                      ),
+                      Text(
+                        log.requestedQty,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: _kPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -2566,6 +2750,23 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
     return true;
   }
 
+  /// Maps a subscription's `noon` value ("AM"/"PM") to the corresponding
+  /// slot_id / slot_name pair.
+  ///   AM -> SLT_0001, Early Morning
+  ///   PM -> SLT_0005, Evening
+  /// Returns null if noon is empty/unrecognized so callers can skip sending
+  /// slot fields rather than sending bad data.
+  Map<String, String>? _slotForNoon(String noon) {
+    switch (noon.trim().toUpperCase()) {
+      case 'AM':
+        return {'slot_id': 'SLT_0001', 'slot_name': 'Early Morning'};
+      case 'PM':
+        return {'slot_id': 'SLT_0005', 'slot_name': 'Evening'};
+      default:
+        return null;
+    }
+  }
+
   Future<void> _submitChangeLog() async {
     if (!_validateFields()) return;
 
@@ -2578,6 +2779,14 @@ class _UpdateChangeLogDialogState extends State<_UpdateChangeLogDialog> {
       final vcon = <String, dynamic>{
         'subscription_id': widget.subscription.subscriptionId,
       };
+
+      // Derive slot_id / slot_name from the subscription's noon value.
+      final noonSlot = _slotForNoon(widget.subscription.noon);
+      if (noonSlot != null) {
+        vcon['slot_id'] = noonSlot['slot_id'];
+        vcon['slot_name'] = noonSlot['slot_name'];
+      }
+
       switch (_selectedAction) {
         case 'Start Milk':
           vcon['status'] = 'Start';
@@ -3507,7 +3716,10 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
   String _selectedUnitName = '';
   String _selectedQSQty = '';
   String _selectedStatus = 'Start';
-  String _selectedNoon = '';
+
+  List<SlotOption> _slots = [];
+  SlotOption? _selectedSlot;
+  bool _loadingSlots = false;
 
   final TextEditingController _qtyController = TextEditingController();
   final TextEditingController _quarterController = TextEditingController(
@@ -3554,15 +3766,29 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
     await _loadCategories();
     await _loadProducts();
     await _loadSubscriptions();
+    await _loadSlots();
     _setDefaultDates();
-    _setDefaultNoon();
   }
 
-  void _setDefaultNoon() {
-    final now = DateTime.now();
-    setState(() {
-      _selectedNoon = now.hour < 12 ? 'AM' : 'PM';
-    });
+  Future<void> _loadSlots() async {
+    setState(() => _loadingSlots = true);
+    try {
+      final slots = await widget.apiService.getSlots();
+      if (!mounted) return;
+      setState(() {
+        _slots = slots;
+        _loadingSlots = false;
+        // Default to the first available slot, same spirit as the old
+        // "current time of day" default for AM/PM.
+        if (_selectedSlot == null && _slots.isNotEmpty) {
+          _selectedSlot = _slots.first;
+        }
+      });
+    } catch (e) {
+      print('Error loading slots: $e');
+      if (!mounted) return;
+      setState(() => _loadingSlots = false);
+    }
   }
 
   void _setDefaultDates() {
@@ -3788,7 +4014,7 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
     );
   }
 
-  void _showNoonDialog() {
+  void _showSlotDialog() {
     showDialog(
       context: context,
       builder:
@@ -3808,7 +4034,7 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Select Noon',
+                    'Select Slot',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -3816,27 +4042,36 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  _choiceTile(
-                    label: 'AM',
-                    icon: Icons.light_mode_rounded,
-                    color: _kPrimary,
-                    isSelected: _selectedNoon == 'AM',
-                    onTap: () {
-                      setState(() => _selectedNoon = 'AM');
-                      Navigator.pop(dialogCtx);
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  _choiceTile(
-                    label: 'PM',
-                    icon: Icons.dark_mode_rounded,
-                    color: _kPrimary,
-                    isSelected: _selectedNoon == 'PM',
-                    onTap: () {
-                      setState(() => _selectedNoon = 'PM');
-                      Navigator.pop(dialogCtx);
-                    },
-                  ),
+                  if (_loadingSlots)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: CircularProgressIndicator(color: _kPrimary),
+                      ),
+                    )
+                  else if (_slots.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'No slots available',
+                        style: TextStyle(fontSize: 13, color: _kSubtext),
+                      ),
+                    )
+                  else
+                    ...List.generate(_slots.length * 2 - 1, (i) {
+                      if (i.isOdd) return const SizedBox(height: 8);
+                      final s = _slots[i ~/ 2];
+                      return _choiceTile(
+                        label: s.slotName,
+                        icon: Icons.schedule_rounded,
+                        color: _kPrimary,
+                        isSelected: _selectedSlot?.slotId == s.slotId,
+                        onTap: () {
+                          setState(() => _selectedSlot = s);
+                          Navigator.pop(dialogCtx);
+                        },
+                      );
+                    }),
                 ],
               ),
             ),
@@ -3844,7 +4079,7 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
     );
   }
 
-  // ── Shared choice tile used by Status & Noon pickers ──────────────────────
+  // ── Shared choice tile used by Status & Slot pickers ──────────────────────
   Widget _choiceTile({
     required String label,
     required IconData icon,
@@ -3991,6 +4226,13 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
       return;
     }
 
+    if (_selectedSlot == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Please select a slot')));
+      return;
+    }
+
     if (_qtyController.text.trim().isEmpty &&
         !(_showPackets && !_isSampleProduct)) {
       ScaffoldMessenger.of(
@@ -4033,7 +4275,8 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
         'start_date': _fromDateApi,
         'end_date': _toDateApi,
         'type': _isSampleProduct ? 'Sample' : '',
-        'modify_noon': _selectedNoon,
+        'slot_id': _selectedSlot?.slotId ?? '',
+        'slot_name': _selectedSlot?.slotName ?? '',
         'status': _selectedStatus,
         'added_staff_id': '',
         'added_staff_name': '',
@@ -4193,7 +4436,7 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
                             const SizedBox(height: 16),
 
                             const Text(
-                              'STATUS & SESSION',
+                              'STATUS & SLOT',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -4204,7 +4447,7 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
                             const SizedBox(height: 6),
                             _buildStatusSelector(),
                             const SizedBox(height: 8),
-                            _buildNoonSelector(),
+                            _buildSlotSelector(),
                             const SizedBox(height: 16),
 
                             const Text(
@@ -4541,17 +4784,49 @@ class _AddNonSubsChangeLogScreenState extends State<AddNonSubsChangeLogScreen> {
     );
   }
 
-  Widget _buildNoonSelector() {
-    return _buildBadgeToggle(
-      label: 'Session',
-      options: const ['AM', 'PM'],
-      selected: _selectedNoon,
-      activeColors: const {'AM': _kPrimary, 'PM': _kPrimary},
-      icons: const {
-        'AM': Icons.light_mode_rounded,
-        'PM': Icons.dark_mode_rounded,
-      },
-      onTap: (v) => setState(() => _selectedNoon = v),
+  Widget _buildSlotSelector() {
+    return GestureDetector(
+      onTap: _loadingSlots ? null : _showSlotDialog,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: _kBg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: _kBorder),
+        ),
+        child: Row(
+          children: [
+            _loadingSlots
+                ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: _kPrimary,
+                  ),
+                )
+                : const Icon(
+                  Icons.schedule_rounded,
+                  size: 15,
+                  color: _kPrimary,
+                ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _selectedSlot?.slotName ?? 'Select Slot *',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: _selectedSlot != null ? _kInk : _kSubtext,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const Icon(Icons.expand_more_rounded, size: 18, color: _kSubtext),
+          ],
+        ),
+      ),
     );
   }
 

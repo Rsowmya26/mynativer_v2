@@ -1,13 +1,17 @@
 // lib/screens/departments/crm_department_screen.dart
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import '../../services/api_service.dart';
 import '../../config/department_config.dart';
 import '../customers_screen.dart';
 import '../notification_dashboard_screen.dart';
+import '../OfferSmartReach/OfferSmartReachScreen.dart';
 import '../Collection/collection_admin_screen.dart';
 import '../CrmList/price_list_screen.dart';
-import '../OfferSmartReach/OfferSmartReachScreen.dart';
+import '../package/razorpay_package_link_screen.dart';
+import '../package/razorpay_payment_history_screen.dart';
 
-class CrmDepartmentScreen extends StatelessWidget {
+class CrmDepartmentScreen extends StatefulWidget {
   final List<String> activeModules;
   final bool loading;
 
@@ -16,6 +20,18 @@ class CrmDepartmentScreen extends StatelessWidget {
     required this.activeModules,
     this.loading = false,
   });
+
+  @override
+  State<CrmDepartmentScreen> createState() => _CrmDepartmentScreenState();
+}
+
+class _CrmDepartmentScreenState extends State<CrmDepartmentScreen> {
+  static const Color _primary = Color(0xFF2563EB);
+  static const Color _success = Color(0xFF10B981);
+  static const Color _danger = Color(0xFFEF4444);
+
+  final _api = ApiService();
+  bool _refreshing = false;
 
   static Widget _buildPage(BuildContext context, String pageId) {
     switch (pageId) {
@@ -29,20 +45,111 @@ class CrmDepartmentScreen extends StatelessWidget {
         return const CollectionAdminScreen(isCrmMode: true);
       case 'price_list':
         return const PriceListScreen();
+      case 'razorpay_payment_link':
+        return const RazorpayPackageLinkScreen();
+      case 'razorpay_payment_history':
+        return const RazorpayPaymentHistoryScreen();
       default:
         return const SizedBox.shrink();
     }
   }
 
+  // ─── Refresh CRM data ───────────────────────────────────────────────────
+  // 1) save_team_stat1          { date: <today> }
+  // 2) update_crm_user_details  {}
+  // Run one after another; each reports its own result.
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final errors = <String>[];
+    String? detailsInfo;
+
+    // Step 1 – team stats
+    try {
+      final data = await _api.callApi(
+        requestTag: 'save_team_stat1',
+        vcon: {'date': today},
+      );
+      final c = data['content'];
+      if (c == null || c['error'] == true) {
+        errors.add('Team stats: ${c?['message'] ?? 'failed'}');
+      }
+    } catch (e) {
+      errors.add('Team stats: $e');
+    }
+
+    // Step 2 – CRM user details
+    try {
+      final data = await _api.callApi(
+        requestTag: 'update_crm_user_details',
+        vcon: {},
+      );
+      final c = data['content'];
+      if (c == null || c['error'] == true) {
+        errors.add('CRM details: ${c?['message'] ?? 'failed'}');
+      } else {
+        final n = c['records_processed'];
+        detailsInfo = n != null ? '$n users' : null;
+      }
+    } catch (e) {
+      errors.add('CRM details: $e');
+    }
+
+    if (!mounted) return;
+    setState(() => _refreshing = false);
+
+    final ok = errors.isEmpty;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ok
+                ? 'CRM refreshed${detailsInfo != null ? ' · $detailsInfo updated' : ''}'
+                : errors.join('\n'),
+          ),
+          backgroundColor: ok ? _success : _danger,
+          behavior: SnackBarBehavior.floating,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dept = DepartmentConfig.all.firstWhere((d) => d.id == 'crm');
-    final visiblePages = dept.visiblePages(activeModules);
+    final visiblePages = dept.visiblePages(widget.activeModules);
 
     return _DeptScreenShell(
       dept: dept,
-      loading: loading,
+      loading: widget.loading,
       visiblePages: visiblePages,
+      actions: [
+        IconButton(
+          tooltip: 'Refresh CRM data',
+          icon:
+              _refreshing
+                  ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _primary,
+                    ),
+                  )
+                  : const Icon(
+                    Icons.refresh_rounded,
+                    size: 22,
+                    color: _primary,
+                  ),
+          onPressed: _refreshing ? null : _refresh,
+        ),
+        const SizedBox(width: 4),
+      ],
       onPageTap: (pageId) {
         Navigator.push(
           context,
@@ -61,6 +168,7 @@ class _DeptScreenShell extends StatelessWidget {
   final bool loading;
   final List<DeptPageConfig> visiblePages;
   final void Function(String pageId) onPageTap;
+  final List<Widget>? actions;
 
   static const Color _white = Color(0xFFFFFFFF);
   static const Color _ink = Color(0xFF111318);
@@ -73,6 +181,7 @@ class _DeptScreenShell extends StatelessWidget {
     required this.loading,
     required this.visiblePages,
     required this.onPageTap,
+    this.actions,
   });
 
   @override
@@ -114,6 +223,7 @@ class _DeptScreenShell extends StatelessWidget {
             ),
           ],
         ),
+        actions: actions,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
           child: Container(height: 1, color: _border),

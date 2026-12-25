@@ -13,6 +13,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../services/api_service.dart';
 import 'AddProductScreen.dart';
+import 'png_upload_guard.dart';
+import 'product_icon_slots.dart';
 
 // ─── Design tokens ──────────────────────────────────────────────────────────────
 const Color _aBg = Color(0xFFF5F6FA);
@@ -146,6 +148,8 @@ class _AddProductComponentState extends State<AddProductComponent>
   late final TextEditingController _descriptionCtrl;
   late final TextEditingController _qtyCtrl;
   late final TextEditingController _qsQtyCtrl;
+  late final TextEditingController _minPriceCtrl;
+  late final TextEditingController _maxPriceCtrl;
 
   // Price controllers
   late final TextEditingController _marketPriceCtrl;
@@ -162,7 +166,10 @@ class _AddProductComponentState extends State<AddProductComponent>
   String? _areaId;
   String? _areaName;
   String _type = 'Regular';
-  bool _preorder = false;
+  // 0 = none, 1 = stock dependent listing, 2 = stock independent listing
+  int _preorder = 0;
+  bool _isInternalListing = true; // ticked by default
+  bool _isAppListing = false;
   String _priceUpdateType = 'spu';
 
   // SPU fields
@@ -186,8 +193,18 @@ class _AddProductComponentState extends State<AddProductComponent>
   String? _formError;
 
   // ── Icon ──────────────────────────────────────────────────────────────
-  Uint8List? _iconBytes;
-  String? _iconFileName;
+  // Up to 4 icons: index 0 = Icon 1 (PID.png), 1 = Icon 2 (PID_2.png) ...
+  // Saved icon file names of the product being edited (`product_image`).
+  // null = unknown (add mode / API did not send it).
+  List<String>? _imageFiles;
+  // Original file name of each picked icon (sent as-is; the backend decides
+  // the icon number, so no PID_2 / PID_3 naming is done in the app).
+  final List<String> _iconNames = List<String>.filled(kMaxProductIcons, '');
+  final List<Uint8List?> _iconSlots = List<Uint8List?>.filled(
+    kMaxProductIcons,
+    null,
+  );
+  bool get _hasPickedIcon => _iconSlots.any((b) => b != null);
   String? _editingProductId;
 
   // ── Computed getters ──────────────────────────────────────────────────
@@ -205,6 +222,8 @@ class _AddProductComponentState extends State<AddProductComponent>
     _descriptionCtrl = TextEditingController();
     _qtyCtrl = TextEditingController();
     _qsQtyCtrl = TextEditingController();
+    _minPriceCtrl = TextEditingController();
+    _maxPriceCtrl = TextEditingController();
 
     _marketPriceCtrl = TextEditingController(text: _marketPrice);
     _pmnPriceCtrl = TextEditingController(text: _pmnPrice);
@@ -266,6 +285,7 @@ class _AddProductComponentState extends State<AddProductComponent>
     _isEditing = true;
     _editingOriginal = p;
     _editingProductId = p.id;
+    _imageFiles = p.imageFiles == null ? null : List<String>.of(p.imageFiles!);
 
     _nameCtrl.text = p.name;
     _displayNameCtrl.text = p.displayName;
@@ -285,6 +305,10 @@ class _AddProductComponentState extends State<AddProductComponent>
     _areaName = p.area;
     _type = p.type.isNotEmpty ? p.type : 'Regular';
     _preorder = p.preorder;
+    _isInternalListing = p.isInternalListing;
+    _isAppListing = p.isAppListing;
+    _minPriceCtrl.text = p.minPrice != null ? _trimNum(p.minPrice!) : '';
+    _maxPriceCtrl.text = p.maxPrice != null ? _trimNum(p.maxPrice!) : '';
 
     if (p.spuPrice != null) {
       _priceUpdateType = 'spu';
@@ -336,6 +360,8 @@ class _AddProductComponentState extends State<AddProductComponent>
     _descriptionCtrl.dispose();
     _qtyCtrl.dispose();
     _qsQtyCtrl.dispose();
+    _minPriceCtrl.dispose();
+    _maxPriceCtrl.dispose();
     _marketPriceCtrl.dispose();
     _pmnPriceCtrl.dispose();
     _nativerPriceCtrl.dispose();
@@ -445,13 +471,17 @@ class _AddProductComponentState extends State<AddProductComponent>
     if ((_unitId ?? '') != o.unitId) return true;
     if ((_areaId ?? '') != o.areaId) return true;
     if (_preorder != o.preorder) return true;
+    if (_isInternalListing != o.isInternalListing) return true;
+    if (_isAppListing != o.isAppListing) return true;
+    if (_numChanged(_minPriceCtrl.text, o.minPrice ?? 0)) return true;
+    if (_numChanged(_maxPriceCtrl.text, o.maxPrice ?? 0)) return true;
     return false;
   }
 
   bool _priceFieldsChanged() {
     final o = _editingOriginal;
     if (o == null) return true;
-    if (_type != o.type) return true;
+    if (_isAppListing && _type != o.type) return true;
 
     final originalType =
         o.spuPrice != null ? 'spu' : (o.offerPrice != null ? 'offer' : 'No');
@@ -488,40 +518,62 @@ class _AddProductComponentState extends State<AddProductComponent>
   }
 
   // ─── Icon Picker ──────────────────────────────────────────────────────
-  Future<void> _pickIcon() async {
+  Future<void> _pickIcon(int slot) async {
     final picker = ImagePicker();
-    final XFile? file = await picker.pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 90,
-    );
+    final XFile? file = await picker.pickImage(source: ImageSource.gallery);
     if (file == null) return;
     final bytes = await file.readAsBytes();
     if (!mounted) return;
-    setState(() {
-      _iconBytes = bytes;
-      _iconFileName = file.name.isNotEmpty ? file.name : 'icon.jpg';
-    });
-  }
-
-  void _clearPickedIcon() {
-    setState(() {
-      _iconBytes = null;
-      _iconFileName = null;
-    });
-  }
-
-  Future<bool> _safeUploadIcon(String productId) async {
-    if (_iconBytes == null) return true;
-    try {
-      await _api.uploadProductIcon(
-        productId,
-        _iconBytes!,
-        _iconFileName ?? 'icon.jpg',
-      );
-      return true;
-    } catch (_) {
-      return false;
+    final err = validatePngUpload(fileName: file.name, bytes: bytes);
+    if (err != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(err), behavior: SnackBarBehavior.floating),
+        );
+      return;
     }
+    setState(() {
+      _iconSlots[slot - 1] = bytes;
+      _iconNames[slot - 1] = file.name;
+    });
+  }
+
+  void _clearPickedIcon(int slot) {
+    setState(() {
+      _iconSlots[slot - 1] = null;
+      _iconNames[slot - 1] = '';
+    });
+  }
+
+  // Uploads every chosen icon: PID.png, PID_2.png, PID_3.png, PID_4.png
+  Future<bool> _safeUploadIcon(String productId) async {
+    if (!_hasPickedIcon) return true;
+    bool allOk = true;
+    for (int i = 0; i < _iconSlots.length; i++) {
+      final bytes = _iconSlots[i];
+      if (bytes == null) continue;
+      final slot = i + 1;
+      try {
+        await _api.uploadProductIcon(
+          productId, // plain product id only (no _2 / _3)
+          bytes,
+          _iconNames[i], // original picked file name; backend handles the number
+          // slot already has an icon -> send its current name from the list
+          productImageName: existingIconName(_imageFiles, productId, slot),
+        );
+        markProductIconsChanged(); // new URL + clear cached image
+        final updated = withUploadedIcon(_imageFiles, productId, slot);
+        if (mounted) {
+          setState(() => _imageFiles = updated);
+        } else {
+          _imageFiles = updated;
+        }
+      } catch (_) {
+        allOk = false;
+      }
+    }
+    return allOk;
   }
 
   DateTime? _combineDateTime(String date, String time) {
@@ -602,7 +654,8 @@ class _AddProductComponentState extends State<AddProductComponent>
       // Build price params
       final priceParams = <String, dynamic>{
         'source_type': _priceUpdateType,
-        'type': _type,
+        // Type (Regular / Live / Nativer) is only sent for App listed prices.
+        if (_isAppListing && _priceUpdateType != 'No') 'type': _type,
       };
 
       if (_priceUpdateType == 'spu') {
@@ -641,7 +694,16 @@ class _AddProductComponentState extends State<AddProductComponent>
         'qs_product_name': widget.qsProductName,
         'qs_unit': widget.qsUnit,
         'qs_qty': qsQty.toStringAsFixed(3),
-        'preorder': _preorder ? 1 : 0,
+        'preorder': _preorder, // 0 none, 1 stock dependent, 2 stock independent
+        if (_minPriceCtrl.text.trim().isNotEmpty ||
+            _maxPriceCtrl.text.trim().isNotEmpty)
+          'price_range': {
+            'min_price': double.tryParse(_minPriceCtrl.text.trim()) ?? 0,
+            'max_price': double.tryParse(_maxPriceCtrl.text.trim()) ?? 0,
+          },
+        'is_internal_listing':
+            _priceUpdateType == 'No' ? false : _isInternalListing,
+        'is_app_listing': _priceUpdateType == 'No' ? false : _isAppListing,
       };
 
       final Map<String, dynamic> params;
@@ -670,12 +732,12 @@ class _AddProductComponentState extends State<AddProductComponent>
         final futures = <Future>[
           _api.callApi(requestTag: 'update_product_with_price', vcon: params),
         ];
-        if (_iconBytes != null) {
+        if (_hasPickedIcon) {
           futures.add(_safeUploadIcon(_editingProductId!));
         }
         final results = await Future.wait(futures);
         final data = results[0] as Map<String, dynamic>;
-        if (_iconBytes != null) iconUploadOk = results[1] as bool;
+        if (_hasPickedIcon) iconUploadOk = results[1] as bool;
 
         if (data['content'] != null && data['content']['error'] != true) {
           _showSuccess('Product updated successfully!', iconUploadOk);
@@ -694,7 +756,7 @@ class _AddProductComponentState extends State<AddProductComponent>
         );
 
         if (data['content'] != null && data['content']['error'] != true) {
-          if (_iconBytes != null) {
+          if (_hasPickedIcon) {
             final newProductId =
                 data['content']?['product']?['product_id']?.toString();
             if (newProductId != null && newProductId.isNotEmpty) {
@@ -1480,12 +1542,83 @@ class _AddProductComponentState extends State<AddProductComponent>
               ),
             ),
             _fDiv(),
-            _toggleCard(
-              icon: Icons.timer_outlined,
-              title: 'Pre-order',
+            _listingTypeCard(
+              icon: Icons.inventory_2_outlined,
+              title: 'Listing Type',
               value: _preorder,
+              options: const {
+                1: 'Stock dependent listing',
+                2: 'Stock independent listing',
+              },
               onChanged: (v) => setState(() => _preorder = v),
             ),
+            _fDiv(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _sField(
+                    ctrl: _minPriceCtrl,
+                    label: 'Min Price',
+                    icon: Icons.currency_rupee_rounded,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+                    ],
+                    validator: _validatePriceRange,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: _sField(
+                    ctrl: _maxPriceCtrl,
+                    label: 'Max Price',
+                    icon: Icons.currency_rupee_rounded,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+                    ],
+                    validator: _validatePriceRange,
+                  ),
+                ),
+              ],
+            ),
+            // "No Price" → nothing to list, so listing options are hidden.
+            if (_priceUpdateType != 'No') ...[
+              _fDiv(),
+              _checkboxCard(
+                icon: Icons.business_center_outlined,
+                title: 'Internal Listing',
+                value: _isInternalListing,
+                onChanged: (v) => setState(() => _isInternalListing = v),
+              ),
+              _fDiv(),
+              _checkboxCard(
+                icon: Icons.phone_android_rounded,
+                title: 'App Listing',
+                value: _isAppListing,
+                onChanged: (v) => setState(() => _isAppListing = v),
+              ),
+              // Type only matters when the product is listed on the App.
+              if (_isAppListing) ...[
+                _fDiv(),
+                _radioGroupLabel('Type'),
+                _radioGroupCard(
+                  title: 'Type',
+                  options: const [
+                    MapEntry('Regular', 'Regular'),
+                    MapEntry('Live', 'Live'),
+                    MapEntry('Nativer', 'Nativer'),
+                  ],
+                  groupValue: _type,
+                  onChanged: (v) => setState(() => _type = v),
+                ),
+              ],
+            ],
           ],
         ),
         const SizedBox(height: 14),
@@ -1588,93 +1721,12 @@ class _AddProductComponentState extends State<AddProductComponent>
             ],
           ),
         ),
-        GestureDetector(
-          onTap: _pickIcon,
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE3E7EF), width: 1.2),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF5F6FA),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: _aBorder),
-                  ),
-                  child:
-                      _iconBytes != null
-                          ? Image.memory(_iconBytes!, fit: BoxFit.cover)
-                          : (_isEditingMode
-                              ? ProductIcon(
-                                productId: _editingProductId!,
-                                width: 64,
-                                height: 64,
-                                fit: BoxFit.cover,
-                              )
-                              : Icon(
-                                Icons.image_outlined,
-                                color: _aSub,
-                                size: 26,
-                              )),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _iconBytes != null
-                            ? 'New icon selected'
-                            : (_isEditingMode
-                                ? 'Tap to change icon'
-                                : 'Tap to add an icon'),
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: _aInk,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        _iconBytes != null
-                            ? (_isEditingMode
-                                ? 'Will be updated when you save changes'
-                                : 'Will be uploaded once the product is added')
-                            : 'PNG or JPG, square image works best',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: _aSub.withOpacity(0.85),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_iconBytes != null)
-                  IconButton(
-                    onPressed: _clearPickedIcon,
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: 18,
-                      color: _aSub,
-                    ),
-                    tooltip: 'Remove selected icon',
-                  )
-                else
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: _aSub.withOpacity(0.6),
-                  ),
-              ],
-            ),
-          ),
+        ProductIconSlotsPicker(
+          picked: _iconSlots,
+          existingProductId: _isEditingMode ? _editingProductId : null,
+          existingImages: _imageFiles,
+          onPick: _pickIcon,
+          onClear: _clearPickedIcon,
         ),
       ],
     );
@@ -1685,20 +1737,6 @@ class _AddProductComponentState extends State<AddProductComponent>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Type
-        _radioGroupLabel('Type'),
-        _radioGroupCard(
-          title: 'Type',
-          options: const [
-            MapEntry('Regular', 'Regular'),
-            MapEntry('Live', 'Live'),
-            MapEntry('Nativer', 'Nativer'),
-          ],
-          groupValue: _type,
-          onChanged: (v) => setState(() => _type = v),
-        ),
-        const SizedBox(height: 16),
-
         // Price Type
         _radioGroupLabel('Price Type'),
         _radioGroupCard(
@@ -1710,7 +1748,18 @@ class _AddProductComponentState extends State<AddProductComponent>
           ],
           groupValue: _priceUpdateType,
           colors: const {'spu': _aPrimary, 'offer': _aSuccess, 'No': _aInk},
-          onChanged: (v) => setState(() => _priceUpdateType = v),
+          onChanged:
+              (v) => setState(() {
+                final wasNoPrice = _priceUpdateType == 'No';
+                _priceUpdateType = v;
+                // No Price → no App / Internal listing.
+                if (v == 'No') {
+                  _isAppListing = false;
+                  _isInternalListing = false;
+                } else if (wasNoPrice) {
+                  _isInternalListing = true; // ticked by default again
+                }
+              }),
         ),
         const SizedBox(height: 16),
 
@@ -2078,6 +2127,133 @@ class _AddProductComponentState extends State<AddProductComponent>
       ],
     ),
   );
+
+  String _trimNum(double v) =>
+      v == v.truncateToDouble() ? v.toStringAsFixed(0) : v.toString();
+
+  /// Validates min/max price pair. Both optional, but if both are given
+  /// min must not exceed max, and if one is given the other is required.
+  String? _validatePriceRange(String? _) {
+    final minT = _minPriceCtrl.text.trim();
+    final maxT = _maxPriceCtrl.text.trim();
+    if (minT.isEmpty && maxT.isEmpty) return null;
+    final mn = double.tryParse(minT);
+    final mx = double.tryParse(maxT);
+    if (mn == null || mx == null) return 'Enter both min & max';
+    if (mn > mx) return 'Min must be ≤ max';
+    return null;
+  }
+
+  /// Radio options; tapping the selected option again clears it (value 0).
+  Widget _listingTypeCard({
+    required IconData icon,
+    required String title,
+    required int value,
+    required Map<int, String> options,
+    required void Function(int) onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3E7EF), width: 1.2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 18, color: _aSub),
+              const SizedBox(width: 10),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 14,
+                  color: _aInk,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '(optional)',
+                style: TextStyle(fontSize: 12, color: _aSub.withOpacity(0.8)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (final e in options.entries)
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => onChanged(value == e.key ? 0 : e.key),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Icon(
+                      value == e.key
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 22,
+                      color: value == e.key ? _aPrimary : _aSub,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        e.value,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: _aInk,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+
+  Widget _checkboxCard({
+    required IconData icon,
+    required String title,
+    required bool value,
+    required void Function(bool) onChanged,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 4, 10, 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3E7EF), width: 1.2),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: _aSub),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontSize: 14,
+                color: _aInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Checkbox(
+            value: value,
+            activeColor: _aPrimary,
+            onChanged: (v) => onChanged(v ?? false),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _toggleCard({
     required IconData icon,
@@ -2456,7 +2632,13 @@ class ExistingProduct {
   final String type;
   final bool isActive;
   final bool isHidden;
-  final bool preorder;
+
+  /// 0 = none, 1 = stock dependent listing, 2 = stock independent listing
+  final int preorder;
+  final double? minPrice;
+  final double? maxPrice;
+  final bool isInternalListing;
+  final bool isAppListing;
   final String description;
   final SpuPrice? spuPrice;
   final OfferPrice? offerPrice;
@@ -2464,6 +2646,9 @@ class ExistingProduct {
   final double? latestPurchasePrice;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// Saved icon file names (`product_image`); null = API did not send it.
+  final List<String>? imageFiles;
 
   ExistingProduct({
     required this.id,
@@ -2485,7 +2670,11 @@ class ExistingProduct {
     required this.type,
     required this.isActive,
     this.isHidden = false,
-    this.preorder = false,
+    this.preorder = 0,
+    this.minPrice,
+    this.maxPrice,
+    this.isInternalListing = false,
+    this.isAppListing = false,
     required this.description,
     this.spuPrice,
     this.offerPrice,
@@ -2493,6 +2682,7 @@ class ExistingProduct {
     this.latestPurchasePrice,
     this.createdAt,
     this.updatedAt,
+    this.imageFiles,
   });
 
   String get qtyLabel {
@@ -2560,8 +2750,25 @@ class ExistingProduct {
       type: j['type']?.toString() ?? '',
       isActive: b(j['active']),
       isHidden: b(j['hide']),
-      preorder: b(j['preorder']),
+      preorder:
+          int.tryParse(j['preorder']?.toString() ?? '') ??
+          (b(j['preorder']) ? 1 : 0),
+      minPrice:
+          j['price_range'] is Map
+              ? double.tryParse(
+                (j['price_range'] as Map)['min_price']?.toString() ?? '',
+              )
+              : null,
+      maxPrice:
+          j['price_range'] is Map
+              ? double.tryParse(
+                (j['price_range'] as Map)['max_price']?.toString() ?? '',
+              )
+              : null,
+      isInternalListing: b(j['is_internal_listing']),
+      isAppListing: b(j['is_app_listing']),
       description: j['description']?.toString() ?? '',
+      imageFiles: parseProductImageFiles(j['product_image']),
       spuPrice:
           spuJson is Map<String, dynamic> ? SpuPrice.fromJson(spuJson) : null,
       offerPrice:

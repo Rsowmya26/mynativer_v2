@@ -322,6 +322,11 @@ class _Product {
     );
   }
 
+  /// True when the product's displayed "Closing" stock (live closing stock)
+  /// is 0. For these products the closing-stock field defaults to "0" and the
+  /// image is optional (as long as the entered value stays 0).
+  bool get isZeroClosing => liveClosingStock == 0;
+
   bool get isUpdateDisabled {
     if (!hasTodayManualEntry) return false;
     final sixHoursAgo = DateTime.now().subtract(const Duration(hours: 6));
@@ -602,10 +607,11 @@ class _StockEntryScreenState extends State<StockEntryScreen>
       for (final p in products) {
         if (!_productStates.containsKey(p.productId)) {
           final cs = p.currentDayClosingStock;
+          // Closing stock 0 → default the text field to "0" for this product.
           final initialVal =
               (cs != null && cs != 0.0)
                   ? cs.toStringAsFixed(cs == cs.truncateToDouble() ? 0 : 2)
-                  : '';
+                  : (p.isZeroClosing ? '0' : '');
           _productStates[p.productId] = _ProductState(initialValue: initialVal);
         } else {
           // Product already has a state — sync with freshly fetched server data.
@@ -626,6 +632,10 @@ class _StockEntryScreenState extends State<StockEntryScreen>
             ps.closingStockCtrl.text = cs.toStringAsFixed(
               cs == cs.truncateToDouble() ? 0 : 2,
             );
+          } else if (p.isZeroClosing &&
+              ps.closingStockCtrl.text.trim().isEmpty) {
+            // Zero live-closing product with an empty field → default "0".
+            ps.closingStockCtrl.text = '0';
           }
         }
       }
@@ -750,8 +760,12 @@ class _StockEntryScreenState extends State<StockEntryScreen>
     }
     final isCreate = !product.hasTodayManualEntry;
 
-    // ── CREATE: image is mandatory ──────────────────────────────────────────
-    if (isCreate && ps.uploadedImageName == null) {
+    // Image is optional only when the product's current-day closing stock is 0
+    // AND the value being saved is also 0.
+    final imageOptional = product.isZeroClosing && cs == 0;
+
+    // ── CREATE: image is mandatory (unless closing stock is 0) ──────────────
+    if (isCreate && !imageOptional && ps.uploadedImageName == null) {
       setState(() {
         ps.statusMessage = 'Upload image first';
         ps.statusIsError = true;
@@ -760,7 +774,10 @@ class _StockEntryScreenState extends State<StockEntryScreen>
     }
 
     // ── UPDATE: new image is compulsory ───────────────────────────────────
-    if (!isCreate && !skipImagePrompt && !ps.hasNewImageForUpdate) {
+    if (!isCreate &&
+        !imageOptional &&
+        !skipImagePrompt &&
+        !ps.hasNewImageForUpdate) {
       setState(() {
         ps.statusMessage = 'Upload a new image to update';
         ps.statusIsError = true;
@@ -783,7 +800,7 @@ class _StockEntryScreenState extends State<StockEntryScreen>
     try {
       bool ok;
       if (isCreate) {
-        ok = await _createStockEntry(product, cs, ps.uploadedImageName!);
+        ok = await _createStockEntry(product, cs, ps.uploadedImageName ?? '');
       } else {
         ok = await _updateStockEntry(
           product.stockId ?? '',
@@ -2064,19 +2081,15 @@ class _StockEntryScreenState extends State<StockEntryScreen>
         ),
         const SizedBox(width: 4),
       ],
+      // ── View History button ──
       IconButton(
-        icon: Icon(
-          Icons.refresh_rounded,
-          color: _loadingProducts ? _kSubtext : _kPrimary,
-        ),
+        icon: const Icon(Icons.history_rounded, color: _kPrimary),
+        tooltip: 'View History',
         onPressed:
-            _loadingProducts
-                ? null
-                : () {
-                  _currentPage = 1;
-                  _loadProducts();
-                },
-        tooltip: 'Refresh',
+            () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const _StockHistoryScreen()),
+            ),
       ),
     ],
     bottom: PreferredSize(
@@ -3019,7 +3032,9 @@ class _ProductCard extends StatelessWidget {
                               ),
                               const SizedBox(height: 1),
                               Text(
-                                product.categoryName,
+                                product.unit.trim().isEmpty
+                                    ? product.categoryName
+                                    : '${product.categoryName} · ${product.unit}',
                                 style: const TextStyle(
                                   fontSize: 11.5,
                                   color: _kSubtext,
@@ -3544,7 +3559,9 @@ class _StockInfoSheet extends StatelessWidget {
                                 ),
                               ),
                               Text(
-                                product.categoryName,
+                                product.unit.trim().isEmpty
+                                    ? product.categoryName
+                                    : '${product.categoryName} · ${product.unit}',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: _kSubtext,
@@ -4629,4 +4646,346 @@ class _ShelfConfig {
 
 extension _DoubleX on double {
   double get truncate => truncateToDouble();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STOCK HISTORY SCREEN  –  table view of today's manual stock entries
+//   API: product_stock_list  { stock_type: 'manual_today', page, per_page: 50 }
+//   Columns: Product (name / tamil name) | Live Stock (Opening) | Manual Stock (Closing)
+// ─────────────────────────────────────────────────────────────────────────────
+class _HistoryRow {
+  final String productName;
+  final String tamilName;
+  final double liveOpeningStock; // live_stock.opening_stock
+  final double manualClosingStock; // manual_stock.closing_stock
+
+  _HistoryRow({
+    required this.productName,
+    required this.tamilName,
+    required this.liveOpeningStock,
+    required this.manualClosingStock,
+  });
+
+  factory _HistoryRow.fromJson(Map<String, dynamic> j) {
+    final live = (j['live_stock'] as Map?)?.cast<String, dynamic>() ?? {};
+    final manual = (j['manual_stock'] as Map?)?.cast<String, dynamic>() ?? {};
+    return _HistoryRow(
+      productName:
+          (j['display_name'] ?? j['product_name'] ?? '').toString().trim(),
+      tamilName: j['tamil_name']?.toString() ?? '',
+      liveOpeningStock: _numVal(live['opening_stock']),
+      manualClosingStock: _numVal(manual['closing_stock']),
+    );
+  }
+}
+
+class _StockHistoryScreen extends StatefulWidget {
+  const _StockHistoryScreen();
+  @override
+  State<_StockHistoryScreen> createState() => _StockHistoryScreenState();
+}
+
+class _StockHistoryScreenState extends State<_StockHistoryScreen> {
+  final _api = ApiService();
+  static const int _perPage = 50;
+
+  bool _loading = true;
+  String? _error;
+  int _page = 1;
+  int _totalPages = 1;
+  int _totalRecords = 0;
+  List<_HistoryRow> _rows = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String _fmt(double v) => v.toStringAsFixed(v == v.truncateToDouble() ? 0 : 2);
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final data = await _api.callApi(
+        requestTag: 'product_stock_list',
+        vcon: {
+          'stock_type': 'manual_today',
+          'page': _page,
+          'per_page': _perPage,
+        },
+      );
+      final content = data['content'];
+      if (content == null) throw Exception('Invalid response');
+      if (content['error'] == true) {
+        throw Exception(content['message']?.toString() ?? 'Request failed');
+      }
+
+      final rows = <_HistoryRow>[];
+      for (final cat in (content['categories'] as List? ?? [])) {
+        for (final p in (cat['products'] as List? ?? [])) {
+          rows.add(_HistoryRow.fromJson(Map<String, dynamic>.from(p as Map)));
+        }
+      }
+
+      final pg = content['pagination'] as Map? ?? {};
+      if (!mounted) return;
+      setState(() {
+        _rows = rows;
+        _page = int.tryParse('${pg['current_page']}') ?? _page;
+        _totalPages = int.tryParse('${pg['total_pages']}') ?? 1;
+        _totalRecords = int.tryParse('${pg['total_records']}') ?? rows.length;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  Widget _hdr(String t) => Text(
+    t,
+    style: const TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w800,
+      color: _kInk,
+    ),
+  );
+
+  Widget _table() {
+    const borderColor = Color(0xFFCBD5E1); // soft slate-300
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _kWhite,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: borderColor, width: 1.2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: DataTable(
+        border: TableBorder(
+          horizontalInside: BorderSide(color: borderColor, width: 1),
+          verticalInside: BorderSide(color: borderColor, width: 1),
+        ),
+        headingRowColor: MaterialStateProperty.all(_kAccentBg),
+        headingRowHeight: 44,
+        dataRowMinHeight: 52,
+        dataRowMaxHeight: 68,
+        columnSpacing: 16,
+        horizontalMargin: 14,
+        dividerThickness: 0,
+        columns: [
+          DataColumn(label: _hdr('Product')),
+          DataColumn(label: _hdr('Live Stock\n(Opening)'), numeric: true),
+          DataColumn(label: _hdr('Manual Stock\n(Closing)'), numeric: true),
+        ],
+        rows: [
+          for (final r in _rows)
+            DataRow(
+              cells: [
+                DataCell(
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.of(context).size.width * 0.46,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          r.productName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: _kInk,
+                          ),
+                        ),
+                        if (r.tamilName.isNotEmpty)
+                          Text(
+                            r.tamilName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: _kSubtext,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                DataCell(
+                  Text(
+                    _fmt(r.liveOpeningStock),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: _kInfo,
+                    ),
+                  ),
+                ),
+                DataCell(
+                  Text(
+                    _fmt(r.manualClosingStock),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: _kPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(child: _LoadingPulse());
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                color: _kDanger,
+                size: 40,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: _kInk, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _kPrimary,
+                  foregroundColor: _kWhite,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_rows.isEmpty) {
+      return const Center(
+        child: Text(
+          'No stock entries found for today',
+          style: TextStyle(color: _kSubtext, fontSize: 14),
+        ),
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: _table(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _kBg,
+      appBar: AppBar(
+        backgroundColor: _kWhite,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: _kInk),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text(
+          'Stock History',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: _kInk,
+          ),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: _kBorder),
+        ),
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            color: _kWhite,
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+            child: Text(
+              "Today's manual entries · $_totalRecords product(s)",
+              style: const TextStyle(
+                fontSize: 12,
+                color: _kSubtext,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(child: _body()),
+          if (_totalPages > 1)
+            SafeArea(
+              top: false,
+              child: Container(
+                color: _kWhite,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _PageBtn(
+                      icon: Icons.chevron_left_rounded,
+                      enabled: _page > 1 && !_loading,
+                      onTap: () {
+                        _page--;
+                        _load();
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Text(
+                        'Page $_page / $_totalPages',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: _kInk,
+                        ),
+                      ),
+                    ),
+                    _PageBtn(
+                      icon: Icons.chevron_right_rounded,
+                      enabled: _page < _totalPages && !_loading,
+                      onTap: () {
+                        _page++;
+                        _load();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

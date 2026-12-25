@@ -1,5 +1,6 @@
 // lib/screens/combo/add_combo_screen.dart
 
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +9,8 @@ import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
 import '../../services/api_service.dart';
 import 'combo_listing_screen.dart';
+import '../Products/product_icon_slots.dart';
+import '../Products/png_upload_guard.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const Color _cBg = Color(0xFFF5F7FA);
@@ -26,6 +29,538 @@ const Color _cInfo = Color(0xFF3B82F6);
 const Color _cGray = Color(0xFF6B7280);
 const Color _cGrayLight = Color(0xFFE5E7EB);
 const double _cRadius = 12.0;
+
+// ─── Shared form widgets (used by Add + Edit combo) ─────────────────────────
+
+/// Listing Type (optional) – radio group that drives the `preorder` field.
+///   0 -> nothing selected (default)
+///   1 -> Stock dependent listing
+///   2 -> Stock independent listing
+/// Tapping the selected option again clears it back to 0.
+class ComboPreorderField extends StatelessWidget {
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  const ComboPreorderField({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  static String label(int v) {
+    switch (v) {
+      case 1:
+        return 'Stock dependent listing';
+      case 2:
+        return 'Stock independent listing';
+      default:
+        return 'Not selected';
+    }
+  }
+
+  Widget _option(int optionValue) {
+    final selected = value == optionValue;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => onChanged(selected ? 0 : optionValue),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              selected
+                  ? Icons.radio_button_checked_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 24,
+              color: selected ? _cPrimary : _cSub,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label(optionValue),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: _cInk,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        RichText(
+          text: const TextSpan(
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: _cInk,
+            ),
+            children: [
+              TextSpan(text: 'Listing Type '),
+              TextSpan(
+                text: '(optional)',
+                style: TextStyle(fontWeight: FontWeight.w400, color: _cSub),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: _cWhite,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _cBorder),
+          ),
+          child: Row(
+            children: [
+              Expanded(child: _option(1)),
+              const SizedBox(width: 8),
+              Expanded(child: _option(2)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// "Internal Listing" + "App Listing" checkboxes (Pricing card).
+class ComboListingFlags extends StatelessWidget {
+  final bool isInternalListing;
+  final bool isAppListing;
+  final ValueChanged<bool> onInternalChanged;
+  final ValueChanged<bool> onAppChanged;
+  // Shown under the checkboxes when neither is selected (at least one is
+  // compulsory).
+  final String? errorText;
+
+  const ComboListingFlags({
+    super.key,
+    required this.isInternalListing,
+    required this.isAppListing,
+    required this.onInternalChanged,
+    required this.onAppChanged,
+    this.errorText,
+  });
+
+  Widget _row(String text, bool value, ValueChanged<bool> cb) => Row(
+    children: [
+      Checkbox(
+        value: value,
+        onChanged: (v) => cb(v ?? false),
+        activeColor: _cPrimary,
+      ),
+      Flexible(
+        child: Text(
+          text,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: _cInk,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          Expanded(child: _row('App Listing', isAppListing, onAppChanged)),
+          Expanded(
+            child: _row(
+              'Internal Listing',
+              isInternalListing,
+              onInternalChanged,
+            ),
+          ),
+        ],
+      ),
+      if (errorText != null)
+        Padding(
+          padding: const EdgeInsets.only(left: 12, bottom: 4),
+          child: Text(
+            errorText!,
+            style: const TextStyle(fontSize: 11, color: _cDanger),
+          ),
+        ),
+    ],
+  );
+}
+
+// ─── Live product search field (view-only suggestions) ──────────────────────
+/// Text field that calls `secondary_product_search` on every keystroke
+/// (debounced) and shows the matches in a dropdown under the field.
+/// The dropdown is for VIEWING only - rows are not tappable and nothing is
+/// ever auto-filled; the user keeps typing their own value.
+class SecondaryProductSearchField extends StatefulWidget {
+  final TextEditingController controller;
+  final String label;
+  final String? hint;
+  final bool required;
+  final String? errorText;
+  final ValueChanged<String>? onChanged;
+
+  const SecondaryProductSearchField({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.hint,
+    this.required = false,
+    this.errorText,
+    this.onChanged,
+  });
+
+  @override
+  State<SecondaryProductSearchField> createState() =>
+      _SecondaryProductSearchFieldState();
+}
+
+class _SecondaryProductSearchFieldState
+    extends State<SecondaryProductSearchField> {
+  final _api = ApiService();
+  final _link = LayerLink();
+  final _focus = FocusNode();
+
+  OverlayEntry? _entry;
+  Timer? _debounce;
+  int _seq = 0; // ignores out-of-order responses
+  double _fieldWidth = 0;
+
+  List<Map<String, dynamic>> _results = [];
+  bool _loading = false;
+  bool _searched = false; // true once a response for the current text arrived
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus) {
+        _hideOverlay();
+      } else if (_searched && widget.controller.text.trim().isNotEmpty) {
+        _showOverlay();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _hideOverlay();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onTextChanged(String text) {
+    widget.onChanged?.call(text);
+    _debounce?.cancel();
+    final q = text.trim();
+    if (q.isEmpty) {
+      _seq++; // invalidate in-flight requests
+      setState(() {
+        _results = [];
+        _loading = false;
+        _searched = false;
+      });
+      _hideOverlay();
+      return;
+    }
+    setState(() => _loading = true);
+    _debounce = Timer(const Duration(milliseconds: 250), () => _search(q));
+  }
+
+  Future<void> _search(String q) async {
+    final mySeq = ++_seq;
+    List<Map<String, dynamic>> found = [];
+    try {
+      // Request: {"redir":{"for":"web","request":"secondary_product_search"},
+      //           "acon":{...},"vcon":{"search":"pr"}}
+      final data = await _api.callApi(
+        requestTag: 'secondary_product_search',
+        vcon: {'search': q},
+      );
+      dynamic list = data is Map ? data['products'] : null;
+      if (list == null && data is Map && data['content'] is Map) {
+        list = data['content']['products'];
+      }
+      if (list is List) {
+        found = list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      }
+    } catch (_) {}
+    if (!mounted || mySeq != _seq) return; // a newer keystroke superseded this
+    setState(() {
+      _results = found;
+      _loading = false;
+      _searched = true;
+    });
+    if (_focus.hasFocus) {
+      _showOverlay();
+      _entry?.markNeedsBuild();
+    }
+  }
+
+  void _showOverlay() {
+    if (_entry != null) {
+      _entry!.markNeedsBuild();
+      return;
+    }
+    _entry = OverlayEntry(builder: _buildOverlay);
+    Overlay.of(context).insert(_entry!);
+  }
+
+  void _hideOverlay() {
+    _entry?.remove();
+    _entry = null;
+  }
+
+  Widget _buildOverlay(BuildContext ctx) {
+    return Positioned(
+      width: _fieldWidth,
+      child: CompositedTransformFollower(
+        link: _link,
+        showWhenUnlinked: false,
+        targetAnchor: Alignment.bottomLeft,
+        followerAnchor: Alignment.topLeft,
+        offset: const Offset(0, 4),
+        // Taps inside the list count as "inside the text field", so the
+        // field keeps focus (and the list stays open) while scrolling it.
+        child: TextFieldTapRegion(
+          child: Material(
+            elevation: 6,
+            borderRadius: BorderRadius.circular(8),
+            color: _cWhite,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: _results.isEmpty
+                  ? const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'No matching products',
+                      style: TextStyle(fontSize: 12, color: _cSub),
+                    ),
+                  )
+                  : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                        child: Text(
+                          '${_results.length} existing product'
+                          '${_results.length == 1 ? '' : 's'} (for reference only)',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: _cSub,
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1, color: _cBorder),
+                      Flexible(
+                        child: ListView.separated(
+                          padding: EdgeInsets.zero,
+                          shrinkWrap: true,
+                          itemCount: _results.length,
+                          separatorBuilder:
+                              (_, __) =>
+                                  const Divider(height: 1, color: _cBorder),
+                          itemBuilder: (_, i) => _resultRow(_results[i]),
+                        ),
+                      ),
+                    ],
+                  ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // Display only - intentionally no InkWell / onTap.
+  Widget _resultRow(Map<String, dynamic> p) {
+    String s(String k) => p[k]?.toString().trim() ?? '';
+    final display = s('display_name');
+    final name = s('product_name');
+    final title = display.isNotEmpty ? display : name;
+    final meta = <String>[
+      if (s('product_id').isNotEmpty) s('product_id'),
+      if (s('category_name').isNotEmpty) s('category_name'),
+      if (s('product_qty').isNotEmpty && s('unit').isNotEmpty)
+        '${s('product_qty')} ${s('unit')}',
+      if (s('area').isNotEmpty) s('area'),
+    ];
+    final inactive = p['active'] == false;
+    final hidden = p['hide'] == true;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _cInk,
+                  ),
+                ),
+              ),
+              if (inactive) _tag('Inactive', _cDanger),
+              if (hidden) _tag('Hidden', _cWarning),
+            ],
+          ),
+          if (display.isNotEmpty && name.isNotEmpty && display != name)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: _cSub),
+              ),
+            ),
+          if (meta.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                meta.join('  •  '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 10.5, color: _cSub),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tag(String text, Color c) => Container(
+    margin: const EdgeInsets.only(left: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: c.withOpacity(0.12),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: c),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              widget.label,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _cInk,
+              ),
+            ),
+            if (widget.required)
+              const Text(' *', style: TextStyle(color: _cDanger)),
+          ],
+        ),
+        const SizedBox(height: 4),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            _fieldWidth = constraints.maxWidth;
+            return CompositedTransformTarget(
+              link: _link,
+              child: TextFormField(
+                controller: widget.controller,
+                focusNode: _focus,
+                onChanged: _onTextChanged,
+                style: const TextStyle(fontSize: 13, color: _cInk),
+                decoration: InputDecoration(
+                  errorText: widget.errorText,
+                  hintText: widget.hint,
+                  hintStyle: const TextStyle(fontSize: 12, color: _cSub),
+                  suffixIcon:
+                      _loading
+                          ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: _cPrimary,
+                              ),
+                            ),
+                          )
+                          : (widget.controller.text.isNotEmpty
+                              ? IconButton(
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 16,
+                                  color: _cSub,
+                                ),
+                                onPressed: () {
+                                  widget.controller.clear();
+                                  _onTextChanged('');
+                                },
+                              )
+                              : null),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: _cBorder),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: _cBorder),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: const BorderSide(color: _cPrimary, width: 1.5),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                validator: (v) {
+                  if (widget.required && (v == null || v.trim().isEmpty)) {
+                    return 'Required';
+                  }
+                  return null;
+                },
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
 
 // ─── Models ──────────────────────────────────────────────────────────────────
 
@@ -161,7 +696,7 @@ class SelectedProduct {
     'area': area,
     'description': description,
     'market_price': marketPrice,
-    'pmn_price': pmnPrice,
+    'pmn_price': pmnPrice ?? 0, // never send null
     'nativer_price': nativerPrice,
     'spu_from_date': spuFromDate,
     'spu_to_date': spuToDate,
@@ -175,9 +710,7 @@ class SelectedProduct {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class AddComboScreen extends StatefulWidget {
-  final bool isAdmin;
-
-  const AddComboScreen({super.key, this.isAdmin = true});
+  const AddComboScreen({super.key});
 
   @override
   State<AddComboScreen> createState() => _AddComboScreenState();
@@ -214,7 +747,11 @@ class _AddComboScreenState extends State<AddComboScreen> {
   String? _selectedCategoryName;
   String? _selectedAreaId;
   String? _selectedAreaName;
-  bool _preorder = false;
+  // Preorder mode: 0 = not selected, 1 = stock dependent listing,
+  // 2 = stock independent listing (sent to the API exactly as-is).
+  int _preorder = 0;
+  bool _isInternalListing = true; // Combo row only (default selected)
+  bool _isAppListing = false; // Combo row only
   List<SelectedProduct> _selectedProducts = [];
 
   // ── Employee ──────────────────────────────────────────────────────────────
@@ -224,17 +761,28 @@ class _AddComboScreenState extends State<AddComboScreen> {
   // ── Loading States ────────────────────────────────────────────────────────
   bool _loading = false;
   bool _submitting = false;
+  bool _listingError = false; // shown after a submit with no listing chosen
   bool _loadingDropdowns = false;
   bool _addingProduct = false;
 
-  // ── Combo Icon ────────────────────────────────────────────────────────────
+  // ── Combo Icons (up to 4) ─────────────────────────────────────────────────
   // The combo doesn't have a product_id until it's created, so the picked
-  // image is just held in memory and uploaded right after a successful
-  // create_combo call (same request/response used by SubProductsScreen's
-  // icon upload flow).
-  Uint8List? _iconBytes;
-  String? _iconFileName;
-  bool _pickingIcon = false;
+  // images are held in memory and uploaded right after a successful
+  // create_combo call. Each image is sent with its own file name; the backend
+  // decides the icon number.
+  final List<Uint8List?> _iconSlots = List<Uint8List?>.filled(
+    kMaxProductIcons,
+    null,
+  );
+  final List<String> _iconNames = List<String>.filled(kMaxProductIcons, '');
+  bool get _hasPickedIcon => _iconSlots.any((b) => b != null);
+
+  // ── Server-side create errors ─────────────────────────────────────────────
+  // Per-product errors returned by create_combo (keyed by the product object,
+  // so editing/replacing a product automatically clears its error).
+  final Map<SelectedProduct, String> _productErrors = {};
+  // Error for the combo's own name (e.g. "already exists").
+  String? _comboNameError;
 
   @override
   void initState() {
@@ -242,10 +790,13 @@ class _AddComboScreenState extends State<AddComboScreen> {
     _loadEmployeeProfile();
     _loadDropdownData();
     _setDefaultDates();
+    // Product Price Limit & Buffer Price follow the Nativer Price.
+    _nativerPriceCtrl.addListener(_recalcDerivedPrices);
   }
 
   @override
   void dispose() {
+    _nativerPriceCtrl.removeListener(_recalcDerivedPrices);
     _comboNameCtrl.dispose();
     _displayNameCtrl.dispose();
     _tamilNameCtrl.dispose();
@@ -279,6 +830,24 @@ class _AddComboScreenState extends State<AddComboScreen> {
     } catch (_) {
       return displayDate;
     }
+  }
+
+  // ── Auto-calculated prices ────────────────────────────────────────────────
+  // Product Price Limit = 85% of Nativer Price, Buffer Price = 5% of it.
+  // Both fields are read-only and always derived from the Nativer Price.
+  static const double _priceLimitPercent = 0.85;
+  static const double _bufferPercent = 0.05;
+
+  void _recalcDerivedPrices() {
+    final nativer = double.tryParse(_nativerPriceCtrl.text.trim());
+    if (nativer == null || nativer <= 0) {
+      if (_productPriceLimitCtrl.text.isNotEmpty) _productPriceLimitCtrl.clear();
+      if (_bufferPriceCtrl.text.isNotEmpty) _bufferPriceCtrl.clear();
+      return;
+    }
+    _productPriceLimitCtrl.text =
+        (nativer * _priceLimitPercent).toStringAsFixed(2);
+    _bufferPriceCtrl.text = (nativer * _bufferPercent).toStringAsFixed(2);
   }
 
   Future<void> _loadEmployeeProfile() async {
@@ -439,32 +1008,32 @@ class _AddComboScreenState extends State<AddComboScreen> {
   // Combo Icon
   // ─────────────────────────────────────────────────────────────────────────
 
-  Future<void> _pickIcon() async {
-    if (_pickingIcon) return;
-    setState(() => _pickingIcon = true);
+  Future<void> _pickIcon(int slot) async {
     try {
       final picker = ImagePicker();
-      final XFile? file = await picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 90,
-      );
+      // No imageQuality here: it would re-encode the PNG as a JPEG.
+      final XFile? file = await picker.pickImage(source: ImageSource.gallery);
       if (file == null) return;
       final bytes = await file.readAsBytes();
+      final err = validatePngUpload(fileName: file.name, bytes: bytes);
+      if (err != null) {
+        _showError(err);
+        return;
+      }
+      if (!mounted) return;
       setState(() {
-        _iconBytes = bytes;
-        _iconFileName = file.name.isNotEmpty ? file.name : 'icon.jpg';
+        _iconSlots[slot - 1] = bytes;
+        _iconNames[slot - 1] = file.name;
       });
     } catch (e) {
       _showError('Failed to pick image: ${e.toString()}');
-    } finally {
-      if (mounted) setState(() => _pickingIcon = false);
     }
   }
 
-  void _removeIcon() {
+  void _clearIcon(int slot) {
     setState(() {
-      _iconBytes = null;
-      _iconFileName = null;
+      _iconSlots[slot - 1] = null;
+      _iconNames[slot - 1] = '';
     });
   }
 
@@ -493,6 +1062,13 @@ class _AddComboScreenState extends State<AddComboScreen> {
       return;
     }
 
+    // At least one of Internal Listing / App Listing is compulsory.
+    if (!_isInternalListing && !_isAppListing) {
+      setState(() => _listingError = true);
+      _showError('Select at least one listing: Internal Listing or App Listing');
+      return;
+    }
+
     // Validate price logic
     final priceErrors = _validatePriceLogic();
     if (priceErrors.isNotEmpty) {
@@ -500,7 +1076,11 @@ class _AddComboScreenState extends State<AddComboScreen> {
       return;
     }
 
-    setState(() => _submitting = true);
+    setState(() {
+      _submitting = true;
+      _productErrors.clear();
+      _comboNameError = null;
+    });
 
     try {
       // Build main combo product
@@ -512,7 +1092,7 @@ class _AddComboScreenState extends State<AddComboScreen> {
         'category_id': _selectedCategoryId,
         'category_name': _selectedCategoryName,
         'description': _descriptionCtrl.text.trim(),
-        'preorder': _preorder ? 1 : 0,
+        'preorder': _preorder,
         'unit_id': 'UID_00008',
         'unit': 'Count',
         'product_qty': '1',
@@ -532,6 +1112,8 @@ class _AddComboScreenState extends State<AddComboScreen> {
         'staff_name': _employeeName,
         'source': 'web',
         'priority': 1,
+        'is_internal_listing': _isInternalListing ? 1 : 0,
+        'is_app_listing': _isAppListing ? 1 : 0,
         'max_weight_limit': _parseWeightLimits(_maxWeightCtrl.text),
         'product_price_limit':
             double.tryParse(_productPriceLimitCtrl.text) ?? 0,
@@ -600,43 +1182,49 @@ class _AddComboScreenState extends State<AddComboScreen> {
       // throwing. Treat that as a failure instead of celebrating success.
       final content = response is Map ? response['content'] : null;
       if (content is Map && content['error'] == true) {
-        throw Exception(
-          content['message']?.toString() ?? 'Combo creation failed',
-        );
+        _handleCreateFailure(content);
+        return; // `finally` below resets the submitting state.
       }
 
-      // Combo created. If an icon was picked, upload it now using the
-      // newly-created combo's product_id — found by looking through
-      // content['created_products'] for the entry with type == 'Combo'
-      // (mirrors the uploadProductIcon call used in SubProductsScreen).
+      // Combo created. Upload every picked icon with the new combo's plain
+      // product_id (found in content['created_products'], type == 'Combo').
       String? iconWarning;
-      if (_iconBytes != null) {
-        try {
-          String? comboProductId;
-          final productsList =
-              content is Map ? content['created_products'] : null;
-          if (productsList is List) {
-            for (final item in productsList) {
-              if (item is Map && item['type'] == 'Combo') {
-                comboProductId = item['product_id']?.toString();
-                break;
-              }
+      if (_hasPickedIcon) {
+        String? comboProductId;
+        final productsList = content is Map ? content['created_products'] : null;
+        if (productsList is List) {
+          for (final item in productsList) {
+            if (item is Map && item['type'] == 'Combo') {
+              comboProductId = item['product_id']?.toString();
+              break;
             }
           }
+        }
 
-          if (comboProductId != null && comboProductId.isNotEmpty) {
-            await _api.uploadProductIcon(
-              comboProductId,
-              _iconBytes!,
-              _iconFileName ?? 'icon.jpg',
-            );
-          } else {
-            iconWarning =
-                'Combo created, but icon upload was skipped (combo id not found in response).';
+        if (comboProductId != null && comboProductId.isNotEmpty) {
+          final failed = <int>[];
+          for (int i = 0; i < _iconSlots.length; i++) {
+            final bytes = _iconSlots[i];
+            if (bytes == null) continue;
+            try {
+              await _api.uploadProductIcon(
+                comboProductId,
+                bytes,
+                _iconNames[i], // original file name; backend sets the number
+              );
+            } catch (_) {
+              failed.add(i + 1);
+            }
           }
-        } catch (e) {
+          markProductIconsChanged();
+          ComboIcon.refresh(comboProductId);
+          if (failed.isNotEmpty) {
+            iconWarning =
+                'Combo created, but icon ${failed.join(', ')} failed to upload.';
+          }
+        } else {
           iconWarning =
-              'Combo created, but icon upload failed: ${e.toString().replaceFirst('Exception: ', '')}';
+              'Combo created, but icon upload was skipped (combo id not found in response).';
         }
       }
 
@@ -657,11 +1245,159 @@ class _AddComboScreenState extends State<AddComboScreen> {
     }
   }
 
+  // Shows exactly WHICH product failed and WHY, both in a dialog and inline
+  // on the failed product card / combo name field.
+  void _handleCreateFailure(Map content) {
+    final message = content['message']?.toString() ?? 'Combo creation failed';
+
+    // Collect (productName -> error) pairs from failed_products.
+    final failures = <MapEntry<String, String>>[];
+    final raw = content['failed_products'];
+    if (raw is List) {
+      for (final f in raw) {
+        if (f is Map) {
+          failures.add(
+            MapEntry(
+              f['product_name']?.toString().trim().isNotEmpty == true
+                  ? f['product_name'].toString()
+                  : 'Unknown product',
+              f['error']?.toString() ?? 'Unknown error',
+            ),
+          );
+        }
+      }
+    }
+
+    // Nothing structured to show -> fall back to the plain message.
+    if (failures.isEmpty) {
+      _showError(message);
+      return;
+    }
+
+    String norm(String s) => s.trim().toLowerCase();
+    final comboKey = norm(_comboNameCtrl.text);
+    final productErrors = <SelectedProduct, String>{};
+    String? comboErr;
+
+    for (final f in failures) {
+      final key = norm(f.key);
+      if (key == comboKey) comboErr = f.value;
+      for (final p in _selectedProducts) {
+        if (norm(p.productName) == key) {
+          productErrors[p] = f.value;
+        }
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _productErrors
+        ..clear()
+        ..addAll(productErrors);
+      _comboNameError = comboErr;
+    });
+
+    showDialog(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: Row(
+              children: const [
+                Icon(Icons.error_outline_rounded, color: _cDanger),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Couldn\'t create combo',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: _cInk,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      message,
+                      style: const TextStyle(fontSize: 13, color: _cSub),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '${failures.length} product${failures.length > 1 ? 's' : ''} failed:',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _cInk,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...failures.map(
+                      (f) => Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: _cDanger.withOpacity(0.06),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: _cDanger.withOpacity(0.3)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              f.key,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _cInk,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              f.value,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: _cDanger,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK', style: TextStyle(color: _cPrimary)),
+              ),
+            ],
+          ),
+    );
+  }
+
   List<String> _validatePriceLogic() {
     final errors = <String>[];
     final nativerPrice = double.tryParse(_nativerPriceCtrl.text) ?? 0;
     final bufferPrice = double.tryParse(_bufferPriceCtrl.text) ?? 0;
     final priceLimit = double.tryParse(_productPriceLimitCtrl.text) ?? 0;
+    final mrpPrice = double.tryParse(_marketPriceCtrl.text) ?? 0;
+
+    if (nativerPrice > 0 && mrpPrice <= nativerPrice) {
+      errors.add('MRP must be greater than Nativer price');
+    }
 
     if (bufferPrice > 0 && nativerPrice > 0 && bufferPrice >= nativerPrice) {
       errors.add('Buffer price must be less than Nativer price');
@@ -742,11 +1478,17 @@ class _AddComboScreenState extends State<AddComboScreen> {
                         icon: Icons.info_outline_rounded,
                         child: Column(
                           children: [
-                            _buildTextField(
+                            SecondaryProductSearchField(
                               controller: _comboNameCtrl,
                               label: 'Combo Name',
                               hint: 'e.g., Breakfast Combo',
                               required: true,
+                              errorText: _comboNameError,
+                              onChanged: (_) {
+                                if (_comboNameError != null) {
+                                  setState(() => _comboNameError = null);
+                                }
+                              },
                             ),
                             const SizedBox(height: 12),
                             _buildTextField(
@@ -764,6 +1506,11 @@ class _AddComboScreenState extends State<AddComboScreen> {
                               hint: 'Enter combo description',
                               maxLines: 3,
                               required: true,
+                            ),
+                            const SizedBox(height: 12),
+                            ComboPreorderField(
+                              value: _preorder,
+                              onChanged: (v) => setState(() => _preorder = v),
                             ),
                           ],
                         ),
@@ -812,11 +1559,39 @@ class _AddComboScreenState extends State<AddComboScreen> {
                                   child: _buildPriceField(
                                     controller: _marketPriceCtrl,
                                     label: 'MRP (Strike out Price)',
+                                    extraValidator: (v) {
+                                      final m = double.tryParse((v ?? '').trim());
+                                      final n = double.tryParse(
+                                        _nativerPriceCtrl.text.trim(),
+                                      );
+                                      if (m != null &&
+                                          n != null &&
+                                          n > 0 &&
+                                          m <= n) {
+                                        return 'MRP must be greater than Nativer Price';
+                                      }
+                                      return null;
+                                    },
                                   ),
                                 ),
                               ],
                             ),
                             // PMN Price field intentionally hidden; sent as 0 by default.
+                            const SizedBox(height: 4),
+                            ComboListingFlags(
+                              isInternalListing: _isInternalListing,
+                              isAppListing: _isAppListing,
+                              errorText:
+                                  (_listingError &&
+                                          !_isInternalListing &&
+                                          !_isAppListing)
+                                      ? 'Select at least one listing'
+                                      : null,
+                              onInternalChanged:
+                                  (v) => setState(() => _isInternalListing = v),
+                              onAppChanged:
+                                  (v) => setState(() => _isAppListing = v),
+                            ),
                           ],
                         ),
                       ),
@@ -839,14 +1614,35 @@ class _AddComboScreenState extends State<AddComboScreen> {
                               hint: 'e.g., 2.0, 1.0',
                               helperText:
                                   'Enter weight limits separated by commas',
+                              required: true,
+                              extraValidator: (v) {
+                                final parts =
+                                    (v ?? '')
+                                        .split(',')
+                                        .map((e) => e.trim())
+                                        .where((e) => e.isNotEmpty)
+                                        .toList();
+                                if (parts.isEmpty) return 'Required';
+                                for (final part in parts) {
+                                  final n = double.tryParse(part);
+                                  if (n == null || n <= 0) {
+                                    return 'Enter valid numbers > 0, separated by commas';
+                                  }
+                                }
+                                return null;
+                              },
                             ),
                             const SizedBox(height: 12),
                             Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
                                   child: _buildPriceField(
                                     controller: _productPriceLimitCtrl,
                                     label: 'Product Price Limit',
+                                    required: true,
+                                    autoCalculated: true,
+                                    helperText: '85% of Nativer Price',
                                   ),
                                 ),
                                 const SizedBox(width: 12),
@@ -854,6 +1650,9 @@ class _AddComboScreenState extends State<AddComboScreen> {
                                   child: _buildPriceField(
                                     controller: _bufferPriceCtrl,
                                     label: 'Buffer Price',
+                                    required: true,
+                                    autoCalculated: true,
+                                    helperText: '5% of Nativer Price',
                                   ),
                                 ),
                               ],
@@ -869,27 +1668,6 @@ class _AddComboScreenState extends State<AddComboScreen> {
                               controller: _tamilNameCtrl,
                               label: 'Tamil Name',
                               hint: 'தமிழ் பெயர்',
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Checkbox(
-                                  value: _preorder,
-                                  onChanged:
-                                      (v) => setState(
-                                        () => _preorder = v ?? false,
-                                      ),
-                                  activeColor: _cPrimary,
-                                ),
-                                const Text(
-                                  'Pre-order',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                    color: _cInk,
-                                  ),
-                                ),
-                              ],
                             ),
                           ],
                         ),
@@ -990,12 +1768,20 @@ class _AddComboScreenState extends State<AddComboScreen> {
                                 itemCount: _selectedProducts.length,
                                 itemBuilder: (ctx, i) {
                                   final p = _selectedProducts[i];
+                                  final err = _productErrors[p];
                                   return Container(
                                     margin: const EdgeInsets.only(bottom: 8),
                                     decoration: BoxDecoration(
-                                      color: _cBg,
+                                      color:
+                                          err != null
+                                              ? _cDanger.withOpacity(0.05)
+                                              : _cBg,
                                       borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: _cBorder),
+                                      border: Border.all(
+                                        color:
+                                            err != null ? _cDanger : _cBorder,
+                                        width: err != null ? 1.5 : 1,
+                                      ),
                                     ),
                                     child: Material(
                                       type: MaterialType.transparency,
@@ -1050,6 +1836,37 @@ class _AddComboScreenState extends State<AddComboScreen> {
                                                         ),
                                                       ),
                                                     ),
+                                                    if (err != null) ...[
+                                                      const SizedBox(height: 6),
+                                                      Row(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          const Icon(
+                                                            Icons
+                                                                .error_outline_rounded,
+                                                            size: 14,
+                                                            color: _cDanger,
+                                                          ),
+                                                          const SizedBox(
+                                                            width: 4,
+                                                          ),
+                                                          Expanded(
+                                                            child: Text(
+                                                              err,
+                                                              style: const TextStyle(
+                                                                fontSize: 11.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                color: _cDanger,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ],
                                                   ],
                                                 ),
                                               ),
@@ -1093,106 +1910,22 @@ class _AddComboScreenState extends State<AddComboScreen> {
 
                       const SizedBox(height: 16),
 
-                      // ── Combo Icon Card ────────────────────────────────────────
+                      // ── Combo Icons Card (up to 4) ─────────────────────────────
                       _buildCard(
-                        title: 'Combo Icon',
+                        title: 'Combo Icons',
                         icon: Icons.image_rounded,
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              width: 72,
-                              height: 72,
-                              decoration: BoxDecoration(
-                                color: _cBg,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: _cBorder),
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child:
-                                  _iconBytes != null
-                                      ? Image.memory(
-                                        _iconBytes!,
-                                        fit: BoxFit.cover,
-                                      )
-                                      : const Icon(
-                                        Icons.image_outlined,
-                                        color: _cSub,
-                                        size: 28,
-                                      ),
+                            ProductIconSlotsPicker(
+                              picked: _iconSlots,
+                              onPick: _pickIcon,
+                              onClear: _clearIcon,
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _iconFileName ?? 'No icon selected',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: _cInk,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  const Text(
-                                    'Uploaded automatically after the combo is created',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: _cSub,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: [
-                                      OutlinedButton.icon(
-                                        onPressed:
-                                            _pickingIcon ? null : _pickIcon,
-                                        icon:
-                                            _pickingIcon
-                                                ? const SizedBox(
-                                                  width: 14,
-                                                  height: 14,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                      ),
-                                                )
-                                                : const Icon(
-                                                  Icons.upload_rounded,
-                                                  size: 16,
-                                                ),
-                                        label: Text(
-                                          _iconBytes == null
-                                              ? 'Choose Image'
-                                              : 'Change',
-                                        ),
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: _cPrimary,
-                                          side: const BorderSide(
-                                            color: _cPrimary,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 8,
-                                          ),
-                                        ),
-                                      ),
-                                      if (_iconBytes != null) ...[
-                                        const SizedBox(width: 8),
-                                        TextButton(
-                                          onPressed: _removeIcon,
-                                          style: TextButton.styleFrom(
-                                            foregroundColor: _cDanger,
-                                          ),
-                                          child: const Text('Remove'),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Uploaded automatically after the combo is created',
+                              style: TextStyle(fontSize: 11, color: _cSub),
                             ),
                           ],
                         ),
@@ -1300,6 +2033,9 @@ class _AddComboScreenState extends State<AddComboScreen> {
     String? helperText,
     int maxLines = 1,
     bool required = false,
+    String? errorText,
+    ValueChanged<String>? onChanged,
+    String? Function(String?)? extraValidator,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1321,7 +2057,9 @@ class _AddComboScreenState extends State<AddComboScreen> {
         TextFormField(
           controller: controller,
           maxLines: maxLines,
+          onChanged: onChanged,
           decoration: InputDecoration(
+            errorText: errorText,
             hintText: hint,
             hintStyle: const TextStyle(fontSize: 12, color: _cSub),
             border: OutlineInputBorder(
@@ -1343,13 +2081,10 @@ class _AddComboScreenState extends State<AddComboScreen> {
             helperText: helperText,
             helperStyle: const TextStyle(fontSize: 10, color: _cSub),
           ),
-          validator:
-              required
-                  ? (v) {
-                    if (v == null || v.trim().isEmpty) return 'Required';
-                    return null;
-                  }
-                  : null,
+          validator: (v) {
+            if (required && (v == null || v.trim().isEmpty)) return 'Required';
+            return extraValidator?.call(v);
+          },
         ),
       ],
     );
@@ -1358,32 +2093,52 @@ class _AddComboScreenState extends State<AddComboScreen> {
   Widget _buildPriceField({
     required TextEditingController controller,
     required String label,
+    bool required = false,
     Color? labelColor,
     bool strikeThrough = false,
+    bool autoCalculated = false,
+    String? helperText,
+    String? Function(String?)? extraValidator,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: labelColor ?? _cInk,
-            decoration:
-                strikeThrough
-                    ? TextDecoration.lineThrough
-                    : TextDecoration.none,
-          ),
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: labelColor ?? _cInk,
+                  decoration:
+                      strikeThrough
+                          ? TextDecoration.lineThrough
+                          : TextDecoration.none,
+                ),
+              ),
+            ),
+            if (required) const Text(' *', style: TextStyle(color: _cDanger)),
+          ],
         ),
         const SizedBox(height: 4),
         TextFormField(
           controller: controller,
           keyboardType: TextInputType.number,
+          readOnly: autoCalculated,
+          style: TextStyle(
+            fontSize: 13,
+            color: autoCalculated ? _cSub : _cInk,
+          ),
           decoration: InputDecoration(
             prefixText: '₹ ',
             prefixStyle: const TextStyle(fontSize: 12, color: _cSub),
             hintText: '0.00',
+            helperText: helperText,
+            helperStyle: const TextStyle(fontSize: 10, color: _cSub),
+            filled: autoCalculated,
+            fillColor: autoCalculated ? _cBg : null,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
               borderSide: const BorderSide(color: _cBorder),
@@ -1402,11 +2157,17 @@ class _AddComboScreenState extends State<AddComboScreen> {
             ),
           ),
           validator: (v) {
-            if (v != null && v.isNotEmpty) {
-              if (double.tryParse(v) == null) return 'Invalid number';
-              if (double.parse(v) < 0) return 'Must be positive';
+            if (autoCalculated) {
+              final n = double.tryParse((v ?? '').trim());
+              return (n == null || n <= 0) ? 'Enter Nativer Price first' : null;
             }
-            return null;
+            final text = v?.trim() ?? '';
+            if (text.isEmpty) return required ? 'Required' : null;
+            final n = double.tryParse(text);
+            if (n == null) return 'Invalid number';
+            if (n < 0) return 'Must be positive';
+            if (required && n <= 0) return 'Must be greater than 0';
+            return extraValidator?.call(v);
           },
         ),
       ],
@@ -1431,9 +2192,13 @@ class _AddComboScreenState extends State<AddComboScreen> {
         const SizedBox(height: 4),
         GestureDetector(
           onTap: () async {
+            DateTime initial = DateTime.now();
+            try {
+              initial = DateFormat('dd-MM-yyyy').parseStrict(controller.text);
+            } catch (_) {}
             final date = await showDatePicker(
               context: context,
-              initialDate: DateTime.now(),
+              initialDate: initial,
               firstDate: DateTime(2020),
               lastDate: DateTime(2030),
             );
@@ -1483,6 +2248,7 @@ class _AddComboScreenState extends State<AddComboScreen> {
     required String? selectedId,
     required String? selectedName,
     required void Function(T option) onSelected,
+    required VoidCallback onCleared,
     bool required = false,
     String hint = 'Search...',
   }) {
@@ -1525,44 +2291,83 @@ class _AddComboScreenState extends State<AddComboScreen> {
               },
               onSelected: onSelected,
               fieldViewBuilder: (context, controller, focusNode, onSubmit) {
-                return TextFormField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  decoration: InputDecoration(
-                    hintText: hint,
-                    hintStyle: const TextStyle(fontSize: 12, color: _cSub),
-                    suffixIcon: const Icon(
-                      Icons.arrow_drop_down_rounded,
-                      color: _cSub,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: _cBorder),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: _cBorder),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(
-                        color: _cPrimary,
-                        width: 1.5,
+                // Finds an option whose name exactly matches the text
+                // (case-insensitive). Only an exact match counts as a valid
+                // dropdown value - "gramssss" is NOT "grams".
+                T? exactMatch(String text) {
+                  final t = text.trim().toLowerCase();
+                  if (t.isEmpty) return null;
+                  for (final o in options) {
+                    if (getName(o).trim().toLowerCase() == t) return o;
+                  }
+                  return null;
+                }
+
+                return Focus(
+                  // When leaving the field, throw away any text that is not
+                  // a real option so no invalid value stays visible/saved.
+                  onFocusChange: (hasFocus) {
+                    if (hasFocus) return;
+                    Future.delayed(const Duration(milliseconds: 200), () {
+                      if (exactMatch(controller.text) == null &&
+                          controller.text.isNotEmpty) {
+                        controller.clear();
+                        onCleared();
+                      }
+                    });
+                  },
+                  child: TextFormField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    onChanged: (text) {
+                      final match = exactMatch(text);
+                      if (match != null) {
+                        // Typed text exactly equals an option -> select it.
+                        if (getName(match) != selectedName) onSelected(match);
+                      } else if (selectedId != null && selectedId.isNotEmpty) {
+                        // Text no longer matches the selected option
+                        // (e.g. "grams" -> "gramssss") -> drop the selection.
+                        onCleared();
+                      }
+                    },
+                    decoration: InputDecoration(
+                      hintText: hint,
+                      hintStyle: const TextStyle(fontSize: 12, color: _cSub),
+                      suffixIcon: const Icon(
+                        Icons.arrow_drop_down_rounded,
+                        color: _cSub,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: _cBorder),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: _cBorder),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(
+                          color: _cPrimary,
+                          width: 1.5,
+                        ),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
                       ),
                     ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
+                    style: const TextStyle(fontSize: 13, color: _cInk),
+                    validator:
+                        required
+                            ? (v) =>
+                                (selectedId == null ||
+                                        selectedId.isEmpty ||
+                                        exactMatch(v ?? '') == null)
+                                    ? 'Select a value from the list'
+                                    : null
+                            : null,
                   ),
-                  style: const TextStyle(fontSize: 13, color: _cInk),
-                  validator:
-                      required
-                          ? (_) =>
-                              (selectedId == null || selectedId.isEmpty)
-                                  ? 'Required'
-                                  : null
-                          : null,
                 );
               },
               optionsViewBuilder: (context, onSelectedCb, opts) {
@@ -1626,6 +2431,12 @@ class _AddComboScreenState extends State<AddComboScreen> {
           _selectedCategoryName = c.name;
         });
       },
+      onCleared: () {
+        setState(() {
+          _selectedCategoryId = null;
+          _selectedCategoryName = null;
+        });
+      },
     );
   }
 
@@ -1641,6 +2452,12 @@ class _AddComboScreenState extends State<AddComboScreen> {
         setState(() {
           _selectedAreaId = a.id;
           _selectedAreaName = a.name;
+        });
+      },
+      onCleared: () {
+        setState(() {
+          _selectedAreaId = null;
+          _selectedAreaName = null;
         });
       },
     );
@@ -1723,10 +2540,6 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
   double? _calculatedQsQty;
   String? _qsQtyError;
 
-  // ── Suggestions ──────────────────────────────────────────────────────────
-  List<Map<String, dynamic>> _productSuggestions = [];
-  bool _showSuggestions = false;
-
   // ── Loading ──────────────────────────────────────────────────────────────
   bool _loading = false;
   bool _submitting = false;
@@ -1736,11 +2549,36 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
     super.initState();
     _setDefaultDates();
     _prefillFromInitialProduct();
-    _productNameCtrl.addListener(_onProductNameChanged);
     _productQtyCtrl.addListener(_calculateQsQty);
+    // Rebuild so the required marks and validators follow what is typed.
+    _nativerPriceCtrl.addListener(_refreshPricing);
+    _marketPriceCtrl.addListener(_refreshPricing);
   }
 
   bool get _isEditMode => widget.initialProduct != null;
+
+  // Editing a product that has no price row of its own.
+  bool get _isUnpricedEdit {
+    final p = widget.initialProduct;
+    return p != null &&
+        (p.marketPrice ?? 0) == 0 &&
+        (p.nativerPrice ?? 0) == 0 &&
+        (p.spuFromDate ?? '').isEmpty &&
+        (p.spuToDate ?? '').isEmpty;
+  }
+
+  // Optional for an unpriced product until any pricing field is filled;
+  // then all four are needed.
+  bool get _pricingRequired =>
+      !_isUnpricedEdit ||
+      [
+        _spuFromDateCtrl,
+        _spuToDateCtrl,
+        _nativerPriceCtrl,
+        _marketPriceCtrl,
+      ].any((c) => c.text.trim().isNotEmpty);
+
+  void _refreshPricing() => setState(() {});
 
   void _prefillFromInitialProduct() {
     final p = widget.initialProduct;
@@ -1806,6 +2644,67 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
       }
     }
 
+    // ── Canonicalise prefilled dropdown values against the loaded lists ──
+    // The dropdown validator only accepts text that EXACTLY equals a current
+    // list name. The combo record stores its own copy of unit / area / QS
+    // product / category names (and sometimes only the name, no id), which
+    // can be stale, differently cased, or have stray spaces -> the field
+    // shows "Select a value from the list" on submit even though the
+    // selection is logically right. Re-resolve by id first, then by name,
+    // and take the id + name from the live list.
+    String _n(String? v) => (v ?? '').trim().toLowerCase();
+
+    final cat = widget.categories.firstWhere(
+      (c) =>
+          (_selectedCategoryId?.isNotEmpty ?? false)
+              ? c.id == _selectedCategoryId
+              : _n(c.name) == _n(_selectedCategoryName),
+      orElse: () => Category(id: '', name: ''),
+    );
+    if (cat.id.isNotEmpty) {
+      _selectedCategoryId = cat.id;
+      _selectedCategoryName = cat.name;
+    }
+
+    final unitM = widget.units.firstWhere(
+      (u) =>
+          (_selectedUnitId?.isNotEmpty ?? false)
+              ? u.id == _selectedUnitId
+              : _n(u.name) == _n(_selectedUnitName),
+      orElse: () => Unit(id: '', name: ''),
+    );
+    if (unitM.id.isNotEmpty) {
+      _selectedUnitId = unitM.id;
+      _selectedUnitName = unitM.name;
+    }
+
+    final areaM = widget.areas.firstWhere(
+      (a) =>
+          (_selectedAreaId?.isNotEmpty ?? false)
+              ? a.id == _selectedAreaId
+              : _n(a.name) == _n(_selectedAreaName),
+      orElse: () => Area(id: '', name: ''),
+    );
+    if (areaM.id.isNotEmpty) {
+      _selectedAreaId = areaM.id;
+      _selectedAreaName = areaM.name;
+    }
+
+    final qsM = widget.qsProducts.firstWhere(
+      (q) =>
+          (_selectedQsProductId?.isNotEmpty ?? false)
+              ? q.id == _selectedQsProductId
+              : _n(q.name) == _n(_selectedQsProductName),
+      orElse: () => QSProduct(id: '', name: '', unit: '', unitId: ''),
+    );
+    if (qsM.id.isNotEmpty) {
+      _selectedQsProductId = qsM.id;
+      _selectedQsProductName = qsM.name;
+      _selectedQsUnit = qsM.unit;
+      _selectedQsUnitId = qsM.unitId;
+      _qsUnitDisplayCtrl.text = qsM.unit;
+    }
+
     // Pure (no-setState) recalculation — safe to call before the first
     // build, and avoids reentrant setState() calls during initState.
     _recalculateQsQty();
@@ -1813,7 +2712,6 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
 
   @override
   void dispose() {
-    _productNameCtrl.removeListener(_onProductNameChanged);
     _productQtyCtrl.removeListener(_calculateQsQty);
     _productNameCtrl.dispose();
     _displayNameCtrl.dispose();
@@ -1834,6 +2732,9 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
   }
 
   void _setDefaultDates() {
+    // Editing shows only the product's own dates (blank if it has none).
+    if (_isEditMode) return;
+
     final today = DateFormat('dd-MM-yyyy').format(DateTime.now());
     // Auto-populate from the combo's From/To dates so each product starts
     // in sync with the combo; the user can still edit these per product.
@@ -1865,44 +2766,6 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
     } catch (_) {
       return apiDate;
     }
-  }
-
-  void _onProductNameChanged() {
-    final searchTerm = _productNameCtrl.text.trim();
-    if (searchTerm.length >= 2) {
-      _searchProducts(searchTerm);
-    } else {
-      setState(() {
-        _productSuggestions = [];
-        _showSuggestions = false;
-      });
-    }
-  }
-
-  Future<void> _searchProducts(String searchTerm) async {
-    try {
-      final data = await _api.callApi(
-        requestTag: 'secondary_product_search',
-        vcon: {'search': searchTerm},
-      );
-
-      if (data['products'] is List) {
-        setState(() {
-          _productSuggestions =
-              (data['products'] as List).cast<Map<String, dynamic>>();
-          _showSuggestions = true;
-        });
-      }
-    } catch (_) {}
-  }
-
-  void _selectProductSuggestion(Map<String, dynamic> product) {
-    setState(() {
-      _productNameCtrl.text = product['product_name']?.toString() ?? '';
-      _displayNameCtrl.text = product['display_name']?.toString() ?? '';
-      _showSuggestions = false;
-      _productSuggestions = [];
-    });
   }
 
   void _calculateQsQty() {
@@ -2037,7 +2900,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
       return;
     }
 
-    if (_spuFromDateCtrl.text.trim().isEmpty) {
+    if (_pricingRequired && _spuFromDateCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('From Date is required'),
@@ -2047,7 +2910,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
       return;
     }
 
-    if (_spuToDateCtrl.text.trim().isEmpty) {
+    if (_pricingRequired && _spuToDateCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('To Date is required'),
@@ -2110,7 +2973,9 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
       area: _selectedAreaName,
       description: _descriptionCtrl.text.trim(),
       marketPrice: double.tryParse(_marketPriceCtrl.text) ?? 0,
-      pmnPrice: 0, // PMN price field is hidden; always sent as 0.
+      // PMN price field is hidden. Keep the existing value when editing so it
+      // isn't wiped; null for new products (callers convert null -> 0).
+      pmnPrice: widget.initialProduct?.pmnPrice,
       nativerPrice: double.tryParse(_nativerPriceCtrl.text) ?? 0,
       spuFromDate: _toApiDate(_spuFromDateCtrl.text),
       spuToDate: _toApiDate(_spuToDateCtrl.text),
@@ -2227,125 +3092,12 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // ── Product Name with Suggestions ────────────────────
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Product Name *',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: _cInk,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                TextFormField(
-                                  controller: _productNameCtrl,
-                                  decoration: InputDecoration(
-                                    hintText: 'Enter product name',
-                                    hintStyle: const TextStyle(
-                                      fontSize: 12,
-                                      color: _cSub,
-                                    ),
-                                    suffixIcon:
-                                        _productNameCtrl.text.isNotEmpty
-                                            ? IconButton(
-                                              icon: const Icon(
-                                                Icons.close_rounded,
-                                                size: 16,
-                                                color: _cSub,
-                                              ),
-                                              onPressed: () {
-                                                _productNameCtrl.clear();
-                                                setState(() {
-                                                  _productSuggestions = [];
-                                                  _showSuggestions = false;
-                                                });
-                                              },
-                                            )
-                                            : null,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                      borderSide: const BorderSide(
-                                        color: _cBorder,
-                                      ),
-                                    ),
-                                    enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                      borderSide: const BorderSide(
-                                        color: _cBorder,
-                                      ),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                      borderSide: const BorderSide(
-                                        color: _cPrimary,
-                                        width: 1.5,
-                                      ),
-                                    ),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 10,
-                                    ),
-                                  ),
-                                  validator:
-                                      (v) =>
-                                          v == null || v.trim().isEmpty
-                                              ? 'Required'
-                                              : null,
-                                ),
-                                if (_showSuggestions &&
-                                    _productSuggestions.isNotEmpty)
-                                  Container(
-                                    margin: const EdgeInsets.only(top: 4),
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      color: _cWhite,
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: _cBorder),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: _cInk.withOpacity(0.05),
-                                          blurRadius: 8,
-                                          offset: const Offset(0, 4),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Column(
-                                      children:
-                                          _productSuggestions.take(6).map((p) {
-                                            return ListTile(
-                                              dense: true,
-                                              title: Text(
-                                                p['product_name']?.toString() ??
-                                                    '',
-                                                style: const TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                              subtitle:
-                                                  p['display_name'] != null
-                                                      ? Text(
-                                                        p['display_name']
-                                                            .toString(),
-                                                        style: const TextStyle(
-                                                          fontSize: 11,
-                                                          color: _cSub,
-                                                        ),
-                                                      )
-                                                      : null,
-                                              onTap:
-                                                  () =>
-                                                      _selectProductSuggestion(
-                                                        p,
-                                                      ),
-                                            );
-                                          }).toList(),
-                                    ),
-                                  ),
-                              ],
+                            // ── Product Name (live search, view-only) ───────────
+                            SecondaryProductSearchField(
+                              controller: _productNameCtrl,
+                              label: 'Product Name',
+                              hint: 'Enter product name',
+                              required: true,
                             ),
                             const SizedBox(height: 12),
 
@@ -2494,7 +3246,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
                                           child: _buildDateField(
                                             controller: _spuFromDateCtrl,
                                             label: 'From Date',
-                                            required: true,
+                                            required: _pricingRequired,
                                           ),
                                         ),
                                         const SizedBox(width: 12),
@@ -2502,7 +3254,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
                                           child: _buildDateField(
                                             controller: _spuToDateCtrl,
                                             label: 'To Date',
-                                            required: true,
+                                            required: _pricingRequired,
                                           ),
                                         ),
                                       ],
@@ -2514,7 +3266,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
                                           child: _buildPriceField(
                                             controller: _nativerPriceCtrl,
                                             label: 'Nativer Price',
-                                            required: true,
+                                            required: _pricingRequired,
                                           ),
                                         ),
                                         const SizedBox(width: 12),
@@ -2522,7 +3274,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
                                           child: _buildPriceField(
                                             controller: _marketPriceCtrl,
                                             label: 'MRP (Strike out Price)',
-                                            required: true,
+                                            required: _pricingRequired,
                                           ),
                                         ),
                                       ],
@@ -2716,6 +3468,10 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
                     if (v == null || v.trim().isEmpty) return 'Required';
                     if (double.tryParse(v) == null) return 'Invalid number';
                     if (double.parse(v) < 0) return 'Must be positive';
+                    // A first price of 0 would not be saved.
+                    if (_isUnpricedEdit && double.parse(v) == 0) {
+                      return 'Must be greater than 0';
+                    }
                     return null;
                   }
                   : null,
@@ -2814,6 +3570,7 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
     required String? selectedId,
     required String? selectedName,
     required void Function(T option) onSelected,
+    required VoidCallback onCleared,
     bool required = false,
     String hint = 'Search...',
   }) {
@@ -2856,44 +3613,83 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
               },
               onSelected: onSelected,
               fieldViewBuilder: (context, controller, focusNode, onSubmit) {
-                return TextFormField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  decoration: InputDecoration(
-                    hintText: hint,
-                    hintStyle: const TextStyle(fontSize: 12, color: _cSub),
-                    suffixIcon: const Icon(
-                      Icons.arrow_drop_down_rounded,
-                      color: _cSub,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: _cBorder),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: _cBorder),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(
-                        color: _cPrimary,
-                        width: 1.5,
+                // Finds an option whose name exactly matches the text
+                // (case-insensitive). Only an exact match counts as a valid
+                // dropdown value - "gramssss" is NOT "grams".
+                T? exactMatch(String text) {
+                  final t = text.trim().toLowerCase();
+                  if (t.isEmpty) return null;
+                  for (final o in options) {
+                    if (getName(o).trim().toLowerCase() == t) return o;
+                  }
+                  return null;
+                }
+
+                return Focus(
+                  // When leaving the field, throw away any text that is not
+                  // a real option so no invalid value stays visible/saved.
+                  onFocusChange: (hasFocus) {
+                    if (hasFocus) return;
+                    Future.delayed(const Duration(milliseconds: 200), () {
+                      if (exactMatch(controller.text) == null &&
+                          controller.text.isNotEmpty) {
+                        controller.clear();
+                        onCleared();
+                      }
+                    });
+                  },
+                  child: TextFormField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    onChanged: (text) {
+                      final match = exactMatch(text);
+                      if (match != null) {
+                        // Typed text exactly equals an option -> select it.
+                        if (getName(match) != selectedName) onSelected(match);
+                      } else if (selectedId != null && selectedId.isNotEmpty) {
+                        // Text no longer matches the selected option
+                        // (e.g. "grams" -> "gramssss") -> drop the selection.
+                        onCleared();
+                      }
+                    },
+                    decoration: InputDecoration(
+                      hintText: hint,
+                      hintStyle: const TextStyle(fontSize: 12, color: _cSub),
+                      suffixIcon: const Icon(
+                        Icons.arrow_drop_down_rounded,
+                        color: _cSub,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: _cBorder),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: _cBorder),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(
+                          color: _cPrimary,
+                          width: 1.5,
+                        ),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
                       ),
                     ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
+                    style: const TextStyle(fontSize: 13, color: _cInk),
+                    validator:
+                        required
+                            ? (v) =>
+                                (selectedId == null ||
+                                        selectedId.isEmpty ||
+                                        exactMatch(v ?? '') == null)
+                                    ? 'Select a value from the list'
+                                    : null
+                            : null,
                   ),
-                  style: const TextStyle(fontSize: 13, color: _cInk),
-                  validator:
-                      required
-                          ? (_) =>
-                              (selectedId == null || selectedId.isEmpty)
-                                  ? 'Required'
-                                  : null
-                          : null,
                 );
               },
               optionsViewBuilder: (context, onSelectedCb, opts) {
@@ -2957,6 +3753,12 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
           _selectedCategoryName = c.name;
         });
       },
+      onCleared: () {
+        setState(() {
+          _selectedCategoryId = null;
+          _selectedCategoryName = null;
+        });
+      },
     );
   }
 
@@ -2975,6 +3777,12 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
           _selectedAreaName = a.name;
         });
       },
+      onCleared: () {
+        setState(() {
+          _selectedAreaId = null;
+          _selectedAreaName = null;
+        });
+      },
     );
   }
 
@@ -2991,6 +3799,13 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
         setState(() {
           _selectedUnitId = u.id;
           _selectedUnitName = u.name;
+          _recalculateQsQty();
+        });
+      },
+      onCleared: () {
+        setState(() {
+          _selectedUnitId = null;
+          _selectedUnitName = null;
           _recalculateQsQty();
         });
       },
@@ -3013,6 +3828,16 @@ class AddProductToComboModalState extends State<AddProductToComboModal> {
           _selectedQsUnit = p.unit;
           _selectedQsUnitId = p.unitId;
           _qsUnitDisplayCtrl.text = p.unit;
+          _recalculateQsQty();
+        });
+      },
+      onCleared: () {
+        setState(() {
+          _selectedQsProductId = null;
+          _selectedQsProductName = null;
+          _selectedQsUnit = null;
+          _selectedQsUnitId = null;
+          _qsUnitDisplayCtrl.text = '';
           _recalculateQsQty();
         });
       },

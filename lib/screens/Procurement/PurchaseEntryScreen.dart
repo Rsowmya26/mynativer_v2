@@ -2,10 +2,82 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart'; // kIsWeb
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../services/api_service.dart';
 import '../../mixins/page_analytics_mixin.dart';
 import '../../services/image_processor.dart';
+
+/// Positive numbers only: digits with an optional decimal point, at most
+/// [maxIntDigits] digits before the point and [maxDecimals] after it. No
+/// minus/plus sign, no letters — also enforced on paste.
+TextInputFormatter _positiveNumberFormatter({
+  int maxIntDigits = 5,
+  int maxDecimals = 2,
+}) {
+  final re = RegExp('^\\d{0,$maxIntDigits}(\\.\\d{0,$maxDecimals})?\$');
+  return TextInputFormatter.withFunction(
+    (oldValue, newValue) => re.hasMatch(newValue.text) ? newValue : oldValue,
+  );
+}
+
+/// Strips thousands separators so "1,23,456.50" → "123456.50".
+String _rawNum(String s) => s.replaceAll(',', '').trim();
+
+/// Parses a (possibly comma-grouped) number string; null if not numeric.
+double? _parseNum(String s) => double.tryParse(_rawNum(s));
+
+/// Groups the integer part Indian-style (12,34,567) and keeps whatever
+/// decimal part is present as-is. Used for live typing in Rate / Price.
+String _indianGroupRaw(String raw) {
+  if (raw.isEmpty) return raw;
+  final dot = raw.indexOf('.');
+  final intPart = dot == -1 ? raw : raw.substring(0, dot);
+  final decPart = dot == -1 ? '' : raw.substring(dot); // includes '.'
+  if (intPart.length <= 3) return '$intPart$decPart';
+  final last3 = intPart.substring(intPart.length - 3);
+  var remaining = intPart.substring(0, intPart.length - 3);
+  final groups = <String>[];
+  while (remaining.length > 2) {
+    groups.insert(0, remaining.substring(remaining.length - 2));
+    remaining = remaining.substring(0, remaining.length - 2);
+  }
+  if (remaining.isNotEmpty) groups.insert(0, remaining);
+  return '${groups.join(',')},$last3$decPart';
+}
+
+/// Formats a computed value for a Rate / Price field: 2 decimals + Indian
+/// commas (e.g. 123456.5 → "1,23,456.50").
+String _indianFieldText(double v) => _indianGroupRaw(v.toStringAsFixed(2));
+
+/// Like [_positiveNumberFormatter] but shows the number with Indian comma
+/// grouping while the user types (1,23,456.50). Validation runs on the raw
+/// digits, so the digit/decimal limits are unchanged. Commas are display-only
+/// — always strip them with [_rawNum] / [_parseNum] before parsing or sending.
+TextInputFormatter _indianNumberFormatter({
+  int maxIntDigits = 5,
+  int maxDecimals = 2,
+}) {
+  final re = RegExp('^\\d{0,$maxIntDigits}(\\.\\d{0,$maxDecimals})?\$');
+  return TextInputFormatter.withFunction((oldValue, newValue) {
+    final raw = _rawNum(newValue.text);
+    if (!re.hasMatch(raw)) return oldValue;
+    final formatted = _indianGroupRaw(raw);
+    // Keep the caret next to the same digit after commas are re-inserted.
+    final cursor = newValue.selection.baseOffset.clamp(0, newValue.text.length);
+    final rawBeforeCursor = _rawNum(newValue.text.substring(0, cursor)).length;
+    var pos = 0;
+    var seen = 0;
+    while (pos < formatted.length && seen < rawBeforeCursor) {
+      if (formatted[pos] != ',') seen++;
+      pos++;
+    }
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: pos),
+    );
+  });
+}
 
 /// Converts a raw exception into a short, human-friendly message.
 String _friendlyError(Object e) {
@@ -95,9 +167,8 @@ class _PurchaseLineItem {
   final TextEditingController sampleBoxCtrl = TextEditingController();
 
   final List<XFile?> images = [null, null, null];
-  // Server filename returned once an image has been processed and pushed
-  // through the upload proxy — populated immediately after picking, not
-  // deferred until the final Submit.
+  // Server filename returned by the Purchase Image Upload API — filled in
+  // when Save uploads the photo (the resize itself happens at pick time).
   final List<String?> uploadedImageNames = [null, null, null];
   final List<bool> uploadingImages = [false, false, false];
 
@@ -137,6 +208,11 @@ class _PurchaseLineItem {
   // `item.product_category_id == "PCID_00001"`.
   bool get isMilk => categoryId == 'PCID_00001';
 
+  // The quantity that drives Price = Qty × Rate: Milk Qty (weight − can
+  // weight) for milk, the typed Qty for everything else. Milk never
+  // collects Rate/Price, so this is only used for the non-milk calc path.
+  TextEditingController get calcQtyCtrl => isMilk ? milkQtyCtrl : qtyCtrl;
+
   void dispose() {
     qtyCtrl.dispose();
     priceCtrl.dispose();
@@ -145,6 +221,15 @@ class _PurchaseLineItem {
     milkQtyCtrl.dispose();
     sampleBoxCtrl.dispose();
   }
+}
+
+/// A photo that has already been through the image proxy (resized, badge
+/// stamped) and is waiting in memory for Save to send it to the Purchase
+/// Image Upload API.
+class _ProcessedPhoto {
+  final Uint8List bytes;
+  final String fileName;
+  const _ProcessedPhoto(this.bytes, this.fileName);
 }
 
 class PurchaseEntryScreen extends StatefulWidget {
@@ -217,8 +302,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   String _purchaseSession = _computeSession();
 
   // Mirrors PurchaseActivity.kt's loadDateNoon(): before 12:00 → AM, else PM.
-  static String _computeSession() =>
-      DateTime.now().hour < 12 ? 'AM' : 'PM';
+  static String _computeSession() => DateTime.now().hour < 12 ? 'AM' : 'PM';
 
   // Bill photos are shared across every product picked for this supplier —
   // mirrors PurchaseActivity.kt assigning billImageOneName/.../Three to
@@ -227,12 +311,31 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   final List<String?> _billUploadedNames = [null, null, null];
   final List<bool> _billUploading = [false, false, false];
 
+  // Photos currently being resized by the image proxy (started the moment a
+  // photo is picked), keyed by the picked photo. Save waits for these instead
+  // of processing the same photo again.
+  final Map<XFile, Future<void>> _processing = {};
+
+  // Photos whose resize has finished, held in memory until Save uploads them
+  // to the Purchase Image Upload API. Entries are dropped once uploaded, or
+  // when the photo is removed / replaced.
+  final Map<XFile, _ProcessedPhoto> _processedPhotos = {};
+
+  // Last successful GPS fix — used as a fallback if a fresh fix is slow or
+  // fails, so a flaky GPS never blocks or fails a photo upload.
+  String _lastLocation = '';
+
   // Staff context for the ImageProcessor badge (Staff / ID / Time / Location
   // stamped onto every captured photo) — mirrors PackingScreen.dart.
   String _employeeId = '';
   String _employeeName = '';
 
   String _supplierQuery = '';
+
+  // The Autocomplete's own focus node — kept so we can drop focus once a
+  // supplier is chosen / the Add Product sheet opens. Otherwise focus returns
+  // to this field when the sheet closes and its suggestion list pops open again.
+  FocusNode? _supplierFocus;
 
   @override
   void initState() {
@@ -275,8 +378,14 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
       _loadError = null;
     });
     try {
+      // Filter the product catalog by the employee's current business type
+      // (saved at login / updated by the Hyviun-Velon toggle).
+      final profile = await _api.getEmployeeProfile();
+      final businessType =
+          (profile['current_business_type'] ?? '').toString().trim();
+
       final results = await Future.wait<List<Map<String, dynamic>>>([
-        _api.getQuickStoreProductList(),
+        _api.getQuickStoreProductList(businessType: businessType),
         _api.getPurchaseSuppliersList(),
         _api.getMilkCanList(),
       ]);
@@ -289,7 +398,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
       if (p != null) {
         if (p.supplierId != null) {
           final match = _suppliers.firstWhere(
-                (s) => s['user_id'].toString() == p.supplierId,
+            (s) => s['user_id'].toString() == p.supplierId,
             orElse: () => <String, dynamic>{},
           );
           if (match.isNotEmpty) {
@@ -299,7 +408,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
         }
         if (p.productId != null) {
           final match = _products.firstWhere(
-                (pr) => pr['product_id'].toString() == p.productId,
+            (pr) => pr['product_id'].toString() == p.productId,
             orElse: () => <String, dynamic>{},
           );
           if (match.isNotEmpty) {
@@ -324,11 +433,13 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   // Mirrors PurchaseActivity.kt's productNameATV item-click listener: picking
   // a product from the search list immediately adds it as a new step, with
   // a duplicate check against products already queued for this supplier.
-  void _addProduct(Map<String, dynamic> product,
-      {bool silent = false,
-      String? purReqId,
-      String? prefillQty,
-      String? prefillRate}) {
+  void _addProduct(
+    Map<String, dynamic> product, {
+    bool silent = false,
+    String? purReqId,
+    String? prefillQty,
+    String? prefillRate,
+  }) {
     if (_selectedSupplier == null) {
       if (!silent) _toast('Please select a supplier first');
       return;
@@ -350,6 +461,16 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
         // weight changes — Milk Qty = Milk Total Weight − Milk Can Weight,
         // matching the "58 → 55.57" example against a 2.43kg 5-Ltr can.
         item.canWeightCtrl.addListener(() => _recalcMilkQty(item));
+
+        // Milk does NOT collect Rate/Price — no price listeners here.
+        // Any rate/price controllers stay empty for milk so nothing
+        // accidentally reads a stale value later.
+        item.rateCtrl.clear();
+        item.priceCtrl.clear();
+
+        // Prefill still carries the approved quantity (milk qty) forward
+        // from a pending purchase requirement — the user just isn't asked
+        // to retype it.
         if (prefillQty != null && prefillQty.trim().isNotEmpty) {
           item.milkQtyCtrl.text = prefillQty.trim();
         }
@@ -382,10 +503,19 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
           item.qtyCtrl.text = prefillQty.trim();
         }
         if (prefillRate != null && prefillRate.trim().isNotEmpty) {
-          item.rateCtrl.text = prefillRate.trim();
+          final r = _parseNum(prefillRate);
+          if (r != null) {
+            item.rateCtrl.text = _indianFieldText(r);
+          } else {
+            item.rateCtrl.text = prefillRate.trim();
+          }
         }
       }
       _items.add(item);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _supplierFocus?.unfocus();
+      FocusManager.instance.primaryFocus?.unfocus();
     });
     // Jump straight to the card that was just added — whether it came from
     // Recent Purchases or the product search dropdown — instead of leaving
@@ -408,8 +538,9 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
 
   void _recalcMilkQty(_PurchaseLineItem item) {
     final weight = double.tryParse(item.canWeightCtrl.text.trim());
-    final canWeight =
-    double.tryParse((item.milkCan?['milk_can_weight'] ?? '').toString());
+    final canWeight = double.tryParse(
+      (item.milkCan?['milk_can_weight'] ?? '').toString(),
+    );
     if (weight == null || canWeight == null) return;
     final qty = weight - canWeight;
     final text = qty > 0 ? qty.toStringAsFixed(2) : '0';
@@ -420,21 +551,22 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
 
   // Solves Price = Qty × Rate whenever Qty or Rate was just edited, or
   // Rate = Price ÷ Qty whenever Price was just edited (with Qty known).
+  // Only used for non-milk items — milk does not collect Rate/Price.
   void _recalcPriceRate(_PurchaseLineItem item) {
-    final qty = double.tryParse(item.qtyCtrl.text.trim());
-    final rate = double.tryParse(item.rateCtrl.text.trim());
-    final price = double.tryParse(item.priceCtrl.text.trim());
+    final qty = _parseNum(item.calcQtyCtrl.text);
+    final rate = _parseNum(item.rateCtrl.text);
+    final price = _parseNum(item.priceCtrl.text);
 
     item.isSyncingCalc = true;
     try {
       if (item._lastEdited == 'price') {
         if (qty != null && qty != 0 && price != null) {
-          final computed = (price / qty).toStringAsFixed(2);
+          final computed = _indianFieldText(price / qty);
           if (item.rateCtrl.text != computed) item.rateCtrl.text = computed;
         }
       } else {
         if (qty != null && rate != null) {
-          final computed = (qty * rate).toStringAsFixed(2);
+          final computed = _indianFieldText(qty * rate);
           if (item.priceCtrl.text != computed) item.priceCtrl.text = computed;
         }
       }
@@ -444,6 +576,9 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   }
 
   void _removeItem(_PurchaseLineItem item) {
+    for (final x in item.images) {
+      if (x != null) _processedPhotos.remove(x);
+    }
     setState(() {
       item.dispose();
       _items.remove(item);
@@ -478,9 +613,25 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
         _toast('Please enter the milk weight for ${item.productName}');
         return false;
       }
+      if (item.sampleBoxCtrl.text.trim().isEmpty) {
+        _toast('Please enter the sample box number for ${item.productName}');
+        return false;
+      }
+      // Milk does NOT collect Rate / Price — no 5-digit check needed.
     } else {
-      if (item.qtyCtrl.text.trim().isEmpty) {
-        _toast('Please enter the quantity for ${item.productName}');
+      final qty = double.tryParse(item.qtyCtrl.text.trim());
+      if (qty == null || qty <= 0) {
+        _toast('Please enter a valid quantity for ${item.productName}');
+        return false;
+      }
+      final rate = _parseNum(item.rateCtrl.text) ?? 0;
+      final price = _parseNum(item.priceCtrl.text) ?? 0;
+      if (rate >= 100000) {
+        _toast('Rate for ${item.productName} must be within 5 digits');
+        return false;
+      }
+      if (price >= 100000000) {
+        _toast('Price for ${item.productName} must be within 8 digits');
         return false;
       }
     }
@@ -540,44 +691,56 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
 
   // ── Image capture ───────────────────────────────────────────────────────
   Future<void> _pickImage(
-      List<XFile?> bucket,
-      int index, {
-        required List<String?> uploadedNames,
-        required List<bool> uploading,
-        required bool isBill,
-        String productId = '',
-      }) async {
+    List<XFile?> bucket,
+    int index, {
+    required List<String?> uploadedNames,
+    required List<bool> uploading,
+    required bool isBill,
+    String productId = '',
+  }) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       backgroundColor: _white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.camera_alt, color: _accent),
-              title: const Text('Take Photo'),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+      builder:
+          (ctx) => SafeArea(
+            child: Wrap(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.camera_alt, color: _accent),
+                  title: const Text('Take Photo'),
+                  onTap: () => Navigator.pop(ctx, ImageSource.camera),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_library, color: _accent),
+                  title: const Text('Choose from Gallery'),
+                  onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+                ),
+              ],
             ),
-            ListTile(
-              leading: const Icon(Icons.photo_library, color: _accent),
-              title: const Text('Choose from Gallery'),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
+          ),
     );
     if (source == null) return;
 
+    // Start the GPS fix now, while the camera / gallery is still open, so the
+    // location is ready by the time the photo comes back instead of being
+    // waited on afterwards.
+    final locationFuture = _fetchLocation();
+
+    // The image processor downsizes to 1080px anyway, so there's no point
+    // handing it a 1600px original to decode first.
     final picked = await _picker.pickImage(
       source: source,
       imageQuality: 80,
-      maxWidth: 1600,
+      maxWidth: 1080,
     );
     if (picked == null) return;
+
+    // If this slot is being replaced, drop the old photo's resized copy.
+    final previous = bucket[index];
+    if (previous != null) _processedPhotos.remove(previous);
 
     // Store the XFile as-is — File(picked.path) throws
     // "Unsupported operation: Platform._pathSeparator" on Flutter Web,
@@ -585,56 +748,149 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     setState(() {
       bucket[index] = picked;
       uploadedNames[index] = null;
-      uploading[index] = true;
+      uploading[index] = true; // spinner on the thumbnail = "resizing"
     });
 
-    // Push the picture through the image proxy right away instead of
-    // waiting for the final Submit — Submit then just reuses this name.
-    final saved = await _uploadSingleImage(
+    // Send the photo to the image proxy for resizing right now, in the
+    // background. The Purchase Image Upload API is NOT called here — that only
+    // happens when Save is tapped, using the resized copy kept in memory.
+    _processing[picked] = _processPickedImage(
       picked,
+      bucket,
+      index,
+      uploading,
       isBill: isBill,
       productId: productId,
+      locationFuture: locationFuture,
     );
-    if (!mounted) return;
-    setState(() {
-      uploading[index] = false;
-      uploadedNames[index] = saved;
-    });
   }
 
-  // Processes and uploads a single picked photo through the image proxy,
-  // returning the server-assigned filename, or null if it failed (Submit
-  // will retry it as a fallback so a flaky moment at pick-time can't lose
-  // the photo).
-  Future<String?> _uploadSingleImage(
-      XFile xfile, {
-        required bool isBill,
-        String productId = '',
-      }) async {
+  // Resizes one freshly-picked photo and keeps the result in memory. The slot
+  // may have been cleared or refilled with a different photo while this was
+  // running, so the result is only kept if the slot still holds this photo.
+  // If the resize fails the photo simply has no resized copy, and Save will
+  // process it then.
+  Future<void> _processPickedImage(
+    XFile picked,
+    List<XFile?> bucket,
+    int index,
+    List<bool> uploading, {
+    required bool isBill,
+    required String productId,
+    required Future<String> locationFuture,
+  }) async {
+    _ProcessedPhoto? processed;
     try {
-      final location = await ImageProcessor.getCurrentLocation();
+      final location = await locationFuture;
       final timestamp = ImageProcessor.formatTimestamp(DateTime.now());
-      final supplierId = _selectedSupplier?['user_id']?.toString() ?? 'UNKNOWN';
-      final idPart = isBill ? '${supplierId}_Bill' : '${supplierId}_$productId';
-      final rawBytes = await xfile.readAsBytes();
-      final safeName = _safeXFileName(xfile);
-      final result = await ImageProcessor.smartProcessBytes(
-        bytes: rawBytes,
-        originalName: safeName.isEmpty
-            ? '${DateTime.now().millisecondsSinceEpoch}.jpg'
-            : safeName,
-        productId: idPart,
-        staff: StaffDetails(
-          employeeId: _employeeId,
-          employeeName: _employeeName,
-          timestamp: timestamp,
-          location: location,
-        ),
+      processed = await _processPhoto(
+        picked,
+        isBill: isBill,
+        productId: productId,
+        location: location,
+        timestamp: timestamp,
       );
-      return await _api.uploadPurchaseImage(result.bytes, result.suggestedFileName);
     } catch (_) {
-      return null;
+      processed = null;
     }
+    final result = processed;
+    _processing.remove(picked);
+    if (mounted && identical(bucket[index], picked)) {
+      setState(() {
+        if (result != null) _processedPhotos[picked] = result;
+        uploading[index] = false;
+      });
+    }
+  }
+
+  // GPS fix with a time limit. Never throws: on timeout or failure it falls
+  // back to the last known location so photo processing isn't held up.
+  Future<String> _fetchLocation() async {
+    try {
+      final loc = await ImageProcessor.getCurrentLocation().timeout(
+        const Duration(seconds: 8),
+      );
+      _lastLocation = loc;
+      return loc;
+    } catch (_) {
+      return _lastLocation;
+    }
+  }
+
+  List<XFile> _allPickedPhotos() {
+    final out = <XFile>[];
+    for (final x in _billImages) {
+      if (x != null) out.add(x);
+    }
+    for (final item in _items) {
+      for (final x in item.images) {
+        if (x != null) out.add(x);
+      }
+    }
+    return out;
+  }
+
+  // Waits only for photos that are still being resized; returns immediately
+  // when every photo is already done.
+  Future<void> _waitForProcessing() async {
+    final pending = <Future<void>>[];
+    for (final x in _allPickedPhotos()) {
+      final f = _processing[x];
+      if (f != null) pending.add(f);
+    }
+    if (pending.isNotEmpty) await Future.wait(pending);
+  }
+
+  // True if any photo still needs processing during Save: it has no server
+  // filename yet and no resized copy (its pick-time resize failed).
+  bool _hasUnprocessedPhotos() {
+    bool missing(List<XFile?> photos, List<String?> names) {
+      for (var i = 0; i < photos.length; i++) {
+        final x = photos[i];
+        if (x != null && names[i] == null && !_processedPhotos.containsKey(x)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (missing(_billImages, _billUploadedNames)) return true;
+    return _items.any((it) => missing(it.images, it.uploadedImageNames));
+  }
+
+  // Sends one picked photo through the image proxy (ImageProcessor: resize
+  // >1080px, JPEG convert, white bg, staff badge, quality 70) and returns the
+  // resized bytes + suggested file name. Does NOT upload anything.
+  Future<_ProcessedPhoto> _processPhoto(
+    XFile xfile, {
+    required bool isBill,
+    String productId = '',
+    required String location,
+    required String timestamp,
+  }) async {
+    final supplierId = _selectedSupplier?['user_id']?.toString() ?? 'UNKNOWN';
+    final idPart = isBill ? '${supplierId}_Bill' : '${supplierId}_$productId';
+    final rawBytes = await xfile.readAsBytes();
+    final safeName = _safeXFileName(xfile);
+    final result = await ImageProcessor.smartProcessBytes(
+      bytes: rawBytes,
+      originalName:
+          safeName.isEmpty
+              ? '${DateTime.now().millisecondsSinceEpoch}.jpg'
+              : safeName,
+      productId: idPart,
+      staff: StaffDetails(
+        employeeId: _employeeId,
+        employeeName: _employeeName,
+        timestamp: timestamp,
+        location: location,
+      ),
+    );
+    final out = result.bytes;
+    return _ProcessedPhoto(
+      out is Uint8List ? out : Uint8List.fromList(out),
+      result.suggestedFileName,
+    );
   }
 
   // Web's image_picker_for_web can hand back a raw JS `undefined` for
@@ -656,61 +912,60 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     }
   }
 
-  // ── Image processing + upload — mirrors PackingScreen.dart's
-  // _uploadImage(): fetch GPS + timestamp, run ImageProcessor.smartProcess
-  // (resize >1080px, JPEG convert, white bg, staff badge, quality 70), then
-  // upload the processed bytes under ImageProcessor's suggested file name.
+  // ── Save-time upload ─────────────────────────────────────────────────────
+  // Called from Save. Each photo has normally been resized already (at pick
+  // time), so this just sends the resized copy to the Purchase Image Upload
+  // API — the photos in a bucket go up in parallel. A photo whose pick-time
+  // resize failed is processed here first. Names already uploaded (e.g. on an
+  // earlier Save attempt) are reused rather than uploaded twice.
   Future<Map<String, String>> _uploadBucket(
-      List<XFile?> bucket,
-      List<String> keys, {
-        required bool isBill,
-        String productId = '',
-        required String location,
-        required String timestamp,
-        List<String?>? preUploaded,
-      }) async {
+    List<XFile?> bucket,
+    List<String> keys, {
+    required bool isBill,
+    String productId = '',
+    required String location,
+    required String timestamp,
+    List<String?>? preUploaded,
+  }) async {
     final names = <String, String>{};
     final supplierId = _selectedSupplier?['user_id']?.toString() ?? 'UNKNOWN';
     final idPart = isBill ? '${supplierId}_Bill' : '${supplierId}_$productId';
 
-    for (var i = 0; i < bucket.length; i++) {
+    Future<void> uploadOne(int i) async {
       final xfile = bucket[i];
-      if (xfile == null) continue;
+      if (xfile == null) return;
 
-      // Already pushed through the proxy at pick-time — reuse it instead
-      // of uploading the same photo twice.
       final already = preUploaded != null ? preUploaded[i] : null;
       if (already != null) {
         names[keys[i]] = already;
-        continue;
+        return;
       }
       try {
-        final rawBytes = await xfile.readAsBytes();
-        final safeName = _safeXFileName(xfile);
-        final result = await ImageProcessor.smartProcessBytes(
-          bytes: rawBytes,
-          originalName: safeName.isEmpty
-              ? '${DateTime.now().millisecondsSinceEpoch}.jpg'
-              : safeName,
-          productId: idPart,
-          staff: StaffDetails(
-            employeeId: _employeeId,
-            employeeName: _employeeName,
-            timestamp: timestamp,
-            location: location,
-          ),
-        );
+        final processed =
+            _processedPhotos[xfile] ??
+            await _processPhoto(
+              xfile,
+              isBill: isBill,
+              productId: productId,
+              location: location,
+              timestamp: timestamp,
+            );
         final saved = await _api.uploadPurchaseImage(
-          result.bytes,
-          result.suggestedFileName,
+          processed.bytes,
+          processed.fileName,
         );
         names[keys[i]] = saved;
+        if (preUploaded != null) preUploaded[i] = saved;
+        _processedPhotos.remove(xfile); // free the bytes
       } catch (e) {
         // Mirrors PurchaseEntry.php: even if processing/upload fails, keep
         // an intended filename so the entry can be corrected later.
-        names[keys[i]] = '${idPart}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        names[keys[i]] =
+            '${idPart}_${DateTime.now().millisecondsSinceEpoch}.jpg';
       }
     }
+
+    await Future.wait([for (var i = 0; i < bucket.length; i++) uploadOne(i)]);
     return names;
   }
 
@@ -758,9 +1013,14 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
 
     setState(() => _submitting = true);
     try {
-      // GPS + timestamp fetched once and reused for every photo in this
-      // submission (avoids re-requesting location per image).
-      final location = await ImageProcessor.getCurrentLocation();
+      // Photos picked a moment ago may still be resizing — wait for those
+      // rather than processing them a second time.
+      await _waitForProcessing();
+
+      // GPS is only needed if some photo's pick-time resize failed and it has
+      // to be processed now. When every photo is already resized (the normal
+      // case) Save doesn't wait on the GPS at all.
+      final location = _hasUnprocessedPhotos() ? await _fetchLocation() : '';
       final timestamp = ImageProcessor.formatTimestamp(DateTime.now());
 
       // Bill photos are uploaded once and reused across every product line
@@ -774,9 +1034,8 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
         preUploaded: _billUploadedNames,
       );
 
-      final effectiveDate = widget.prefill?.purchaseDate != null
-          ? _purchaseDate
-          : DateTime.now();
+      final effectiveDate =
+          widget.prefill?.purchaseDate != null ? _purchaseDate : DateTime.now();
       final effectiveSession =
           widget.prefill?.purchaseSession ?? _computeSession();
 
@@ -800,8 +1059,8 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             'pur_req_id': item.purReqId ?? '',
             'supplier_id': _selectedSupplier!['user_id'].toString(),
             'supplier_name':
-            '${_selectedSupplier!['first_name'] ?? ''} ${_selectedSupplier!['last_name'] ?? ''}'
-                .trim(),
+                '${_selectedSupplier!['first_name'] ?? ''} ${_selectedSupplier!['last_name'] ?? ''}'
+                    .trim(),
             'product_category_id': item.categoryId,
             'product_category_name': item.categoryName,
             'product_id': item.productId,
@@ -815,10 +1074,11 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
               'milk_can_id': item.milkCan!['milk_can_id'].toString(),
               'milk_can_name': item.milkCan!['milk_can_name'],
               'milk_can_weight':
-              (item.milkCan!['milk_can_weight'] ?? '0').toString(),
-              'milk_gross_weight': item.canWeightCtrl.text.trim().isEmpty
-                  ? '0'
-                  : item.canWeightCtrl.text.trim(),
+                  (item.milkCan!['milk_can_weight'] ?? '0').toString(),
+              'milk_gross_weight':
+                  item.canWeightCtrl.text.trim().isEmpty
+                      ? '0'
+                      : item.canWeightCtrl.text.trim(),
               'milk_qty': item.milkQtyCtrl.text.trim(),
               'sample_box_number': item.sampleBoxCtrl.text.trim(),
               'degree': '0',
@@ -826,17 +1086,20 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
               'snf': '0',
               'water_content': '0',
               'clr': '0',
+              // Milk has no Rate/Price — always sent as 0 per business rule.
               'item_qty': '0',
               'item_rate': '0',
               'item_purchase_price': '0',
             } else ...{
               'item_qty': item.qtyCtrl.text.trim(),
-              'item_purchase_price': item.priceCtrl.text.trim().isEmpty
-                  ? '0'
-                  : item.priceCtrl.text.trim(),
-              'item_rate': item.rateCtrl.text.trim().isEmpty
-                  ? '0'
-                  : item.rateCtrl.text.trim(),
+              'item_purchase_price':
+                  _rawNum(item.priceCtrl.text).isEmpty
+                      ? '0'
+                      : _rawNum(item.priceCtrl.text),
+              'item_rate':
+                  _rawNum(item.rateCtrl.text).isEmpty
+                      ? '0'
+                      : _rawNum(item.rateCtrl.text),
               'milk_can_id': '',
               'milk_can_name': '',
               'milk_can_weight': '0',
@@ -870,9 +1133,10 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
 
       if (!mounted) return;
 
-      final message = failures.isEmpty
-          ? '$successCount Purchase(s) added successfully!'
-          : '$successCount added, ${failures.length} failed (${failures.join(', ')})';
+      final message =
+          failures.isEmpty
+              ? '$successCount Purchase(s) added successfully!'
+              : '$successCount added, ${failures.length} failed (${failures.join(', ')})';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(message),
@@ -906,16 +1170,53 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
         backgroundColor: _white,
         foregroundColor: _ink,
         elevation: 0,
-        title: const Text(
-          'Purchase Entry',
-          style: TextStyle(fontWeight: FontWeight.w700),
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            Navigator.pop(context);
+          },
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF3B6FFF), Color(0xFF6366F1)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.shopping_basket_rounded,
+                size: 18,
+                color: _white,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text(
+              'Purchase Entry',
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: _ink,
+                letterSpacing: -0.3,
+              ),
+            ),
+          ],
         ),
       ),
-      body: _loadingLookups
-          ? const Center(child: CircularProgressIndicator(color: _accent))
-          : _loadError != null
-          ? _buildLoadError()
-          : _buildForm(),
+      body:
+          _loadingLookups
+              ? const Center(child: CircularProgressIndicator(color: _accent))
+              : _loadError != null
+              ? _buildLoadError()
+              : _buildForm(),
     );
   }
 
@@ -955,9 +1256,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   Widget _buildForm() {
     return Column(
       children: [
-        Expanded(
-          child: _reviewMode ? _buildReviewList() : _buildEditList(),
-        ),
+        Expanded(child: _reviewMode ? _buildReviewList() : _buildEditList()),
         if (_items.isNotEmpty) _bottomBar(),
       ],
     );
@@ -984,10 +1283,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
               _recentPurchasesInlineSection(),
-              if (_items.isEmpty)
-                _emptyProductsHint()
-              else
-                _itemsListSection(),
+              if (_items.isEmpty) _emptyProductsHint() else _itemsListSection(),
             ],
           ),
         ),
@@ -1031,9 +1327,9 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                   scrollDirection: Axis.horizontal,
                   itemCount: _recentPurchases.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) => _compactRecentPurchaseCard(
-                    _recentPurchases[index],
-                  ),
+                  itemBuilder:
+                      (context, index) =>
+                          _compactRecentPurchaseCard(_recentPurchases[index]),
                 ),
               ),
               _scrollFadeEdge(_white),
@@ -1071,8 +1367,10 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     );
   }
 
-  Widget _compactRecentPurchaseCard(Map<String, dynamic> product,
-      {VoidCallback? onTap}) {
+  Widget _compactRecentPurchaseCard(
+    Map<String, dynamic> product, {
+    VoidCallback? onTap,
+  }) {
     final productId = (product['product_id'] ?? '').toString();
     final productName = (product['product_name'] ?? '').toString();
     final categoryId = (product['category_id'] ?? '').toString();
@@ -1110,11 +1408,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                           shape: BoxShape.circle,
                           border: Border.all(color: _white, width: 1.2),
                         ),
-                        child: const Icon(
-                          Icons.check,
-                          size: 7,
-                          color: _white,
-                        ),
+                        child: const Icon(Icons.check, size: 7, color: _white),
                       ),
                     ),
                 ],
@@ -1199,6 +1493,10 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
       _toast('Please select a supplier first');
       return;
     }
+    // Drop focus from the supplier field BEFORE the sheet opens so it isn't
+    // restored (and its dropdown re-opened) when the sheet closes.
+    _supplierFocus?.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     String query = '';
     showModalBottomSheet(
       context: context,
@@ -1207,11 +1505,13 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (sheetCtx, setSheetState) {
-            final filtered = _filterOptions(
-              _products,
-              query,
-              (p) => (p['product_name'] ?? p['sub_category'] ?? '').toString(),
-            ).toList();
+            final filtered =
+                _filterOptions(
+                  _products,
+                  query,
+                  (p) =>
+                      (p['product_name'] ?? p['sub_category'] ?? '').toString(),
+                ).toList();
             final showRecent = query.isEmpty && _recentPurchases.isNotEmpty;
             return DraggableScrollableSheet(
               initialChildSize: 0.75,
@@ -1310,16 +1610,19 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                                     child: ListView.separated(
                                       scrollDirection: Axis.horizontal,
                                       itemCount: _recentPurchases.length,
-                                      separatorBuilder: (_, __) =>
-                                          const SizedBox(width: 10),
-                                      itemBuilder: (context, index) =>
-                                          _compactRecentPurchaseCard(
-                                        _recentPurchases[index],
-                                        onTap: () {
-                                          _addProduct(_recentPurchases[index]);
-                                          Navigator.pop(sheetCtx);
-                                        },
-                                      ),
+                                      separatorBuilder:
+                                          (_, __) => const SizedBox(width: 10),
+                                      itemBuilder:
+                                          (context, index) =>
+                                              _compactRecentPurchaseCard(
+                                                _recentPurchases[index],
+                                                onTap: () {
+                                                  _addProduct(
+                                                    _recentPurchases[index],
+                                                  );
+                                                  Navigator.pop(sheetCtx);
+                                                },
+                                              ),
                                     ),
                                   ),
                                   _scrollFadeEdge(_white),
@@ -1365,14 +1668,14 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   }
 
   Widget _sheetSectionLabel(String text) => Text(
-        text,
-        style: const TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w700,
-          color: _inkLight,
-          letterSpacing: 0.2,
-        ),
-      );
+    text,
+    style: const TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w700,
+      color: _inkLight,
+      letterSpacing: 0.2,
+    ),
+  );
 
   // One row in the "All Products" / "Search Results" list inside the Add
   // Product sheet — a simple tap target rather than the square Recent
@@ -1408,7 +1711,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
               Expanded(
                 child: Text(
                   productName.isEmpty ? '—' : productName,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 13.5,
@@ -1418,11 +1721,17 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 ),
               ),
               if (alreadyAdded)
-                const Icon(Icons.check_circle_rounded,
-                    color: _success, size: 18)
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: _success,
+                  size: 18,
+                )
               else
-                const Icon(Icons.chevron_right_rounded,
-                    color: _inkLighter, size: 20),
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: _inkLighter,
+                  size: 20,
+                ),
             ],
           ),
         ),
@@ -1462,7 +1771,8 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   };
 
   Widget _categoryIcon(String categoryId, {double size = 32}) {
-    final iconData = _categoryIconById[categoryId] ?? Icons.shopping_bag_rounded;
+    final iconData =
+        _categoryIconById[categoryId] ?? Icons.shopping_bag_rounded;
     return Container(
       width: size,
       height: size,
@@ -1548,8 +1858,8 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                           item.isMilk
                               ? 'Milk'
                               : (item.categoryName.isEmpty
-                              ? '—'
-                              : item.categoryName),
+                                  ? '—'
+                                  : item.categoryName),
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 12,
@@ -1567,11 +1877,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: _danger),
                       ),
-                      child: const Icon(
-                        Icons.close,
-                        color: _danger,
-                        size: 16,
-                      ),
+                      child: const Icon(Icons.close, color: _danger, size: 16),
                     ),
                   ),
                 ],
@@ -1695,9 +2001,8 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             SizedBox(
               height: 44,
               child: ElevatedButton(
-                onPressed: _submitting
-                    ? null
-                    : (_reviewMode ? _submit : _goToReview),
+                onPressed:
+                    _submitting ? null : (_reviewMode ? _submit : _goToReview),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _accent,
                   foregroundColor: _white,
@@ -1707,19 +2012,20 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                 ),
-                child: _submitting
-                    ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: _white,
-                  ),
-                )
-                    : Text(
-                  _reviewMode ? 'Submit' : 'Next',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
+                child:
+                    _submitting
+                        ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: _white,
+                          ),
+                        )
+                        : Text(
+                          _reviewMode ? 'Submit' : 'Next',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
               ),
             ),
           ],
@@ -1730,22 +2036,27 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
 
   // ── Review screen ─────────────────────────────────────────────────────────
   // Read-only purchased list (Non-Milk: product/qty/rate/amount, Milk:
-  // product/qty/rate) + bill image upload + totals, shown after Next and
-  // right before Submit.
+  // product/qty only — no rate/price for milk) + bill image upload + totals,
+  // shown after Next and right before Submit.
   Widget _buildReviewList() {
     final nonMilkItems = _items.where((i) => !i.isMilk).toList();
     final milkItems = _items.where((i) => i.isMilk).toList();
+
+    // Milk doesn't carry Rate/Price — only non-milk items contribute to
+    // Total Amount. Total Qty still includes milk qty (milk qty + non-milk
+    // qty).
     final totalAmount = nonMilkItems.fold<double>(
       0,
-          (sum, i) => sum + (double.tryParse(i.priceCtrl.text.trim()) ?? 0),
+      (sum, i) => sum + (_parseNum(i.priceCtrl.text) ?? 0),
     );
-    final totalQty = nonMilkItems.fold<double>(
-      0,
+    final totalQty =
+        nonMilkItems.fold<double>(
+          0,
           (sum, i) => sum + (double.tryParse(i.qtyCtrl.text.trim()) ?? 0),
-    ) +
+        ) +
         milkItems.fold<double>(
           0,
-              (sum, i) => sum + (double.tryParse(i.milkQtyCtrl.text.trim()) ?? 0),
+          (sum, i) => sum + (double.tryParse(i.milkQtyCtrl.text.trim()) ?? 0),
         );
 
     return ListView(
@@ -1758,8 +2069,9 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             children: [
               _reviewTable(
                 headers: const ['Product', 'Qty', 'Rate', 'Amount'],
-                flexes: const [4, 2, 3, 3],
+                flexes: const [3, 2, 3, 4],
                 rightAlign: const [false, true, true, true],
+                currencyColumns: const [false, false, true, true],
                 gapBeforeIndex: 3,
                 leadingWidth: 22,
                 leadingHeader: 'S.No',
@@ -1787,21 +2099,22 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             title: 'Milk',
             icon: Icons.water_drop_outlined,
             children: [
+              // Milk has no Rate/Price — only Product + Qty are shown.
               _reviewTable(
-                headers: const ['Product', 'Qty', 'Rate'],
-                flexes: const [3, 1, 1],
-                rightAlign: const [false, true, true],
-                rows: milkItems
-                    .map(
-                      (i) => [
-                    i.productName,
-                    i.milkQtyCtrl.text.trim().isEmpty
-                        ? '—'
-                        : i.milkQtyCtrl.text.trim(),
-                    '—', // Milk purchases don't carry a rate in this flow.
-                  ],
-                )
-                    .toList(),
+                headers: const ['Product', 'Qty'],
+                flexes: const [5, 3],
+                rightAlign: const [false, true],
+                rows:
+                    milkItems
+                        .map(
+                          (i) => [
+                            i.productName,
+                            i.milkQtyCtrl.text.trim().isEmpty
+                                ? '—'
+                                : i.milkQtyCtrl.text.trim(),
+                          ],
+                        )
+                        .toList(),
               ),
             ],
           ),
@@ -1811,7 +2124,12 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             title: 'Upload Bill Images *',
             icon: Icons.receipt_long_outlined,
             children: [
-              _imageRow(_billImages, _billUploadedNames, _billUploading, isBill: true),
+              _imageRow(
+                _billImages,
+                _billUploadedNames,
+                _billUploading,
+                isBill: true,
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -1824,14 +2142,18 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             const SizedBox(height: 8),
             _summaryRow('Total Qty', totalQty.toStringAsFixed(2)),
             const SizedBox(height: 8),
-            _summaryRow('Total Amount', _formatMoney(totalAmount.toStringAsFixed(2))),
+            _summaryRow(
+              'Total Amount',
+              _formatMoney(totalAmount.toStringAsFixed(2)),
+              currency: true,
+            ),
           ],
         ),
       ],
     );
   }
 
-  Widget _summaryRow(String label, String value) {
+  Widget _summaryRow(String label, String value, {bool currency = false}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -1843,8 +2165,14 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             color: _inkLight,
           ),
         ),
-        Text(
-          value,
+        Text.rich(
+          TextSpan(
+            children: [
+              if (currency)
+                const TextSpan(text: '₹ ', style: TextStyle(color: _inkLight)),
+              TextSpan(text: value),
+            ],
+          ),
           style: const TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w800,
@@ -1859,7 +2187,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   // "123456.5" → "1,23,456.50") for Rate/Amount display. Non-numeric or
   // empty input passes through unchanged (rendered as "—" upstream).
   String _formatMoney(String raw) {
-    final trimmed = raw.trim();
+    final trimmed = _rawNum(raw);
     if (trimmed.isEmpty) return '—';
     final value = double.tryParse(trimmed);
     if (value == null) return trimmed;
@@ -1889,39 +2217,86 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     required List<int> flexes,
     required List<List<String>> rows,
     List<bool>? rightAlign,
+    List<bool>? currencyColumns,
     int? gapBeforeIndex,
     double? leadingWidth,
     String? leadingHeader,
     List<String>? leadingValues,
   }) {
-    Widget cell(String text, int flex, {bool isHeader = false, bool alignRight = false}) {
+    Widget cell(
+      String text,
+      int flex, {
+      bool isHeader = false,
+      bool alignRight = false,
+      bool currency = false,
+    }) {
+      // Rate / Amount values: grey "₹ " + one space, then the value. Wrapped
+      // in a scale-down FittedBox so a large amount shrinks slightly instead
+      // of being clipped with an ellipsis in its narrow column.
+      if (currency && !isHeader && text != '—') {
+        return Expanded(
+          flex: flex,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(
+                      text: '₹ ',
+                      style: TextStyle(color: _inkLight),
+                    ),
+                    TextSpan(text: text),
+                  ],
+                ),
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: _ink,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      // Right-aligned (numeric) columns stay single-line — Qty/Rate/Amount
+      // are short. The left-aligned Product name column gets no line cap
+      // at all, so a long name always shows in full instead of being cut
+      // off with an ellipsis after a fixed number of lines.
+      final wrap = !isHeader && !alignRight;
       return Expanded(
         flex: flex,
         child: Text(
           text,
-          overflow: TextOverflow.ellipsis,
-          maxLines: 1,
+          overflow: wrap ? TextOverflow.visible : TextOverflow.ellipsis,
+          maxLines: wrap ? null : 1,
+          softWrap: wrap,
           textAlign: alignRight ? TextAlign.right : TextAlign.left,
-          style: isHeader
-              ? const TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: _inkLight,
-          )
-              : const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: _ink,
-          ),
+          style:
+              isHeader
+                  ? const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: _inkLight,
+                  )
+                  : const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: _ink,
+                  ),
         ),
       );
     }
 
     List<Widget> rowCells(
-        List<String> values, {
-          required bool isHeader,
-          String? leading,
-        }) {
+      List<String> values, {
+      required bool isHeader,
+      String? leading,
+    }) {
       final widgets = <Widget>[];
       if (leadingWidth != null) {
         widgets.add(
@@ -1930,17 +2305,18 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             child: Text(
               leading ?? '',
               overflow: TextOverflow.ellipsis,
-              style: isHeader
-                  ? const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: _inkLight,
-              )
-                  : const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: _ink,
-              ),
+              style:
+                  isHeader
+                      ? const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: _inkLight,
+                      )
+                      : const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: _ink,
+                      ),
             ),
           ),
         );
@@ -1950,12 +2326,19 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
         if (gapBeforeIndex != null && c == gapBeforeIndex) {
           widgets.add(const SizedBox(width: 14));
         }
-        widgets.add(cell(
-          values[c],
-          flexes[c],
-          isHeader: isHeader,
-          alignRight: rightAlign != null && c < rightAlign.length && rightAlign[c],
-        ));
+        widgets.add(
+          cell(
+            values[c],
+            flexes[c],
+            isHeader: isHeader,
+            alignRight:
+                rightAlign != null && c < rightAlign.length && rightAlign[c],
+            currency:
+                currencyColumns != null &&
+                c < currencyColumns.length &&
+                currencyColumns[c],
+          ),
+        );
       }
       return widgets;
     }
@@ -1963,11 +2346,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     return Column(
       children: [
         Row(
-          children: rowCells(
-            headers,
-            isHeader: true,
-            leading: leadingHeader,
-          ),
+          children: rowCells(headers, isHeader: true, leading: leadingHeader),
         ),
         const SizedBox(height: 8),
         Divider(color: _border, height: 1),
@@ -1979,9 +2358,10 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
               children: rowCells(
                 rows[r],
                 isHeader: false,
-                leading: leadingValues != null && r < leadingValues.length
-                    ? leadingValues[r]
-                    : null,
+                leading:
+                    leadingValues != null && r < leadingValues.length
+                        ? leadingValues[r]
+                        : null,
               ),
             ),
           ),
@@ -1994,7 +2374,8 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   // Quantity, Rate and Price sit in a single row, each with its own label
   // directly above it; whichever two are filled in solve for the third
   // automatically. Price gets a bit more room than Qty/Rate since it's
-  // usually the largest computed value (Qty × Rate).
+  // usually the largest computed value (Qty × Rate). Only used for non-milk
+  // products.
   List<Widget> _nonMilkFields(_PurchaseLineItem item) {
     return [
       Row(
@@ -2008,8 +2389,11 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 _label('Qty *'),
                 TextFormField(
                   controller: item.qtyCtrl,
-                  keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: false,
+                  ),
+                  inputFormatters: [_positiveNumberFormatter(maxDecimals: 3)],
                   style: const TextStyle(fontSize: 13),
                   decoration: _numberFieldDecoration(),
                 ),
@@ -2025,10 +2409,13 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 _label('Rate *'),
                 TextFormField(
                   controller: item.rateCtrl,
-                  keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: false,
+                  ),
+                  inputFormatters: [_indianNumberFormatter()],
                   style: const TextStyle(fontSize: 13),
-                  decoration: _numberFieldDecoration(),
+                  decoration: _currencyFieldDecoration(),
                 ),
               ],
             ),
@@ -2042,10 +2429,13 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 _label('Price *'),
                 TextFormField(
                   controller: item.priceCtrl,
-                  keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: false,
+                  ),
+                  inputFormatters: [_indianNumberFormatter(maxIntDigits: 8)],
                   style: const TextStyle(fontSize: 13),
-                  decoration: _numberFieldDecoration(),
+                  decoration: _currencyFieldDecoration(),
                 ),
               ],
             ),
@@ -2055,9 +2445,10 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     ];
   }
 
-  // Layout matches the reference screenshots: Milk Can + Milk Total Weight
-  // on one row, Milk Qty (auto-calculated, read-only) + Sample Box Number
-  // on the next.
+  // Milk layout: Milk Can + Milk Total Weight on one row, Milk Qty
+  // (auto-calculated, read-only) + Sample Box Number on the next.
+  // Rate / Price are NOT collected for milk — the backend receives 0 for
+  // both (see _submit()).
   List<Widget> _milkFields(_PurchaseLineItem item) {
     return [
       Row(
@@ -2066,10 +2457,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _label('Milk Can'),
-                _milkCanDropdown(item),
-              ],
+              children: [_label('Milk Can'), _milkCanDropdown(item)],
             ),
           ),
           const SizedBox(width: 12),
@@ -2080,8 +2468,11 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 _label('Milk Total Weight'),
                 TextFormField(
                   controller: item.canWeightCtrl,
-                  keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: false,
+                  ),
+                  inputFormatters: [_positiveNumberFormatter()],
                   decoration: _fieldDecoration(),
                 ),
               ],
@@ -2101,10 +2492,12 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 TextFormField(
                   controller: item.milkQtyCtrl,
                   readOnly: true,
-                  keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-                  decoration:
-                  _fieldDecoration().copyWith(fillColor: _accentSoft),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: _fieldDecoration().copyWith(
+                    fillColor: _accentSoft,
+                  ),
                 ),
               ],
             ),
@@ -2114,9 +2507,14 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _label('Sample Box Number'),
+                _label('Sample Box Number *'),
                 TextFormField(
                   controller: item.sampleBoxCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(5),
+                  ],
                   decoration: _fieldDecoration(),
                 ),
               ],
@@ -2145,22 +2543,24 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
           dropdownColor: _white,
           borderRadius: BorderRadius.circular(12),
           style: const TextStyle(fontSize: 13, color: _ink),
-          items: _milkCans
-              .map(
-                (m) => DropdownMenuItem(
-              value: m,
-              child: Text(
-                '${m['milk_can_name']}',
-                style: const TextStyle(fontSize: 13, color: _ink),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          )
-              .toList(),
-          onChanged: (v) => setState(() {
-            item.milkCan = v;
-            _recalcMilkQty(item);
-          }),
+          items:
+              _milkCans
+                  .map(
+                    (m) => DropdownMenuItem(
+                      value: m,
+                      child: Text(
+                        '${m['milk_can_name']}',
+                        style: const TextStyle(fontSize: 13, color: _ink),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+          onChanged:
+              (v) => setState(() {
+                item.milkCan = v;
+                _recalcMilkQty(item);
+              }),
         ),
       ),
     );
@@ -2220,10 +2620,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
     return InputDecoration(
       filled: true,
       fillColor: _surface,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 12,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: _border),
@@ -2244,10 +2641,17 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   // itself, clipping trailing digits on larger computed values.
   InputDecoration _numberFieldDecoration() {
     return _fieldDecoration().copyWith(
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 12,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+    );
+  }
+
+  // Rate / Price fields: a grey "₹ " (symbol + one space) sits in front of the
+  // value. It's a display-only prefix — it isn't part of the controller's
+  // text, so parsing, auto-calculation and the submitted value are unchanged.
+  InputDecoration _currencyFieldDecoration() {
+    return _numberFieldDecoration().copyWith(
+      prefixText: '₹ ',
+      prefixStyle: const TextStyle(fontSize: 13, color: _inkLight),
     );
   }
 
@@ -2255,10 +2659,10 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   // default ArrayAdapter filtering behaves in PurchaseActivity.kt: a
   // case-insensitive substring match against the visible label.
   Iterable<Map<String, dynamic>> _filterOptions(
-      List<Map<String, dynamic>> source,
-      String query,
-      String Function(Map<String, dynamic>) label,
-      ) {
+    List<Map<String, dynamic>> source,
+    String query,
+    String Function(Map<String, dynamic>) label,
+  ) {
     if (query.isEmpty) return source;
     final q = query.toLowerCase();
     return source.where((o) => label(o).toLowerCase().contains(q));
@@ -2278,13 +2682,17 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             _supplierQuery = v.text;
             return _filterOptions(_suppliers, v.text, label);
           },
-          onSelected: (s) => setState(() {
-            _selectedSupplier = s;
-            _recentPurchases = [];
-            _loadRecentPurchases();
-          }),
-          optionsViewBuilder: (context, onSelected, options) =>
-              _dropdownOptionsView(
+          onSelected: (s) {
+            _supplierFocus?.unfocus();
+            FocusManager.instance.primaryFocus?.unfocus();
+            setState(() {
+              _selectedSupplier = s;
+              _recentPurchases = [];
+              _loadRecentPurchases();
+            });
+          },
+          optionsViewBuilder:
+              (context, onSelected, options) => _dropdownOptionsView(
                 width: constraints.maxWidth,
                 options: options.toList(),
                 labelOf: label,
@@ -2293,6 +2701,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 onSelected: onSelected,
               ),
           fieldViewBuilder: (context, controller, focusNode, onSubmit) {
+            _supplierFocus = focusNode;
             if (_selectedSupplier != null && controller.text.isEmpty) {
               controller.text = label(_selectedSupplier!);
             }
@@ -2309,16 +2718,22 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                   size: 20,
                   color: _accent,
                 ),
-                suffixIcon: controller.text.isEmpty
-                    ? null
-                    : IconButton(
-                  icon: const Icon(Icons.close, size: 18, color: _inkLight),
-                  onPressed: () => setState(() {
-                    controller.clear();
-                    _selectedSupplier = null;
-                    _recentPurchases = [];
-                  }),
-                ),
+                suffixIcon:
+                    controller.text.isEmpty
+                        ? null
+                        : IconButton(
+                          icon: const Icon(
+                            Icons.close,
+                            size: 18,
+                            color: _inkLight,
+                          ),
+                          onPressed:
+                              () => setState(() {
+                                controller.clear();
+                                _selectedSupplier = null;
+                                _recentPurchases = [];
+                              }),
+                        ),
               ),
             );
           },
@@ -2355,58 +2770,65 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: _accentSoft, width: 1.2),
           ),
-          child: options.isEmpty
-              ? Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Icon(Icons.search_off, size: 16, color: _inkLighter),
-                const SizedBox(width: 8),
-                Text(
-                  'No matches found',
-                  style: const TextStyle(color: _inkLight, fontSize: 13),
-                ),
-              ],
-            ),
-          )
-              : ListView.separated(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            shrinkWrap: true,
-            itemCount: options.length,
-            separatorBuilder: (_, __) =>
-                Divider(height: 1, color: _border),
-            itemBuilder: (context, index) {
-              final option = options[index];
-              return InkWell(
-                onTap: () => onSelected(option),
-                hoverColor: _accentSoft,
-                splashColor: _accentSoft,
-                highlightColor: _accentSoft,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: _accentSoft,
-                          borderRadius: BorderRadius.circular(8),
+          child:
+              options.isEmpty
+                  ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Icon(Icons.search_off, size: 16, color: _inkLighter),
+                        const SizedBox(width: 8),
+                        Text(
+                          'No matches found',
+                          style: const TextStyle(
+                            color: _inkLight,
+                            fontSize: 13,
+                          ),
                         ),
-                        child: Icon(icon, size: 14, color: _accent),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _highlightedLabel(labelOf(option), query),
-                      ),
-                    ],
+                      ],
+                    ),
+                  )
+                  : ListView.separated(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    shrinkWrap: true,
+                    itemCount: options.length,
+                    separatorBuilder:
+                        (_, __) => Divider(height: 1, color: _border),
+                    itemBuilder: (context, index) {
+                      final option = options[index];
+                      return InkWell(
+                        onTap: () => onSelected(option),
+                        hoverColor: _accentSoft,
+                        splashColor: _accentSoft,
+                        highlightColor: _accentSoft,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: _accentSoft,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(icon, size: 14, color: _accent),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _highlightedLabel(
+                                  labelOf(option),
+                                  query,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                ),
-              );
-            },
-          ),
         ),
       ),
     );
@@ -2448,22 +2870,25 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   }
 
   Widget _imageRow(
-      List<XFile?> bucket,
-      List<String?> uploadedNames,
-      List<bool> uploading, {
-        required bool isBill,
-        String productId = '',
-      }) {
+    List<XFile?> bucket,
+    List<String?> uploadedNames,
+    List<bool> uploading, {
+    required bool isBill,
+    String productId = '',
+  }) {
     return Row(
       children: List.generate(3, (i) {
         final xfile = bucket[i];
         // On web, XFile.path is an object URL (needs NetworkImage);
         // on mobile it's a real file path (needs FileImage). Constructing
         // File() on web throws "Unsupported operation: Platform._pathSeparator".
-        final ImageProvider? preview = xfile == null
-            ? null
-            : (kIsWeb ? NetworkImage(xfile.path) : FileImage(File(xfile.path)))
-        as ImageProvider?;
+        final ImageProvider? preview =
+            xfile == null
+                ? null
+                : (kIsWeb
+                        ? NetworkImage(xfile.path)
+                        : FileImage(File(xfile.path)))
+                    as ImageProvider?;
         return Expanded(
           child: Padding(
             padding: EdgeInsets.only(right: i < 2 ? 10 : 0),
@@ -2481,18 +2906,22 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                 } else {
                   _previewImage(
                     xfile,
-                    onRemove: () => setState(() {
-                      bucket[i] = null;
-                      uploadedNames[i] = null;
-                    }),
-                    onReplace: () => _pickImage(
-                      bucket,
-                      i,
-                      uploadedNames: uploadedNames,
-                      uploading: uploading,
-                      isBill: isBill,
-                      productId: productId,
-                    ),
+                    onRemove:
+                        () => setState(() {
+                          _processedPhotos.remove(xfile);
+                          bucket[i] = null;
+                          uploadedNames[i] = null;
+                          uploading[i] = false;
+                        }),
+                    onReplace:
+                        () => _pickImage(
+                          bucket,
+                          i,
+                          uploadedNames: uploadedNames,
+                          uploading: uploading,
+                          isBill: isBill,
+                          productId: productId,
+                        ),
                   );
                 }
               },
@@ -2506,89 +2935,91 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
                       color: xfile != null ? _accent : _border,
                       style: BorderStyle.solid,
                     ),
-                    image: preview != null
-                        ? DecorationImage(
-                      image: preview,
-                      fit: BoxFit.cover,
-                    )
-                        : null,
+                    image:
+                        preview != null
+                            ? DecorationImage(image: preview, fit: BoxFit.cover)
+                            : null,
                   ),
-                  child: xfile == null
-                      ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        isBill
-                            ? Icons.receipt_long_outlined
-                            : Icons.camera_alt_outlined,
-                        color: _accent,
-                        size: 22,
-                      ),
-                    ],
-                  )
-                      : Stack(
-                    children: [
-                      if (uploading[i])
-                        Positioned.fill(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: Colors.black38,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Center(
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: _white,
+                  child:
+                      xfile == null
+                          ? Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                isBill
+                                    ? Icons.receipt_long_outlined
+                                    : Icons.camera_alt_outlined,
+                                color: _accent,
+                                size: 22,
+                              ),
+                            ],
+                          )
+                          : Stack(
+                            children: [
+                              if (uploading[i])
+                                Positioned.fill(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: Colors.black38,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: const Center(
+                                      child: SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: _white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              // Tiny "tap to preview" affordance, bottom-left, so
+                              // it doesn't compete with the remove (×) button.
+                              Positioned(
+                                left: 4,
+                                bottom: 4,
+                                child: Container(
+                                  padding: const EdgeInsets.all(3),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.black45,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.zoom_in_rounded,
+                                    color: _white,
+                                    size: 12,
+                                  ),
                                 ),
                               ),
-                            ),
+                              Align(
+                                alignment: Alignment.topRight,
+                                child: GestureDetector(
+                                  onTap:
+                                      () => setState(() {
+                                        _processedPhotos.remove(xfile);
+                                        bucket[i] = null;
+                                        uploadedNames[i] = null;
+                                        uploading[i] = false;
+                                      }),
+                                  child: Container(
+                                    margin: const EdgeInsets.all(4),
+                                    padding: const EdgeInsets.all(2),
+                                    decoration: const BoxDecoration(
+                                      color: Colors.black54,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.close,
+                                      color: _white,
+                                      size: 14,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      // Tiny "tap to preview" affordance, bottom-left, so
-                      // it doesn't compete with the remove (×) button.
-                      Positioned(
-                        left: 4,
-                        bottom: 4,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: const BoxDecoration(
-                            color: Colors.black45,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.zoom_in_rounded,
-                            color: _white,
-                            size: 12,
-                          ),
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment.topRight,
-                        child: GestureDetector(
-                          onTap: () => setState(() {
-                            bucket[i] = null;
-                            uploadedNames[i] = null;
-                          }),
-                          child: Container(
-                            margin: const EdgeInsets.all(4),
-                            padding: const EdgeInsets.all(2),
-                            decoration: const BoxDecoration(
-                              color: Colors.black54,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.close,
-                              color: _white,
-                              size: 14,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -2602,71 +3033,73 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen>
   // replace it (re-open the picker) or remove it outright — tapping the
   // thumbnail no longer silently jumps straight into "pick a new photo".
   void _previewImage(
-      XFile xfile, {
-        required VoidCallback onRemove,
-        required VoidCallback onReplace,
-      }) {
-    final ImageProvider provider = kIsWeb
-        ? NetworkImage(xfile.path) as ImageProvider
-        : FileImage(File(xfile.path));
+    XFile xfile, {
+    required VoidCallback onRemove,
+    required VoidCallback onReplace,
+  }) {
+    final ImageProvider provider =
+        kIsWeb
+            ? NetworkImage(xfile.path) as ImageProvider
+            : FileImage(File(xfile.path));
     showDialog(
       context: context,
       barrierColor: Colors.black87,
-      builder: (dialogCtx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(context).size.height * 0.6,
-                ),
-                child: Image(image: provider, fit: BoxFit.contain),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 10,
-              runSpacing: 10,
+      builder:
+          (dialogCtx) => Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(dialogCtx);
-                    onReplace();
-                  },
-                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                  label: const Text('Replace'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _white,
-                    side: const BorderSide(color: _white),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.6,
+                    ),
+                    child: Image(image: provider, fit: BoxFit.contain),
                   ),
                 ),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(dialogCtx);
-                    onRemove();
-                  },
-                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                  label: const Text('Remove'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _danger,
-                    foregroundColor: _white,
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogCtx),
-                  style: TextButton.styleFrom(foregroundColor: _white),
-                  child: const Text('Close'),
+                const SizedBox(height: 16),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(dialogCtx);
+                        onReplace();
+                      },
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                      label: const Text('Replace'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _white,
+                        side: const BorderSide(color: _white),
+                      ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(dialogCtx);
+                        onRemove();
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Remove'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _danger,
+                        foregroundColor: _white,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogCtx),
+                      style: TextButton.styleFrom(foregroundColor: _white),
+                      child: const Text('Close'),
+                    ),
+                  ],
                 ),
               ],
             ),
-          ],
-        ),
-      ),
+          ),
     );
   }
 }

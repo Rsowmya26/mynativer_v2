@@ -1,4 +1,5 @@
 // lib/screens/operations/live_orders_list_screen.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,6 +10,32 @@ import 'place_order_screen.dart';
 // ─────────────────────────────────────────────────────────────────────────────
 // MODEL
 // ─────────────────────────────────────────────────────────────────────────────
+/// Formats a price with exactly 2 decimals (rounded) and Indian digit grouping.
+/// 5 -> 5.00 | 1234.5 -> 1,234.50 | 100000 -> 1,00,000.00 | 12345678.9 -> 1,23,45,678.90
+String _formatPrice(double value) {
+  if (value.isNaN || value.isInfinite) return '0.00';
+  final negative = value < 0;
+  final parts = value.abs().toStringAsFixed(2).split('.');
+  final intPart = parts[0];
+  final decPart = parts[1];
+
+  String grouped;
+  if (intPart.length <= 3) {
+    grouped = intPart;
+  } else {
+    final last3 = intPart.substring(intPart.length - 3);
+    var rest = intPart.substring(0, intPart.length - 3);
+    final chunks = <String>[];
+    while (rest.length > 2) {
+      chunks.insert(0, rest.substring(rest.length - 2));
+      rest = rest.substring(0, rest.length - 2);
+    }
+    if (rest.isNotEmpty) chunks.insert(0, rest);
+    grouped = '${chunks.join(',')},$last3';
+  }
+  return '${negative ? '-' : ''}$grouped.$decPart';
+}
+
 class LiveOrderSummary {
   final int ordersTotal;
   final int ordersToday;
@@ -80,7 +107,8 @@ class LiveOrder {
   final String orderType;
   final double orderValue;
   final String transactionId;
-  final String paymentStatus; // 'paid' | 'unpaid'
+  final String paymentStatus; // raw value from API
+  final String paymentStatusLabel; // display text from API
   final String paymentMode; // 'POD' | 'Online Payment'
   final bool isDelivered;
   final String deliveryPersonId;
@@ -112,7 +140,8 @@ class LiveOrder {
     required this.orderType,
     this.orderValue = 0.0,
     this.transactionId = '',
-    this.paymentStatus = 'unpaid',
+    this.paymentStatus = '',
+    this.paymentStatusLabel = '',
     this.paymentMode = '',
     this.isDelivered = false,
     this.deliveryPersonId = '',
@@ -145,7 +174,8 @@ class LiveOrder {
     orderType: j['order_type'] ?? '',
     orderValue: ((j['order_value']) as num?)?.toDouble() ?? 0.0,
     transactionId: j['transaction_id'] ?? '',
-    paymentStatus: j['payment_status'] ?? 'unpaid',
+    paymentStatus: j['payment_status'] ?? '',
+    paymentStatusLabel: j['payment_status_label'] ?? j['payment_status'] ?? '',
     paymentMode: j['payment_mode'] ?? '',
     isDelivered: j['is_delivered'] == true,
     deliveryPersonId: j['delivery_person_id'] ?? '',
@@ -164,17 +194,29 @@ class LiveOrder {
 
   // ── Order stage → color map ─────────────────────────────────────────────
   static const Map<String, Color> _stageColors = {
-    'Order Placed': Color(0xFF2563EB), // Blue
-    'Order Approval': Color(0xFF4F46E5), // Indigo
-    'Packed': Color(0xFF0F766E), // Teal
-    'Packing Approval': Color(0xFF7C3AED), // Purple
-    'Delivery Grouping': Color(0xFF0891B2), // Cyan
-    'Delivery Approval': Color(0xFF6D28D9), // Violet
-    'Payment Received': Color(0xFF16A34A), // Green
-    'Payment Approval': Color(0xFF059669), // Emerald
-    'Delivered': Color(0xFF15803D), // Dark Green
-    'Billed': Color(0xFF475569), // Slate
-    'Canceled': Color(0xFFDC2626), // Red
+    'Order Placed': Color(0xFF2563EB),
+    'Order Approved': Color(0xFF4F46E5),
+    'Packed': Color(0xFF0F766E),
+    'Packing Approved': Color(0xFF7C3AED),
+    'Delivery Grouped': Color(0xFF0891B2),
+    'Delivery Approved': Color(0xFF6D28D9),
+    'Payment Received': Color(0xFF16A34A),
+    'Payment Approved': Color(0xFF059669),
+    'Delivered': Color(0xFF15803D),
+    'Return Raised': Color(0xFFD97706),
+    'Return Approved': Color(0xFFB45309),
+    'Return Grouped': Color(0xFF0E7490),
+    'Return Picked Up': Color(0xFF9333EA),
+    'Return Completed': Color(0xFF166534),
+    'Cancelled': Color(0xFFDC2626),
+    'Return Cancelled': Color(0xFF991B1B),
+    'Order Approval': Color(0xFF4F46E5),
+    'Packing Approval': Color(0xFF7C3AED),
+    'Delivery Grouping': Color(0xFF0891B2),
+    'Delivery Approval': Color(0xFF6D28D9),
+    'Payment Approval': Color(0xFF059669),
+    'Billed': Color(0xFF475569),
+    'Canceled': Color(0xFFDC2626),
   };
 
   Color get stageColor => _stageColors[currentStage] ?? const Color(0xFF6B7280);
@@ -211,11 +253,19 @@ class LiveOrder {
 
   bool get isStaffOrder => orderSource.toLowerCase().contains('staff');
 
-  // paid -> green, unpaid -> red (plain text color, no badge)
-  Color get paymentStatusColor =>
-      paymentStatus.toLowerCase() == 'paid'
-          ? const Color(0xFF16A34A)
-          : const Color(0xFFDC2626);
+  // Text always comes from the API. Color only styles it; unknown -> grey.
+  Color get paymentStatusColor {
+    switch (paymentStatus.toLowerCase()) {
+      case 'paid':
+        return const Color(0xFF16A34A); // green
+      case 'partially_paid':
+        return const Color(0xFFF59E0B); // amber
+      case 'unpaid':
+        return const Color(0xFFDC2626); // red
+      default:
+        return const Color(0xFF6B7280); // grey
+    }
+  }
 
   // POD -> amber, Online Payment -> blue, anything else -> neutral grey
   Color get paymentModeColor {
@@ -263,6 +313,9 @@ class LiveOrdersListScreen extends StatefulWidget {
 class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   final ApiService _apiService = ApiService();
   final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _searchDebounce; // live-search debounce
+  int _loadSeq = 0; // guards against stale/out-of-order responses
+  static const Duration _searchDelay = Duration(milliseconds: 300);
 
   // ── Design tokens ──────────────────────────────────────────────────────────
   static const Color _white = Color(0xFFFFFFFF);
@@ -311,8 +364,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   List<Map<String, dynamic>> _customerList = [];
   List<Map<String, dynamic>> _categoryList = [];
   List<Map<String, dynamic>> _productList = [];
-  // Only employees with designation "Delivery Executive" are eligible delivery
-  // staff — filtered client-side from the full delivery-employee list.
+  // All employees returned by the delivery-employee API (no designation filter).
   List<Map<String, dynamic>> _deliveryPersonList = [];
   bool _filterDataLoading = false;
 
@@ -332,24 +384,24 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       'color': Color(0xFF2563EB),
     },
     {
-      'key': 'Order Approval',
-      'label': 'Order Approval',
+      'key': 'Order Approved',
+      'label': 'Order Approved',
       'color': Color(0xFF4F46E5),
     },
     {'key': 'Packed', 'label': 'Packed', 'color': Color(0xFF0F766E)},
     {
-      'key': 'Packing Approval',
-      'label': 'Packing Approval',
+      'key': 'Packing Approved',
+      'label': 'Packing Approved',
       'color': Color(0xFF7C3AED),
     },
     {
-      'key': 'Delivery Grouping',
-      'label': 'Delivery Grouping',
+      'key': 'Delivery Grouped',
+      'label': 'Delivery Grouped',
       'color': Color(0xFF0891B2),
     },
     {
-      'key': 'Delivery Approval',
-      'label': 'Delivery Approval',
+      'key': 'Delivery Approved',
+      'label': 'Delivery Approved',
       'color': Color(0xFF6D28D9),
     },
     {
@@ -358,13 +410,42 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
       'color': Color(0xFF16A34A),
     },
     {
-      'key': 'Payment Approval',
-      'label': 'Payment Approval',
+      'key': 'Payment Approved',
+      'label': 'Payment Approved',
       'color': Color(0xFF059669),
     },
     {'key': 'Delivered', 'label': 'Delivered', 'color': Color(0xFF15803D)},
-    {'key': 'Billed', 'label': 'Billed', 'color': Color(0xFF475569)},
-    {'key': 'Canceled', 'label': 'Canceled', 'color': Color(0xFFDC2626)},
+    {
+      'key': 'Return Raised',
+      'label': 'Return Raised',
+      'color': Color(0xFFD97706),
+    },
+    {
+      'key': 'Return Approved',
+      'label': 'Return Approved',
+      'color': Color(0xFFB45309),
+    },
+    {
+      'key': 'Return Grouped',
+      'label': 'Return Grouped',
+      'color': Color(0xFF0E7490),
+    },
+    {
+      'key': 'Return Picked Up',
+      'label': 'Return Picked Up',
+      'color': Color(0xFF9333EA),
+    },
+    {
+      'key': 'Return Completed',
+      'label': 'Return Completed',
+      'color': Color(0xFF166534),
+    },
+    {'key': 'Cancelled', 'label': 'Cancelled', 'color': Color(0xFFDC2626)},
+    {
+      'key': 'Return Cancelled',
+      'label': 'Return Cancelled',
+      'color': Color(0xFF991B1B),
+    },
   ];
 
   // ── Helpers ────────────────────────────────────────────────────────────────
@@ -412,6 +493,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -420,6 +502,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
   Future<void> _loadOrders({bool resetPage = true}) async {
     if (!mounted) return;
     if (resetPage) _page = 1;
+    final int seq = ++_loadSeq;
     setState(() {
       _isLoading = true;
       _errorMessage = '';
@@ -470,7 +553,8 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
         requireAuth: true,
       );
 
-      if (!mounted) return;
+      // Ignore if unmounted or a newer request (e.g. newer search text) started
+      if (!mounted || seq != _loadSeq) return;
       final content = res['content'] as Map<String, dynamic>? ?? {};
       if (content['error'] == true) {
         setState(() {
@@ -507,7 +591,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _errorMessage = e.toString().replaceFirst('Exception: ', '');
         _isLoading = false;
@@ -699,20 +783,13 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
         } catch (_) {}
       }(),
 
-      // ── Delivery Persons — only "Delivery Executive" designation ────────────
+      // ── Delivery Persons — show ALL employees from the list ────────────────
       () async {
         try {
           final list = await _apiService.getDeliveryEmployeeList();
           if (mounted) {
             setState(() {
-              _deliveryPersonList =
-                  list
-                      .where(
-                        (e) =>
-                            (e['designation_name'] ?? '').toString() ==
-                            'Delivery Executive',
-                      )
-                      .toList();
+              _deliveryPersonList = List<Map<String, dynamic>>.from(list);
             });
             onUpdate?.call();
           }
@@ -1460,7 +1537,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                       ],
                     );
 
-                  // ── Delivery Person (single-select, dynamic, Delivery Executive only) ──
+                  // ── Delivery Person (single-select, dynamic, all employees) ──
                   case 'deliveryPerson':
                     final filteredDelivery =
                         _deliveryPersonList
@@ -2011,6 +2088,7 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                                 color: _inkLight,
                               ),
                               onPressed: () {
+                                _searchDebounce?.cancel();
                                 _searchCtrl.clear();
                                 setState(() => _search = '');
                                 _loadOrders();
@@ -2033,8 +2111,16 @@ class _LiveOrdersListScreenState extends State<LiveOrdersListScreen> {
                       borderSide: const BorderSide(color: _accent, width: 1.5),
                     ),
                   ),
-                  onChanged: (v) => setState(() => _search = v),
-                  onSubmitted: (_) => _loadOrders(),
+                  // Live search: call the API as the user types (debounced)
+                  onChanged: (v) {
+                    setState(() => _search = v);
+                    _searchDebounce?.cancel();
+                    _searchDebounce = Timer(_searchDelay, _loadOrders);
+                  },
+                  onSubmitted: (_) {
+                    _searchDebounce?.cancel();
+                    _loadOrders();
+                  },
                 ),
               ),
               const SizedBox(width: 8),
@@ -2750,57 +2836,77 @@ class _OrderCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Expanded(
-                          child: GestureDetector(
-                            onTap:
-                                order.latLong.isNotEmpty
-                                    ? () async {
-                                      final parts = order.latLong.split(',');
-                                      final lat =
-                                          parts.isNotEmpty
-                                              ? parts[0].trim()
-                                              : '';
-                                      final lng =
-                                          parts.length > 1
-                                              ? parts[1].trim()
-                                              : '';
-                                      // Try native Maps app first; fall back to browser
-                                      final nativeUri = Uri.parse(
-                                        'geo:$lat,$lng?q=$lat,$lng',
-                                      );
-                                      final webUri = Uri.parse(
-                                        'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
-                                      );
-                                      try {
-                                        await launchUrl(
-                                          nativeUri,
-                                          mode: LaunchMode.externalApplication,
-                                        );
-                                      } catch (_) {
-                                        await launchUrl(
-                                          webUri,
-                                          mode: LaunchMode.externalApplication,
-                                        );
-                                      }
-                                    }
-                                    : null,
-                            child: Text(
-                              [
+                          child: Builder(
+                            builder: (_) {
+                              final locationText = [
                                 order.area,
                                 order.city,
-                              ].where((s) => s.isNotEmpty).join(', '),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: _inkLight,
-                                fontWeight:
+                              ].where((s) => s.isNotEmpty).join(', ');
+                              final hasLocation = locationText.isNotEmpty;
+
+                              return GestureDetector(
+                                onTap:
                                     order.latLong.isNotEmpty
-                                        ? FontWeight.w500
-                                        : FontWeight.w400,
-                                decoration: TextDecoration.none,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                                        ? () async {
+                                          final parts = order.latLong.split(
+                                            ',',
+                                          );
+                                          final lat =
+                                              parts.isNotEmpty
+                                                  ? parts[0].trim()
+                                                  : '';
+                                          final lng =
+                                              parts.length > 1
+                                                  ? parts[1].trim()
+                                                  : '';
+                                          // Try native Maps app first; fall back to browser
+                                          final nativeUri = Uri.parse(
+                                            'geo:$lat,$lng?q=$lat,$lng',
+                                          );
+                                          final webUri = Uri.parse(
+                                            'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
+                                          );
+                                          try {
+                                            await launchUrl(
+                                              nativeUri,
+                                              mode:
+                                                  LaunchMode
+                                                      .externalApplication,
+                                            );
+                                          } catch (_) {
+                                            await launchUrl(
+                                              webUri,
+                                              mode:
+                                                  LaunchMode
+                                                      .externalApplication,
+                                            );
+                                          }
+                                        }
+                                        : null,
+                                child: Text(
+                                  hasLocation
+                                      ? locationText
+                                      : 'Location not available',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: _inkLight,
+                                    fontWeight:
+                                        hasLocation
+                                            ? FontWeight.w500
+                                            : FontWeight.w400,
+                                    fontStyle:
+                                        hasLocation
+                                            ? FontStyle.normal
+                                            : FontStyle.italic,
+                                    decoration: TextDecoration.none,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            },
                           ),
                         ),
+
                         const SizedBox(width: 8),
                         GestureDetector(
                           onTap: () async {
@@ -2905,12 +3011,26 @@ class _OrderCard extends StatelessWidget {
                         ),
                         if (order.orderValue > 0) ...[
                           const SizedBox(width: 8),
-                          Text(
-                            '₹${order.orderValue % 1 == 0 ? order.orderValue.toInt().toString() : order.orderValue.toStringAsFixed(2)}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF10B981),
+                          Text.rich(
+                            TextSpan(
+                              children: [
+                                const TextSpan(
+                                  text: '₹ ',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF6B7280),
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: _formatPrice(order.orderValue),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF10B981),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -2955,9 +3075,7 @@ class _OrderCard extends StatelessWidget {
                         ),
                         const Spacer(),
                         Text(
-                          order.paymentStatus.toLowerCase() == 'paid'
-                              ? 'Paid'
-                              : 'Unpaid',
+                          order.paymentStatusLabel,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,

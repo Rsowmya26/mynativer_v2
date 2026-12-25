@@ -37,13 +37,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../services/api_service.dart';
 
 class SmartReachScreen extends StatefulWidget {
-  const SmartReachScreen({super.key, this.campaignId, this.isAdmin = false});
+  const SmartReachScreen({super.key, this.campaignId});
 
-  // When set (with isAdmin true), the screen loads locked to this single
-  // campaign — used when an admin drills in from the Smart Reach Report
-  // screen's campaign list. The campaign selector is then read-only.
+  // Optional: pre-selects this campaign and loads its customers on open
+  // (used when coming from the Smart Reach Report screen). The campaign
+  // dropdown stays fully editable — the person can switch to any campaign.
   final String? campaignId;
-  final bool isAdmin;
 
   @override
   State<SmartReachScreen> createState() => _SmartReachScreenState();
@@ -97,8 +96,8 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   DateTime? _filterFollowupDate;
   bool get _hasActiveFilters =>
       _filterStatus != null ||
-      _filterFollowupRequired != null ||
-      _filterFollowupDate != null;
+          _filterFollowupRequired != null ||
+          _filterFollowupDate != null;
 
   // Width of the campaign autocomplete field, captured in its
   // fieldViewBuilder so the options list below it can match it exactly.
@@ -130,8 +129,8 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.isAdmin && widget.campaignId != null) {
-      // Admin drilled in from a specific campaign — seed a placeholder so
+    if (widget.campaignId != null) {
+      // Opened for a specific campaign — seed a placeholder so
       // the UI (search bar, filters) isn't gated on the campaign list
       // resolving first; _loadCampaigns() fills in the real name below.
       _selectedCampaign = _Campaign(
@@ -180,31 +179,24 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
 
       final rawList = (content['data'] as List?) ?? [];
       final campaigns =
-          rawList
-              .whereType<Map>()
-              .map((e) => _Campaign.fromJson(Map<String, dynamic>.from(e)))
-              .toList();
+      rawList
+          .whereType<Map>()
+          .map((e) => _Campaign.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
 
       if (!mounted) return;
       setState(() {
         _campaigns = campaigns;
         _campaignsLoading = false;
-        if (widget.isAdmin && widget.campaignId != null) {
-          // Locked to one campaign — pick up its full name/date/status
-          // once the list resolves (customers were already requested).
+        if (_selectedCampaign != null) {
+          // Keep whatever was selected (if it still exists in the new
+          // list) and pick up its full name/date/status; don't auto-pick
+          // one — the person chooses from the dropdown.
           final match =
               campaigns
-                  .where((c) => c.campaignId == widget.campaignId)
+                  .where((c) => c.campaignId == _selectedCampaign!.campaignId)
                   .toList();
-          if (match.isNotEmpty) _selectedCampaign = match.first;
-        } else if (_selectedCampaign != null) {
-          // Keep whatever was selected (if it still exists in the new
-          // list); don't auto-pick one — the person chooses from the
-          // dropdown.
-          final stillExists = campaigns.any(
-            (c) => c.campaignId == _selectedCampaign!.campaignId,
-          );
-          if (!stillExists) _selectedCampaign = null;
+          _selectedCampaign = match.isNotEmpty ? match.first : null;
         }
       });
     } catch (e) {
@@ -254,10 +246,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
 
       final rawList = (content['data'] as List?) ?? [];
       final customers =
-          rawList
-              .whereType<Map>()
-              .map((e) => _Customer.fromJson(Map<String, dynamic>.from(e)))
-              .toList();
+      rawList
+          .whereType<Map>()
+          .map((e) => _Customer.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
 
       final pagination = content['pagination'] as Map<String, dynamic>?;
       if (pagination != null) {
@@ -271,7 +263,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       }
 
       final summaryJson =
-          content['customer_status_summary'] as Map<String, dynamic>?;
+      content['customer_status_summary'] as Map<String, dynamic>?;
 
       if (!mounted) return;
       setState(() {
@@ -342,10 +334,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       backgroundColor: Colors.transparent,
       builder:
           (_) => _CustomerFilterSheet(
-            initialStatus: _filterStatus,
-            initialFollowupRequired: _filterFollowupRequired,
-            initialFollowupDate: _filterFollowupDate,
-          ),
+        initialStatus: _filterStatus,
+        initialFollowupRequired: _filterFollowupRequired,
+        initialFollowupDate: _filterFollowupDate,
+      ),
     );
     if (result == null) return; // dismissed without applying
     setState(() {
@@ -375,10 +367,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
     return source
         .where(
           (c) =>
-              c.username.toLowerCase().contains(q) ||
-              c.mobileNumber.contains(q) ||
-              c.clusterName.toLowerCase().contains(q),
-        )
+      c.username.toLowerCase().contains(q) ||
+          c.mobileNumber.contains(q) ||
+          c.clusterName.toLowerCase().contains(q),
+    )
         .toList();
   }
 
@@ -433,9 +425,9 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       barrierDismissible: true,
       builder:
           (_) => _SmsDialog(
-            customerName: c.username,
-            initialMessage: _templateSmsMessage,
-          ),
+        customerName: c.username,
+        initialMessage: _templateSmsMessage,
+      ),
     );
     if (result == null) return; // cancelled
     final message = result['message'] ?? '';
@@ -483,9 +475,9 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       barrierDismissible: true,
       builder:
           (_) => _WhatsappDialog(
-            customerName: c.username,
-            initialMessage: _templateWhatsappMessage,
-          ),
+        customerName: c.username,
+        initialMessage: _templateWhatsappMessage,
+      ),
     );
     if (result == null) return; // cancelled
     final message = result['message'] ?? '';
@@ -540,10 +532,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
         barrierDismissible: true,
         builder:
             (_) => _PushNotificationDialog(
-              customerName: c.username,
-              initialTitle: _templatePushTitle,
-              initialBody: _templatePushBody,
-            ),
+          customerName: c.username,
+          initialTitle: _templatePushTitle,
+          initialBody: _templatePushBody,
+        ),
       );
       if (result == null) return; // cancelled
       await _sendPushNotification(
@@ -565,10 +557,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   }
 
   Future<void> _sendPushNotification(
-    _Customer c, {
-    required String title,
-    required String body,
-  }) async {
+      _Customer c, {
+        required String title,
+        required String body,
+      }) async {
     try {
       // Request shape:
       // { vcon: { smart_reach_customer_id, communication_type: 'push',
@@ -592,14 +584,14 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       // increment if the API doesn't echo the customer object.
       final customerJson = content['customer'] as Map<String, dynamic>?;
       final updatedPushCount =
-          customerJson != null
-              ? _Customer._i(customerJson['push_count'])
-              : c.pushCount + 1;
+      customerJson != null
+          ? _Customer._i(customerJson['push_count'])
+          : c.pushCount + 1;
       final customerMonthCounts = customerJson?['this_month_counts'] as Map?;
       final updatedMonthPushCount =
-          customerMonthCounts != null
-              ? _Customer._i(customerMonthCounts['push'])
-              : c.monthPushCount + 1;
+      customerMonthCounts != null
+          ? _Customer._i(customerMonthCounts['push'])
+          : c.monthPushCount + 1;
 
       if (!mounted) return;
       setState(() {
@@ -607,13 +599,13 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
             _customers
                 .map(
                   (x) =>
-                      x.smartReachCustomerId == c.smartReachCustomerId
-                          ? x.copyWith(
-                            pushCount: updatedPushCount,
-                            monthPushCount: updatedMonthPushCount,
-                          )
-                          : x,
-                )
+              x.smartReachCustomerId == c.smartReachCustomerId
+                  ? x.copyWith(
+                pushCount: updatedPushCount,
+                monthPushCount: updatedMonthPushCount,
+              )
+                  : x,
+            )
                 .toList();
         _filteredCustomers = _applySearch(_customers, _searchQuery);
       });
@@ -661,10 +653,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
         barrierDismissible: true,
         builder:
             (_) => _EmailDialog(
-              customerName: c.username,
-              initialSubject: _templateEmailSubject,
-              initialBody: _templateEmailBody,
-            ),
+          customerName: c.username,
+          initialSubject: _templateEmailSubject,
+          initialBody: _templateEmailBody,
+        ),
       );
       if (result == null) return; // cancelled
       await _sendEmail(
@@ -686,10 +678,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   }
 
   Future<void> _sendEmail(
-    _Customer c, {
-    required String subject,
-    required String body,
-  }) async {
+      _Customer c, {
+        required String subject,
+        required String body,
+      }) async {
     try {
       // Request shape:
       // { vcon: { smart_reach_customer_id, communication_type: 'email',
@@ -711,14 +703,14 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
 
       final customerJson = content['customer'] as Map<String, dynamic>?;
       final updatedEmailCount =
-          customerJson != null
-              ? _Customer._i(customerJson['email_count'])
-              : c.emailCount + 1;
+      customerJson != null
+          ? _Customer._i(customerJson['email_count'])
+          : c.emailCount + 1;
       final customerMonthCounts = customerJson?['this_month_counts'] as Map?;
       final updatedMonthEmailCount =
-          customerMonthCounts != null
-              ? _Customer._i(customerMonthCounts['email'])
-              : c.monthEmailCount + 1;
+      customerMonthCounts != null
+          ? _Customer._i(customerMonthCounts['email'])
+          : c.monthEmailCount + 1;
 
       if (!mounted) return;
       setState(() {
@@ -726,13 +718,13 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
             _customers
                 .map(
                   (x) =>
-                      x.smartReachCustomerId == c.smartReachCustomerId
-                          ? x.copyWith(
-                            emailCount: updatedEmailCount,
-                            monthEmailCount: updatedMonthEmailCount,
-                          )
-                          : x,
-                )
+              x.smartReachCustomerId == c.smartReachCustomerId
+                  ? x.copyWith(
+                emailCount: updatedEmailCount,
+                monthEmailCount: updatedMonthEmailCount,
+              )
+                  : x,
+            )
                 .toList();
         _filteredCustomers = _applySearch(_customers, _searchQuery);
       });
@@ -771,13 +763,13 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       barrierDismissible: true,
       builder:
           (_) => _ContentTemplateDialog(
-            initialPushTitle: _templatePushTitle,
-            initialPushBody: _templatePushBody,
-            initialEmailSubject: _templateEmailSubject,
-            initialEmailBody: _templateEmailBody,
-            initialSmsMessage: _templateSmsMessage,
-            initialWhatsappMessage: _templateWhatsappMessage,
-          ),
+        initialPushTitle: _templatePushTitle,
+        initialPushBody: _templatePushBody,
+        initialEmailSubject: _templateEmailSubject,
+        initialEmailBody: _templateEmailBody,
+        initialSmsMessage: _templateSmsMessage,
+        initialWhatsappMessage: _templateWhatsappMessage,
+      ),
     );
     if (result == null) return; // cancelled
     setState(() {
@@ -803,10 +795,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
       MaterialPageRoute(
         builder:
             (_) => _CustomerDetailScreen(
-              api: _api,
-              customer: c,
-              onCustomerUpdated: _applyCustomerUpdate,
-            ),
+          api: _api,
+          customer: c,
+          onCustomerUpdated: _applyCustomerUpdate,
+        ),
       ),
     );
     // Coming back from the detail screen — refresh the list from the
@@ -825,10 +817,10 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
           _customers
               .map(
                 (x) =>
-                    x.smartReachCustomerId == updated.smartReachCustomerId
-                        ? updated
-                        : x,
-              )
+            x.smartReachCustomerId == updated.smartReachCustomerId
+                ? updated
+                : x,
+          )
               .toList();
       _filteredCustomers = _applySearch(_customers, _searchQuery);
     });
@@ -1010,9 +1002,9 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
                 color: _currentPage > 1 ? _accent : _inkLighter,
               ),
               onPressed:
-                  _currentPage > 1 && !_customersLoading
-                      ? () => _goToPage(_currentPage - 1)
-                      : null,
+              _currentPage > 1 && !_customersLoading
+                  ? () => _goToPage(_currentPage - 1)
+                  : null,
             ),
             Text(
               '$_currentPage/$_totalPages',
@@ -1031,9 +1023,9 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
                 color: _currentPage < _totalPages ? _accent : _inkLighter,
               ),
               onPressed:
-                  _currentPage < _totalPages && !_customersLoading
-                      ? () => _goToPage(_currentPage + 1)
-                      : null,
+              _currentPage < _totalPages && !_customersLoading
+                  ? () => _goToPage(_currentPage + 1)
+                  : null,
             ),
             const SizedBox(width: 2),
           ],
@@ -1062,43 +1054,6 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
   }
 
   Widget _buildCampaignAutocomplete() {
-    if (widget.isAdmin) {
-      // Admin drilled in from a specific campaign — lock the field so it
-      // can't be changed to another campaign from here.
-      return Container(
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: _surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _border),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.campaign_outlined, size: 18, color: _inkLighter),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                (_selectedCampaign?.campaignName.isNotEmpty ?? false)
-                    ? _selectedCampaign!.campaignName
-                    : 'Loading campaign…',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: _ink,
-                ),
-              ),
-            ),
-            const Icon(
-              Icons.lock_outline_rounded,
-              size: 16,
-              color: _inkLighter,
-            ),
-          ],
-        ),
-      );
-    }
     return Autocomplete<_Campaign>(
       key: ValueKey(_selectedCampaign?.campaignId ?? '_none'),
       displayStringForOption: (c) => c.campaignName,
@@ -1109,7 +1064,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
         if (value.text.isEmpty) return _campaigns;
         final q = value.text.toLowerCase();
         return _campaigns.where(
-          (c) => c.campaignName.toLowerCase().contains(q),
+              (c) => c.campaignName.toLowerCase().contains(q),
         );
       },
       onSelected: _onCampaignSelected,
@@ -1176,32 +1131,32 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
                       width: 34,
                       child: Center(
                         child:
-                            controller.text.isNotEmpty
-                                ? IconButton(
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 34,
-                                    minHeight: 18,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
-                                    color: _inkLighter,
-                                  ),
-                                  onPressed: () {
-                                    controller.clear();
-                                    setState(() {
-                                      _selectedCampaign = null;
-                                      _customers = [];
-                                      _filteredCustomers = [];
-                                      _hasStatusSummary = false;
-                                    });
-                                  },
-                                )
-                                : const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  color: _inkLight,
-                                ),
+                        controller.text.isNotEmpty
+                            ? IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 34,
+                            minHeight: 18,
+                          ),
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: _inkLighter,
+                          ),
+                          onPressed: () {
+                            controller.clear();
+                            setState(() {
+                              _selectedCampaign = null;
+                              _customers = [];
+                              _filteredCustomers = [];
+                              _hasStatusSummary = false;
+                            });
+                          },
+                        )
+                            : const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: _inkLight,
+                        ),
                       ),
                     ),
                   ),
@@ -1226,61 +1181,61 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
                 maxWidth: _campaignFieldWidth,
               ),
               child:
-                  list.isEmpty
-                      ? const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text(
-                          'No campaigns match',
-                          style: TextStyle(fontSize: 13, color: _inkLighter),
-                        ),
-                      )
-                      : ListView.separated(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        shrinkWrap: true,
-                        itemCount: list.length,
-                        separatorBuilder:
-                            (_, __) => Container(height: 1, color: _border),
-                        itemBuilder: (context, i) {
-                          final c = list[i];
-                          return InkWell(
-                            onTap: () => onSelected(c),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 11,
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    margin: const EdgeInsets.only(right: 9),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          c.status.toLowerCase() == 'active'
-                                              ? _success
-                                              : _inkLighter,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Text(
-                                      c.campaignName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: _ink,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+              list.isEmpty
+                  ? const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'No campaigns match',
+                  style: TextStyle(fontSize: 13, color: _inkLighter),
+                ),
+              )
+                  : ListView.separated(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                shrinkWrap: true,
+                itemCount: list.length,
+                separatorBuilder:
+                    (_, __) => Container(height: 1, color: _border),
+                itemBuilder: (context, i) {
+                  final c = list[i];
+                  return InkWell(
+                    onTap: () => onSelected(c),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            margin: const EdgeInsets.only(right: 9),
+                            decoration: BoxDecoration(
+                              color:
+                              c.status.toLowerCase() == 'active'
+                                  ? _success
+                                  : _inkLighter,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              c.campaignName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: _ink,
                               ),
                             ),
-                          );
-                        },
+                          ),
+                        ],
                       ),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
         );
@@ -1357,9 +1312,9 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
         style: const TextStyle(fontSize: 14, color: _ink),
         decoration: InputDecoration(
           hintText:
-              _selectedCampaign == null
-                  ? 'Select a campaign first'
-                  : 'Search name, mobile or cluster',
+          _selectedCampaign == null
+              ? 'Select a campaign first'
+              : 'Search name, mobile or cluster',
           hintStyle: const TextStyle(fontSize: 14, color: _inkLighter),
           prefixIcon: const Icon(
             Icons.search_rounded,
@@ -1367,16 +1322,16 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
             color: _inkLighter,
           ),
           suffixIcon:
-              _searchQuery.isNotEmpty
-                  ? IconButton(
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: 18,
-                      color: _inkLighter,
-                    ),
-                    onPressed: _clearSearch,
-                  )
-                  : null,
+          _searchQuery.isNotEmpty
+              ? IconButton(
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: _inkLighter,
+            ),
+            onPressed: _clearSearch,
+          )
+              : null,
           border: InputBorder.none,
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -1436,7 +1391,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
     if (_customersError.isNotEmpty) {
       return _buildErrorState(
         _customersError,
-        () => _loadCustomers(_selectedCampaign!.campaignId),
+            () => _loadCustomers(_selectedCampaign!.campaignId),
       );
     }
     if (_customers.isEmpty) {
@@ -1760,9 +1715,9 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(10),
                           border:
-                              allowed
-                                  ? null
-                                  : Border.all(color: _border, width: 1),
+                          allowed
+                              ? null
+                              : Border.all(color: _border, width: 1),
                         ),
                         child: FaIcon(icon, size: 15, color: displayColor),
                       ),
@@ -1849,7 +1804,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
         return _warning;
       case 'dropped':
         return _danger;
-      // Kept for any records saved before the status list changed.
+    // Kept for any records saved before the status list changed.
       case 'failed':
       case 'declined':
         return _danger;
@@ -1945,7 +1900,7 @@ class _SmartReachScreenState extends State<SmartReachScreen> {
               color: _accent.withOpacity(0.10),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: _accent, size: 36),
+            child: _anyIcon(icon, color: _accent, size: 36),
           ),
           const SizedBox(height: 16),
           Text(
@@ -2111,9 +2066,9 @@ class _PushNotificationDialogState extends State<_PushNotificationDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Title is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Title is required'
+                    : null,
               ),
               const SizedBox(height: 14),
               const Text(
@@ -2154,9 +2109,9 @@ class _PushNotificationDialogState extends State<_PushNotificationDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Content is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Content is required'
+                    : null,
               ),
               const SizedBox(height: 8),
               Row(
@@ -2345,9 +2300,9 @@ class _EmailDialogState extends State<_EmailDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Subject is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Subject is required'
+                    : null,
               ),
               const SizedBox(height: 14),
               const Text(
@@ -2388,9 +2343,9 @@ class _EmailDialogState extends State<_EmailDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Body is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Body is required'
+                    : null,
               ),
               const SizedBox(height: 8),
               Row(
@@ -2571,9 +2526,9 @@ class _SmsDialogState extends State<_SmsDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Message is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Message is required'
+                    : null,
               ),
               const SizedBox(height: 8),
               Row(
@@ -2753,9 +2708,9 @@ class _WhatsappDialogState extends State<_WhatsappDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Message is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Message is required'
+                    : null,
               ),
               const SizedBox(height: 8),
               Row(
@@ -2924,7 +2879,7 @@ class _ContentTemplateDialogState extends State<_ContentTemplateDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 14, color: selected ? color : _inkLight),
+              _anyIcon(icon, size: 14, color: selected ? color : _inkLight),
               const SizedBox(height: 3),
               Text(
                 label,
@@ -3249,11 +3204,11 @@ class _CustomerFilterSheetState extends State<_CustomerFilterSheet> {
   // row is the same width and the options line up evenly. Plain row, no
   // card/box background around it.
   Widget _radioOption(
-    String label,
-    bool selected,
-    VoidCallback onTap, {
-    bool fullWidth = false,
-  }) {
+      String label,
+      bool selected,
+      VoidCallback onTap, {
+        bool fullWidth = false,
+      }) {
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -3275,16 +3230,16 @@ class _CustomerFilterSheetState extends State<_CustomerFilterSheet> {
               ),
               alignment: Alignment.center,
               child:
-                  selected
-                      ? Container(
-                        width: 9,
-                        height: 9,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _accent,
-                        ),
-                      )
-                      : null,
+              selected
+                  ? Container(
+                width: 9,
+                height: 9,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _accent,
+                ),
+              )
+                  : null,
             ),
             const SizedBox(width: 9),
             Flexible(
@@ -3374,16 +3329,16 @@ class _CustomerFilterSheetState extends State<_CustomerFilterSheet> {
                       crossAxisSpacing: 8,
                       childAspectRatio: 4.2,
                       children:
-                          statusOptions
-                              .map(
-                                (e) => _radioOption(
-                                  e.key,
-                                  _status == e.value,
-                                  () => setState(() => _status = e.value),
-                                  fullWidth: true,
-                                ),
-                              )
-                              .toList(),
+                      statusOptions
+                          .map(
+                            (e) => _radioOption(
+                          e.key,
+                          _status == e.value,
+                              () => setState(() => _status = e.value),
+                          fullWidth: true,
+                        ),
+                      )
+                          .toList(),
                     );
                   },
                 ),
@@ -3396,7 +3351,7 @@ class _CustomerFilterSheetState extends State<_CustomerFilterSheet> {
                       child: _radioOption(
                         'All',
                         _followupRequired == null,
-                        () => setState(() => _followupRequired = null),
+                            () => setState(() => _followupRequired = null),
                         fullWidth: true,
                       ),
                     ),
@@ -3405,7 +3360,7 @@ class _CustomerFilterSheetState extends State<_CustomerFilterSheet> {
                       child: _radioOption(
                         'Yes',
                         _followupRequired == true,
-                        () => setState(() => _followupRequired = true),
+                            () => setState(() => _followupRequired = true),
                         fullWidth: true,
                       ),
                     ),
@@ -3414,7 +3369,7 @@ class _CustomerFilterSheetState extends State<_CustomerFilterSheet> {
                       child: _radioOption(
                         'No',
                         _followupRequired == false,
-                        () => setState(() => _followupRequired = false),
+                            () => setState(() => _followupRequired = false),
                         fullWidth: true,
                       ),
                     ),
@@ -3572,9 +3527,9 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
   // customer card's status badge on the main list screen.
   Widget _statusBadge(String status, Color color) {
     final label =
-        status.isEmpty
-            ? 'Unknown'
-            : status[0].toUpperCase() + status.substring(1);
+    status.isEmpty
+        ? 'Unknown'
+        : status[0].toUpperCase() + status.substring(1);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
@@ -3651,9 +3606,9 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
       barrierDismissible: true,
       builder:
           (_) => _AddLogMessageDialog(
-            type: choice,
-            customerName: _customer.username,
-          ),
+        type: choice,
+        customerName: _customer.username,
+      ),
     );
     if (result == null) return;
     await _submitMessageLog(
@@ -3699,39 +3654,39 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
       // the API actually echoes back.
       final customerJson = content['customer'] as Map<String, dynamic>?;
       final updatedCount =
-          customerJson != null
-              ? _Customer._i(
-                customerJson[type == 'sms' ? 'sms_count' : 'whatsapp_count'],
-              )
-              : (type == 'sms'
-                  ? _customer.smsCount + 1
-                  : _customer.whatsappCount + 1);
+      customerJson != null
+          ? _Customer._i(
+        customerJson[type == 'sms' ? 'sms_count' : 'whatsapp_count'],
+      )
+          : (type == 'sms'
+          ? _customer.smsCount + 1
+          : _customer.whatsappCount + 1);
       final customerMonthCounts = customerJson?['this_month_counts'] as Map?;
       final updatedMonthCount =
-          customerMonthCounts != null
-              ? _Customer._i(customerMonthCounts[type])
-              : (type == 'sms'
-                  ? _customer.monthSmsCount + 1
-                  : _customer.monthWhatsappCount + 1);
+      customerMonthCounts != null
+          ? _Customer._i(customerMonthCounts[type])
+          : (type == 'sms'
+          ? _customer.monthSmsCount + 1
+          : _customer.monthWhatsappCount + 1);
       // Backend echoes back the customer's new status once
       // update_customer_status is honoured — fall back to 'contacted'
       // (what we sent) if it isn't present in the response.
       final updatedStatus =
-          (customerJson != null && customerJson['status'] != null)
-              ? customerJson['status'].toString()
-              : 'contacted';
+      (customerJson != null && customerJson['status'] != null)
+          ? customerJson['status'].toString()
+          : 'contacted';
       final updated =
-          type == 'sms'
-              ? _customer.copyWith(
-                smsCount: updatedCount,
-                monthSmsCount: updatedMonthCount,
-                status: updatedStatus,
-              )
-              : _customer.copyWith(
-                whatsappCount: updatedCount,
-                monthWhatsappCount: updatedMonthCount,
-                status: updatedStatus,
-              );
+      type == 'sms'
+          ? _customer.copyWith(
+        smsCount: updatedCount,
+        monthSmsCount: updatedMonthCount,
+        status: updatedStatus,
+      )
+          : _customer.copyWith(
+        whatsappCount: updatedCount,
+        monthWhatsappCount: updatedMonthCount,
+        status: updatedStatus,
+      );
 
       if (!mounted) return;
       _notifyUpdated(updated);
@@ -3793,10 +3748,10 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
 
       final rawDetails = (content['details'] as List?) ?? [];
       final details =
-          rawDetails
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+      rawDetails
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
 
       if (!mounted) return;
       setState(() {
@@ -3838,9 +3793,9 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
     // recorded on the tapped entry itself; fall back to whichever channel
     // tab is currently open.
     final channel =
-        (detail['communication_type']?.toString().trim().isNotEmpty ?? false)
-            ? detail['communication_type'].toString().trim()
-            : (_selectedHistoryChannel ?? 'call');
+    (detail['communication_type']?.toString().trim().isNotEmpty ?? false)
+        ? detail['communication_type'].toString().trim()
+        : (_selectedHistoryChannel ?? 'call');
 
     // If this history entry already has feedback recorded, prefill the
     // dialog with it (and switch it into "update" mode) instead of
@@ -3855,15 +3810,15 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
     // marked required — some backend records carry a followup_date value
     // (e.g. the log's own date) even when no follow-up was requested.
     final existingFollowupDate =
-        (existingFollowupRequired && existingFollowupDateRaw.isNotEmpty)
-            ? DateTime.tryParse(existingFollowupDateRaw)
-            : null;
+    (existingFollowupRequired && existingFollowupDateRaw.isNotEmpty)
+        ? DateTime.tryParse(existingFollowupDateRaw)
+        : null;
     final existingCommStatus =
         detail['communication_status']?.toString().trim() ?? '';
     final existingIsDone =
-        existingCommStatus.isEmpty
-            ? true
-            : existingCommStatus.toLowerCase() != 'not done';
+    existingCommStatus.isEmpty
+        ? true
+        : existingCommStatus.toLowerCase() != 'not done';
     final isUpdate = existingRemarks.isNotEmpty || existingFeedback.isNotEmpty;
 
     final result = await showDialog<Map<String, dynamic>>(
@@ -3871,25 +3826,25 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
       barrierDismissible: true,
       builder:
           (_) => _FeedbackDialog(
-            customerName: _customer.username,
-            initialStatus: _customer.status,
-            isUpdate: isUpdate,
-            initialIsDone: existingIsDone,
-            initialRemarks: existingRemarks,
-            initialCustomerFeedback: existingFeedback,
-            initialFollowupRequired: existingFollowupRequired,
-            initialFollowupDate: existingFollowupDate,
-          ),
+        customerName: _customer.username,
+        initialStatus: _customer.status,
+        isUpdate: isUpdate,
+        initialIsDone: existingIsDone,
+        initialRemarks: existingRemarks,
+        initialCustomerFeedback: existingFeedback,
+        initialFollowupRequired: existingFollowupRequired,
+        initialFollowupDate: existingFollowupDate,
+      ),
     );
     if (result == null) return; // cancelled
     await _submitFeedback(detailId, channel, result);
   }
 
   Future<void> _submitFeedback(
-    int detailId,
-    String communicationType,
-    Map<String, dynamic> data,
-  ) async {
+      int detailId,
+      String communicationType,
+      Map<String, dynamic> data,
+      ) async {
     setState(() => _submitting = true);
     try {
       // Request shape:
@@ -3908,14 +3863,14 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
         'smart_reach_detail_id': detailId,
         'communication_type': communicationType,
         'communication_status':
-            data['communicationStatus']?.toString() ?? 'Done',
+        data['communicationStatus']?.toString() ?? 'Done',
         'remarks': data['remarks']?.toString() ?? '',
         'customer_feedback': data['customerFeedback']?.toString() ?? '',
         'followup_required': followupRequired,
         if (followupRequired && data['followupDate'] != null)
           'followup_date': data['followupDate'],
         'update_customer_status':
-            data['updateCustomerStatus']?.toString() ?? _customer.status,
+        data['updateCustomerStatus']?.toString() ?? _customer.status,
       };
 
       final res = await widget.api.callApi(
@@ -3930,9 +3885,9 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
 
       final customerJson = content['customer'] as Map<String, dynamic>?;
       final updatedStatus =
-          (customerJson != null && customerJson['status'] != null)
-              ? customerJson['status'].toString()
-              : (data['updateCustomerStatus']?.toString() ?? _customer.status);
+      (customerJson != null && customerJson['status'] != null)
+          ? customerJson['status'].toString()
+          : (data['updateCustomerStatus']?.toString() ?? _customer.status);
 
       if (!mounted) return;
       _notifyUpdated(_customer.copyWith(status: updatedStatus));
@@ -3963,13 +3918,13 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
 
   List<Map<String, dynamic>> _historyForChannel(String channel) {
     final list =
-        _historyDetails
-            .where(
-              (d) =>
-                  (d['communication_type']?.toString().toLowerCase() ?? '') ==
-                  channel,
-            )
-            .toList();
+    _historyDetails
+        .where(
+          (d) =>
+      (d['communication_type']?.toString().toLowerCase() ?? '') ==
+          channel,
+    )
+        .toList();
     list.sort((a, b) {
       final aTime = _historyTime(a);
       final bTime = _historyTime(b);
@@ -4274,12 +4229,12 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
             padding: const EdgeInsets.symmetric(vertical: 10),
             alignment: Alignment.center,
             decoration:
-                isSelected
-                    ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: color.withOpacity(0.5)),
-                    )
-                    : null,
+            isSelected
+                ? BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: color.withOpacity(0.5)),
+            )
+                : null,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -4488,12 +4443,12 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 9),
                     alignment: Alignment.center,
                     decoration:
-                        isSelected
-                            ? BoxDecoration(
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: color.withOpacity(0.5)),
-                            )
-                            : null,
+                    isSelected
+                        ? BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: color.withOpacity(0.5)),
+                    )
+                        : null,
                     child: FaIcon(icon, size: 15, color: color),
                   ),
                 ),
@@ -4612,7 +4567,7 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
       String heading = '';
       if (notifText != null) {
         final raw =
-            commType == 'push' ? notifText['title'] : notifText['subject'];
+        commType == 'push' ? notifText['title'] : notifText['subject'];
         heading = raw?.toString().trim() ?? '';
       }
       final body = notifText?['body']?.toString().trim() ?? '';
@@ -4645,8 +4600,8 @@ class _CustomerDetailScreenState extends State<_CustomerDetailScreen> {
     final callTag = callData?['tag']?.toString().trim() ?? '';
     final hasCallMeta =
         callStatus.isNotEmpty ||
-        customerBehaviour.isNotEmpty ||
-        callTag.isNotEmpty;
+            customerBehaviour.isNotEmpty ||
+            callTag.isNotEmpty;
 
     // For call entries, the header shows the remarks text (calls have no
     // sent-message text) so the follow-up badge sits on the same line as
@@ -5030,7 +4985,7 @@ class _AddLogMessageDialogState extends State<_AddLogMessageDialog> {
   Widget build(BuildContext context) {
     final color = _isSms ? _success : const Color(0xFF25D366);
     final icon =
-        _isSms ? FontAwesomeIcons.commentSms : FontAwesomeIcons.whatsapp;
+    _isSms ? FontAwesomeIcons.commentSms : FontAwesomeIcons.whatsapp;
     final title = _isSms ? 'Log SMS' : 'Log WhatsApp';
 
     return Dialog(
@@ -5123,9 +5078,9 @@ class _AddLogMessageDialogState extends State<_AddLogMessageDialog> {
                 ),
                 validator:
                     (v) =>
-                        (v == null || v.trim().isEmpty)
-                            ? 'Message is required'
-                            : null,
+                (v == null || v.trim().isEmpty)
+                    ? 'Message is required'
+                    : null,
               ),
               const SizedBox(height: 8),
               Row(
@@ -5350,18 +5305,18 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
 
       final customerJson = content['customer'] as Map<String, dynamic>?;
       final updatedCallCount =
-          customerJson != null
-              ? _Customer._i(customerJson['call_count'])
-              : widget.customer.callCount + 1;
+      customerJson != null
+          ? _Customer._i(customerJson['call_count'])
+          : widget.customer.callCount + 1;
       final customerMonthCounts = customerJson?['this_month_counts'] as Map?;
       final updatedMonthCallCount =
-          customerMonthCounts != null
-              ? _Customer._i(customerMonthCounts['call'])
-              : widget.customer.monthCallCount + 1;
+      customerMonthCounts != null
+          ? _Customer._i(customerMonthCounts['call'])
+          : widget.customer.monthCallCount + 1;
       final updatedStatus =
-          (customerJson != null && customerJson['status'] != null)
-              ? customerJson['status'].toString()
-              : _updateCustomerStatus;
+      (customerJson != null && customerJson['status'] != null)
+          ? customerJson['status'].toString()
+          : _updateCustomerStatus;
 
       final updated = widget.customer.copyWith(
         callCount: updatedCallCount,
@@ -5444,17 +5399,17 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                 color: _inkLight,
               ),
               items:
-                  items
-                      .map(
-                        (e) => DropdownMenuItem(
-                          value: e,
-                          child: Text(
-                            labelBuilder != null ? labelBuilder(e) : e,
-                            style: const TextStyle(fontSize: 14, color: _ink),
-                          ),
-                        ),
-                      )
-                      .toList(),
+              items
+                  .map(
+                    (e) => DropdownMenuItem(
+                  value: e,
+                  child: Text(
+                    labelBuilder != null ? labelBuilder(e) : e,
+                    style: const TextStyle(fontSize: 14, color: _ink),
+                  ),
+                ),
+              )
+                  .toList(),
               onChanged: (v) {
                 if (v != null) onChanged(v);
               },
@@ -5513,7 +5468,7 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                       size: 20,
                     ),
                     onPressed:
-                        _submitting ? null : () => Navigator.of(context).pop(),
+                    _submitting ? null : () => Navigator.of(context).pop(),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                   ),
@@ -5601,7 +5556,7 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                             labelBuilder: _cap,
                             onChanged:
                                 (v) =>
-                                    setState(() => _updateCustomerStatus = v),
+                                setState(() => _updateCustomerStatus = v),
                           ),
                         ),
                       ],
@@ -5643,9 +5598,9 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                                   child: TextFormField(
                                     key: ValueKey(_followupDate),
                                     initialValue:
-                                        _followupDate == null
-                                            ? ''
-                                            : _fmtDateDisplay(_followupDate!),
+                                    _followupDate == null
+                                        ? ''
+                                        : _fmtDateDisplay(_followupDate!),
                                     readOnly: true,
                                     style: const TextStyle(
                                       fontSize: 14,
@@ -5660,10 +5615,10 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                                         color: _inkLight,
                                       ),
                                       prefixIconConstraints:
-                                          const BoxConstraints(
-                                            minWidth: 34,
-                                            minHeight: 0,
-                                          ),
+                                      const BoxConstraints(
+                                        minWidth: 34,
+                                        minHeight: 0,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -5700,9 +5655,9 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                   Expanded(
                     child: TextButton(
                       onPressed:
-                          _submitting
-                              ? null
-                              : () => Navigator.of(context).pop(),
+                      _submitting
+                          ? null
+                          : () => Navigator.of(context).pop(),
                       style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
@@ -5730,22 +5685,22 @@ class _CallLogFormScreenState extends State<_CallLogFormScreen> {
                         ),
                       ),
                       child:
-                          _submitting
-                              ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: _white,
-                                ),
-                              )
-                              : const Text(
-                                'Save Call Log',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
+                      _submitting
+                          ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: _white,
+                        ),
+                      )
+                          : const Text(
+                        'Save Call Log',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -5822,9 +5777,9 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
   );
   late DateTime? _followupDate = widget.initialFollowupDate;
   late String _updateCustomerStatus =
-      _customerStatuses.contains(widget.initialStatus)
-          ? widget.initialStatus
-          : 'contacted';
+  _customerStatuses.contains(widget.initialStatus)
+      ? widget.initialStatus
+      : 'contacted';
 
   // Follow-up is considered required whenever a date has been picked —
   // there's no separate toggle to manage.
@@ -5868,9 +5823,9 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
       'customerFeedback': _feedbackController.text.trim(),
       'followupRequired': _followupRequired,
       'followupDate':
-          _followupRequired && _followupDate != null
-              ? _fmtDate(_followupDate!)
-              : null,
+      _followupRequired && _followupDate != null
+          ? _fmtDate(_followupDate!)
+          : null,
       'updateCustomerStatus': _updateCustomerStatus,
     });
   }
@@ -5979,9 +5934,9 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
                   decoration: _decoration('e.g. Asked about price'),
                   validator:
                       (v) =>
-                          (v == null || v.trim().isEmpty)
-                              ? 'Remarks are required'
-                              : null,
+                  (v == null || v.trim().isEmpty)
+                      ? 'Remarks are required'
+                      : null,
                 ),
                 const SizedBox(height: 12),
                 _label('Customer Feedback'),
@@ -5993,9 +5948,9 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
                   decoration: _decoration('e.g. Interested, wants a callback'),
                   validator:
                       (v) =>
-                          (v == null || v.trim().isEmpty)
-                              ? 'Feedback is required'
-                              : null,
+                  (v == null || v.trim().isEmpty)
+                      ? 'Feedback is required'
+                      : null,
                 ),
                 const SizedBox(height: 14),
                 Row(
@@ -6022,20 +5977,20 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
                                   color: _inkLight,
                                 ),
                                 items:
-                                    _customerStatuses
-                                        .map(
-                                          (e) => DropdownMenuItem(
-                                            value: e,
-                                            child: Text(
-                                              _cap(e),
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                color: _ink,
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                        .toList(),
+                                _customerStatuses
+                                    .map(
+                                      (e) => DropdownMenuItem(
+                                    value: e,
+                                    child: Text(
+                                      _cap(e),
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        color: _ink,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                                    .toList(),
                                 onChanged: (v) {
                                   if (v != null) {
                                     setState(() => _updateCustomerStatus = v);
@@ -6059,9 +6014,9 @@ class _FeedbackDialogState extends State<_FeedbackDialog> {
                               child: TextFormField(
                                 key: ValueKey(_followupDate),
                                 initialValue:
-                                    _followupDate == null
-                                        ? ''
-                                        : _fmtDateDisplay(_followupDate!),
+                                _followupDate == null
+                                    ? ''
+                                    : _fmtDateDisplay(_followupDate!),
                                 readOnly: true,
                                 style: const TextStyle(
                                   fontSize: 14,
@@ -6164,11 +6119,11 @@ class _ShimmerCardState extends State<_ShimmerCard>
       animation: _anim,
       builder: (_, __) {
         final shimmer =
-            Color.lerp(
-              const Color(0xFFE4E8F0),
-              const Color(0xFFF8F9FC),
-              _anim.value,
-            )!;
+        Color.lerp(
+          const Color(0xFFE4E8F0),
+          const Color(0xFFF8F9FC),
+          _anim.value,
+        )!;
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -6230,7 +6185,7 @@ class _ShimmerCardState extends State<_ShimmerCard>
               Row(
                 children: List.generate(
                   5,
-                  (i) => Expanded(
+                      (i) => Expanded(
                     child: Padding(
                       padding: EdgeInsets.only(right: i == 4 ? 0 : 6),
                       child: Container(
@@ -6517,4 +6472,15 @@ class _Customer {
       pushEligibility: pushEligibility,
     );
   }
+}
+
+
+/// Renders either a Material [IconData] (Icons.*) or a FontAwesome icon
+/// (FontAwesomeIcons.*) from a `dynamic` value. `Icon` only accepts
+/// IconData and `FaIcon` only accepts FaIconData, so pick per type.
+Widget _anyIcon(dynamic icon, {double? size, Color? color}) {
+  if (icon is IconData) {
+    return Icon(icon, size: size, color: color);
+  }
+  return FaIcon(icon, size: size, color: color);
 }

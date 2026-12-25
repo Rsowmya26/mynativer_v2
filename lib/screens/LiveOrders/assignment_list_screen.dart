@@ -34,6 +34,51 @@ const Color _danger = Color(0xFFEF4444);
 const Color _indigo = Color(0xFF6366F1);
 
 // ─────────────────────────────────────────────────────────────────────────────
+// CURRENCY HELPERS — same as ChangeLogApprovalScreen / payment_approver:
+// the ₹ symbol is rendered in a lighter grey, the amount keeps its own style.
+// ─────────────────────────────────────────────────────────────────────────────
+Widget _currencyText(
+  String formatted,
+  TextStyle valueStyle, {
+  TextAlign? textAlign,
+  TextOverflow? overflow,
+}) {
+  final spaceIdx = formatted.indexOf(' ');
+  final symbol = spaceIdx == -1 ? '' : formatted.substring(0, spaceIdx);
+  final value = spaceIdx == -1 ? formatted : formatted.substring(spaceIdx + 1);
+  return Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: '$symbol ',
+          style: valueStyle.copyWith(color: _inkLighter),
+        ),
+        TextSpan(text: value, style: valueStyle),
+      ],
+    ),
+    textAlign: textAlign,
+    overflow: overflow,
+  );
+}
+
+// Indian-comma currency formatting, e.g. 1234.5 -> "₹ 1,234.50".
+String _formatIndianCurrency(double amount) {
+  final formatted = amount.toStringAsFixed(2);
+  final parts = formatted.split('.');
+  final integerPart = parts[0];
+  final decimalPart = parts.length > 1 ? '.${parts[1]}' : '';
+  final length = integerPart.length;
+  if (length <= 3) return '₹ $integerPart$decimalPart';
+  final lastThree = integerPart.substring(length - 3);
+  final remaining = integerPart.substring(0, length - 3);
+  final remainingWithCommas = remaining.replaceAllMapped(
+    RegExp(r'(\d{1,2})(?=(\d{2})+(?!\d))'),
+    (match) => '${match[1]},',
+  );
+  return '₹ $remainingWithCommas,$lastThree$decimalPart';
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // MODEL
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -106,6 +151,13 @@ class AssignmentOrder {
   final bool routineClusterEligible;
   final String clusterAssignmentType; // "routine" | "manual"
 
+  // ── payment info (live orders) ─────────────────────────────────────────
+  final String paymentStatus; // 'paid' | 'partially_paid' | 'unpaid'
+  final String paymentStatusLabel; // e.g. 'Partially Paid'
+  final bool isPartialPayment;
+  final double amountPaid;
+  final double balanceAmount;
+
   // ── order type + return-only fields ───────────────────────────────────
   // "live_orders" (packed/unapproved orders) or "return" (return-pickup
   // eligible orders). The combined list API tags every order with this.
@@ -150,11 +202,34 @@ class AssignmentOrder {
     this.returnValue = 0,
     this.deliveryClusterAssignedAt = '',
     this.reassignmentWindowOpen = false,
+    this.paymentStatus = '',
+    this.paymentStatusLabel = '',
+    this.isPartialPayment = false,
+    this.amountPaid = 0,
+    this.balanceAmount = 0,
   });
 
   bool get isManualOnly => clusterAssignmentType.toLowerCase() == 'manual';
   bool get hasAssignedEmployee => assignedEmployeeName.isNotEmpty;
   bool get isReturn => type.toLowerCase() == 'return';
+
+  // ── payment badge helpers ──────────────────────────────────────────────
+  // Amounts alone also prove a partial payment (some responses omit the flag).
+  bool get _hasPartialAmounts => amountPaid > 0 && balanceAmount > 0;
+  // The badge text comes straight from the API's `payment_status_label`.
+  bool get hasPaymentInfo => paymentStatusLabel.isNotEmpty;
+  bool get isPaid => paymentStatus.toLowerCase() == 'paid';
+  bool get isPartiallyPaid =>
+      !isPaid &&
+      (paymentStatus.toLowerCase() == 'partially_paid' ||
+          isPartialPayment ||
+          _hasPartialAmounts);
+  // Popup/ⓘ icon depend ONLY on the partial flag, so a now-"Paid" order that
+  // was paid in parts still shows its details.
+  bool get showPartialInfo =>
+      isPartialPayment ||
+      paymentStatus.toLowerCase() == 'partially_paid' ||
+      _hasPartialAmounts;
 
   // ── type-aware accessors ───────────────────────────────────────────────
   // Return-pickup orders carry the "order placed at" / "order value" /
@@ -162,7 +237,13 @@ class AssignmentOrder {
   // (bill_date, return_value, delivery_cluster_id presence,
   // reassignment_window_open) — these getters pick the right source so the
   // UI doesn't need type-checks scattered everywhere.
-  double get displayValue => isReturn ? returnValue : orderValue;
+  // Falls back to the sum of line items when the order-level value is 0 /
+  // missing (same idea as the reference screen's _groupTotal).
+  double get displayValue {
+    if (isReturn) return returnValue;
+    if (orderValue > 0) return orderValue;
+    return items.fold<double>(0, (sum, it) => sum + it.price);
+  }
 
   String get displayPlacedOnRaw => isReturn ? billDate : orderPlacedOn;
 
@@ -223,6 +304,14 @@ class AssignmentOrder {
     deliveryClusterAssignedAt:
         j['delivery_cluster_assigned_at']?.toString() ?? '',
     reassignmentWindowOpen: j['reassignment_window_open'] == true,
+    paymentStatus: j['payment_status']?.toString() ?? '',
+    paymentStatusLabel: j['payment_status_label']?.toString() ?? '',
+    isPartialPayment:
+        j['is_partial_payment'] == true ||
+        j['is_partial_payment']?.toString() == '1' ||
+        j['is_partial_payment']?.toString().toLowerCase() == 'true',
+    amountPaid: double.tryParse(j['amount_paid']?.toString() ?? '') ?? 0,
+    balanceAmount: double.tryParse(j['balance_amount']?.toString() ?? '') ?? 0,
   );
 }
 
@@ -314,6 +403,7 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
     _selectedDate = widget.initialDate ?? DateTime.now();
     _filterClusterId = widget.clusterId;
     _loadOrders();
+    _fetchProjectionOrderSilently(); // fire-and-forget, no UI feedback
   }
 
   @override
@@ -376,18 +466,9 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
     return d.year == now.year && d.month == now.month && d.day == now.day;
   }
 
-  String _fmtCurrency(double amount) {
-    final formatted = amount.toStringAsFixed(0);
-    final length = formatted.length;
-    if (length <= 3) return '₹$formatted';
-    final lastThree = formatted.substring(length - 3);
-    final remaining = formatted.substring(0, length - 3);
-    final withCommas = remaining.replaceAllMapped(
-      RegExp(r'(\d)(?=(\d{2})+(?!\d))'),
-      (match) => '${match[1]},',
-    );
-    return '₹$withCommas$lastThree';
-  }
+  // Price rule: always 2 decimals (rounded) + Indian grouping.
+  // 1234.5 -> ₹ 1,234.50 | 1235 -> ₹ 1,235.00 | 100000 -> ₹ 1,00,000.00
+  String _fmtCurrency(double amount) => _formatIndianCurrency(amount);
 
   void _showSnack(String message, {bool success = true}) {
     if (!mounted) return;
@@ -458,6 +539,9 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
         'from_date': _fmtApi(date),
         'to_date': _fmtApi(date),
         'department': 'Delivery',
+        // Only clusters that are NOT completed yet (tat/distance still
+        // empty) can take new orders. Use 'completed' to list finished ones.
+        'type': 'not_completed',
         'sort_order': 'recent',
         'page': 1,
         'per_page': 50,
@@ -478,6 +562,22 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
     ];
   }
 
+  // 'hyviun' | 'velon' — picks the brand of the delivery-grouped email.
+  // Same source as ChangeLogApprovalScreen (getEmployeeProfile ->
+  // current_business_type). A failure here must never block assignment, so it
+  // falls back to '' (server -> hyviun).
+  Future<String> _fetchBusinessType() async {
+    try {
+      final profile = await _apiService.getEmployeeProfile();
+      final bt = (profile['current_business_type'] ?? '').toString();
+      debugPrint('[AssignCluster] current_business_type="$bt"');
+      return bt;
+    } catch (e) {
+      debugPrint('[AssignCluster] getEmployeeProfile failed: $e');
+      return '';
+    }
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // API: assign_manual_cluster (shared by both the bulk "Assign" flow and
   // the single-order "Edit" flow — same endpoint, same request shape)
@@ -495,6 +595,7 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
       int successCount = 0;
       int failedCount = 0;
       final errors = <String>[];
+      final businessType = await _fetchBusinessType();
 
       if (isManual) {
         if (manualClusterId == null || manualClusterId.isEmpty) {
@@ -515,6 +616,7 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
               'cluster_id': manualClusterId,
               'guoru_ids': [for (final o in liveOrders) o.guoruId],
               'manual_cluster': true,
+              'business_type': businessType,
             },
             requireAuth: true,
           );
@@ -544,6 +646,7 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
               'cluster_id': manualClusterId,
               'bill_ids': billIds,
               'manual_cluster': true,
+              'business_type': businessType,
             },
             requireAuth: true,
           );
@@ -580,6 +683,7 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
               'cluster_id': entry.key,
               'guoru_ids': entry.value,
               'manual_cluster': false,
+              'business_type': businessType,
             },
             requireAuth: true,
           );
@@ -666,6 +770,26 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
             ),
           ),
     );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // API: get_projection_order (silent — fired once on page load; no
+  // loading state, no error snackbar, failures are swallowed quietly)
+  // ═══════════════════════════════════════════════════════════════════════
+  Future<void> _fetchProjectionOrderSilently() async {
+    try {
+      final date = _selectedDate ?? DateTime.now();
+      final noon = DateTime.now().hour < 12 ? 'AM' : 'PM';
+      await _apiService.callApi(
+        requestTag: 'get_projection_order',
+        vcon: {'projection_date': _fmtApi(date), 'projection_noon': noon},
+        requireAuth: true,
+      );
+      // Response intentionally unused for now — this call is silent/fire-and-forget.
+    } catch (_) {
+      // Silent by design: no _showSnack, no setState — page load must not
+      // be affected by this call failing.
+    }
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -838,29 +962,23 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
   }
 
   // ── Tabs row: Grouping list | Grouped List ─────────────────────────────
+  // Same TabBar styling as PreOrdersListScreen (white strip, accent label,
+  // 2.5px indicator, 13px w700/w500 labels).
   Widget _buildTabBar() {
     return Container(
       color: _white,
-      child: Column(
-        children: [
-          TabBar(
-            controller: _tabController,
-            labelColor: _accent,
-            unselectedLabelColor: _inkLight,
-            indicatorColor: _accent,
-            indicatorWeight: 3,
-            labelStyle: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-            ),
-            unselectedLabelStyle: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-            ),
-            tabs: const [Tab(text: 'Grouping list'), Tab(text: 'Grouped List')],
-          ),
-          Container(height: 1, color: _border),
-        ],
+      child: TabBar(
+        controller: _tabController,
+        labelColor: _accent,
+        unselectedLabelColor: _inkLight,
+        indicatorColor: _accent,
+        indicatorWeight: 2.5,
+        labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+        tabs: const [Tab(text: 'Grouping list'), Tab(text: 'Grouped List')],
       ),
     );
   }
@@ -873,53 +991,50 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
       return const SizedBox.shrink();
     }
 
+    // Layout mirrors PreOrdersListScreen's shared AppBar: back arrow →
+    // gradient icon tile → title (→ pagination on the right).
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(
+      decoration: const BoxDecoration(
         color: _white,
-        border: const Border(bottom: BorderSide(color: _border)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 4,
-            offset: const Offset(0, 1),
-          ),
-        ],
+        border: Border(bottom: BorderSide(color: _border)),
       ),
       child: Row(
         children: [
           // Only show back button if used standalone (no parent context)
           if (widget.showHeader &&
               widget.clusterName == null &&
-              widget.clusterId == null)
-            GestureDetector(
-              onTap: () {
+              widget.clusterId == null) ...[
+            IconButton(
+              icon: const Icon(Icons.arrow_back_rounded, color: _ink, size: 24),
+              onPressed: () {
                 HapticFeedback.lightImpact();
                 Navigator.pop(context);
               },
-              child: Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      _accent.withOpacity(0.1),
-                      _accentDeep.withOpacity(0.1),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(10),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+            ),
+            const SizedBox(width: 10),
+          ],
+          if (widget.showHeader) ...[
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [_accent, _accentDeep],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-                child: const Icon(
-                  Icons.arrow_back_rounded,
-                  color: _accent,
-                  size: 19,
-                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.local_shipping_rounded,
+                color: _white,
+                size: 18,
               ),
             ),
-          if (widget.showHeader &&
-              widget.clusterName == null &&
-              widget.clusterId == null)
             const SizedBox(width: 10),
+          ],
           if (widget.showHeader)
             Expanded(
               child: Column(
@@ -1578,9 +1693,9 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
+                        _currencyText(
                           _fmtCurrency(order.displayValue),
-                          style: const TextStyle(
+                          const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: _ink,
@@ -1588,47 +1703,68 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
                         ),
                       ],
                     ),
-                    // Row 2: delivery date | delivery slot (noon)
+                    // Row 2: delivery date | delivery slot (noon) | payment badge
                     if (order.deliveryDate.isNotEmpty ||
-                        order.deliverySlot.isNotEmpty) ...[
+                        order.deliverySlot.isNotEmpty ||
+                        order.hasPaymentInfo) ...[
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          Icon(
-                            Icons.local_shipping_outlined,
-                            size: 12,
-                            color: typeColor,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            _fmtDisplay(order.deliveryDate),
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: _inkLight,
-                            ),
-                          ),
-                          if (order.deliverySlot.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
+                          if (order.deliveryDate.isNotEmpty ||
+                              order.deliverySlot.isNotEmpty)
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.local_shipping_outlined,
+                                    size: 12,
+                                    color: typeColor,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _fmtDisplay(order.deliveryDate),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: _inkLight,
+                                    ),
+                                  ),
+                                  if (order.deliverySlot.isNotEmpty) ...[
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: typeColor.withOpacity(0.14),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          order.noon.isNotEmpty
+                                              ? '${order.deliverySlot} (${order.noon})'
+                                              : order.deliverySlot,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: typeColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                              decoration: BoxDecoration(
-                                color: typeColor.withOpacity(0.14),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                order.noon.isNotEmpty
-                                    ? '${order.deliverySlot} (${order.noon})'
-                                    : order.deliverySlot,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  color: typeColor,
-                                ),
-                              ),
-                            ),
+                            )
+                          else
+                            const Spacer(),
+                          if (order.hasPaymentInfo) ...[
+                            const SizedBox(width: 8),
+                            _paymentBadge(order),
                           ],
                         ],
                       ),
@@ -1647,6 +1783,130 @@ class AssignmentListScreenState extends State<AssignmentListScreen>
           ),
         ),
       ),
+    );
+  }
+
+  // ── Payment badge: text is exactly `payment_status_label` from the API.
+  // Tapping it opens the popup with order value / amount paid / balance.
+  Widget _paymentBadge(AssignmentOrder order) {
+    final label = order.paymentStatusLabel;
+    if (label.isEmpty) return const SizedBox.shrink();
+    final ps = order.paymentStatus.toLowerCase();
+    final color =
+        ps == 'paid'
+            ? _accent
+            : (ps == 'partially_paid' || order.isPartialPayment)
+            ? _warning
+            : _danger;
+    final bg = ps == 'paid' ? _accentSoft : color.withOpacity(0.1);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        _showPartialPaymentPopup(order);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+            const SizedBox(width: 3),
+            Icon(Icons.info_outline_rounded, size: 12, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Partial payment popup: order value / amount paid / balance ─────────
+  void _showPartialPaymentPopup(AssignmentOrder order) {
+    Widget row(String label, double v, Color color) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: _inkLight,
+              ),
+            ),
+          ),
+          _currencyText(
+            _formatIndianCurrency(v),
+            TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color),
+          ),
+        ],
+      ),
+    );
+
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => Dialog(
+            backgroundColor: _white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Payment Details',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: _ink,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () => Navigator.pop(ctx),
+                          child: const Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: _inkLight,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    row('Order value', order.displayValue, _ink),
+                    row('Amount paid', order.amountPaid, _success),
+                    const Divider(height: 14, color: _border),
+                    row(
+                      'Balance',
+                      order.balanceAmount,
+                      order.balanceAmount > 0 ? _danger : _success,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
     );
   }
 
@@ -2037,6 +2297,7 @@ class _AssignSheetState extends State<_AssignSheet> {
                   : 'Choose how these orders should be assigned to a cluster',
               style: const TextStyle(fontSize: 12, color: _inkLight),
             ),
+            _buildPartialPaymentNotice(),
             const SizedBox(height: 16),
             // ── Type selector: Manual / Routine ─────────────────────────
             Container(
@@ -2112,6 +2373,42 @@ class _AssignSheetState extends State<_AssignSheet> {
                             fontWeight: FontWeight.w800,
                           ),
                         ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // Heads-up when the orders being grouped are partially paid, so the rider's
+  // cluster knows there is a balance to collect on delivery.
+  Widget _buildPartialPaymentNotice() {
+    final partial =
+        widget.selectedOrders.where((o) => o.showPartialInfo).toList();
+    if (partial.isEmpty) return const SizedBox.shrink();
+    final balance = partial.fold<double>(0, (sum, o) => sum + o.balanceAmount);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: _warning.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.payments_outlined, size: 15, color: _warning),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${partial.length} partially paid order${partial.length == 1 ? '' : 's'}'
+                ' · balance to collect ${_formatIndianCurrency(balance)}',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: _warning,
+                ),
               ),
             ),
           ],
@@ -2359,8 +2656,12 @@ class _OrderItemsSheet extends StatelessWidget {
 
   const _OrderItemsSheet({required this.order, required this.fmtCurrency});
 
-  String _fmtQty(double qty) {
-    // Show whole numbers without a trailing ".0", keep decimals otherwise.
+  String _fmtQty(double qty, String unit) {
+    // Qty rule: unit "Count" -> whole number; any other unit -> 3 decimals.
+    // No unit -> old behaviour (whole numbers without ".0", else as-is).
+    final u = unit.trim();
+    if (u.toLowerCase() == 'count') return qty.toStringAsFixed(0);
+    if (u.isNotEmpty) return qty.toStringAsFixed(3);
     return qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString();
   }
 
@@ -2464,6 +2765,21 @@ class _OrderItemsSheet extends StatelessWidget {
                     ),
           ),
           Container(height: 1, color: _border),
+          if (order.showPartialInfo) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: Column(
+                children: [
+                  _payRow('Amount paid', order.amountPaid, _success),
+                  _payRow(
+                    'Balance',
+                    order.balanceAmount,
+                    order.balanceAmount > 0 ? _danger : _success,
+                  ),
+                ],
+              ),
+            ),
+          ],
           // ── Footer: item count + total order value ──────────────────
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
@@ -2503,6 +2819,28 @@ class _OrderItemsSheet extends StatelessWidget {
     );
   }
 
+  Widget _payRow(String label, double v, Color color) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: _inkLight,
+            ),
+          ),
+        ),
+        _currencyText(
+          fmtCurrency(v),
+          TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color),
+        ),
+      ],
+    ),
+  );
+
   Widget _itemRow(OrderItem item) {
     final qty = item.qty > 0 ? item.qty : item.packedQty;
     final unitPrice = item.rate;
@@ -2532,7 +2870,7 @@ class _OrderItemsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Qty: ${_fmtQty(qty)}${item.unitName.isNotEmpty ? ' ${item.unitName}' : ''}'
+                  'Qty: ${_fmtQty(qty, item.unitName)}${item.unitName.isNotEmpty ? ' ${item.unitName}' : ''}'
                   '${unitPrice > 0 ? '  ·  ${fmtCurrency(unitPrice)} each' : ''}',
                   style: const TextStyle(fontSize: 11, color: _inkLight),
                 ),
