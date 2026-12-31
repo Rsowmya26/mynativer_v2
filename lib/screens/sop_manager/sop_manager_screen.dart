@@ -39,7 +39,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
   // Search controllers
   final TextEditingController _taskSearchController = TextEditingController();
   final TextEditingController _employeeSearchController =
-      TextEditingController();
+  TextEditingController();
   String _taskSearchQuery = '';
   String _employeeSearchQuery = '';
 
@@ -165,7 +165,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
                   .where((s) => (s as Map<String, dynamic>)['type'] == 'sop')
                   .map(
                     (s) => _sopTaskFromTaskListJson(s as Map<String, dynamic>),
-                  )
+              )
                   .toList();
           _totalItems = response['content']?['pagination']?['total_items'] ?? 0;
           _totalPages = response['content']?['pagination']?['total_pages'] ?? 1;
@@ -195,16 +195,16 @@ class _SopManagerScreenState extends State<SopManagerScreen>
     // Map flat kras [{kra_id, kra_name}] into KeyResultArea objects.
     final List<dynamic> rawKras = json['kras'] as List<dynamic>? ?? [];
     final List<KeyResultArea> kras =
-        rawKras.map((k) {
-          final kMap = k as Map<String, dynamic>;
-          return KeyResultArea(
-            id: kMap['kra_id'] as int? ?? 0,
-            kraName: kMap['kra_name'] as String? ?? '',
-            weightage: 0,
-            department: '',
-            kpiIndicators: [],
-          );
-        }).toList();
+    rawKras.map((k) {
+      final kMap = k as Map<String, dynamic>;
+      return KeyResultArea(
+        id: kMap['kra_id'] as int? ?? 0,
+        kraName: kMap['kra_name'] as String? ?? '',
+        weightage: 0,
+        department: '',
+        kpiIndicators: [],
+      );
+    }).toList();
 
     return SopTask(
       id: json['id'] as int? ?? 0,
@@ -238,9 +238,9 @@ class _SopManagerScreenState extends State<SopManagerScreen>
           sops
               .where(
                 (sop) =>
-                    sop.taskName.toLowerCase().contains(q) ||
-                    (sop.department?.toLowerCase().contains(q) ?? false),
-              )
+            sop.taskName.toLowerCase().contains(q) ||
+                (sop.department?.toLowerCase().contains(q) ?? false),
+          )
               .toList();
     }
     return sops;
@@ -378,11 +378,11 @@ class _SopManagerScreenState extends State<SopManagerScreen>
               child: FadeTransition(
                 opacity: _fadeAnimation,
                 child:
-                    _isLoadingEmployees
-                        ? _buildLoadingState()
-                        : _errorMessage != null
-                        ? _buildErrorState()
-                        : _buildMainContent(),
+                _isLoadingEmployees
+                    ? _buildLoadingState()
+                    : _errorMessage != null
+                    ? _buildErrorState()
+                    : _buildMainContent(),
               ),
             ),
           ],
@@ -502,8 +502,8 @@ class _SopManagerScreenState extends State<SopManagerScreen>
           ShaderMask(
             shaderCallback:
                 (bounds) => const LinearGradient(
-                  colors: [_primary, _primaryDark],
-                ).createShader(bounds),
+              colors: [_primary, _primaryDark],
+            ).createShader(bounds),
             child: const Text(
               'Loading employees...',
               style: TextStyle(
@@ -592,50 +592,50 @@ class _SopManagerScreenState extends State<SopManagerScreen>
         // ── Scrollable list ───────────────────────────────────────────────
         Expanded(
           child:
-              noResults
-                  ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: _primaryLight,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.search_off_rounded,
-                            color: _primary,
-                            size: 36,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'No employees match',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: _ink,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '"$_employeeSearchQuery"',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: _inkLight,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                  : ListView.separated(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) => _buildEmployeeListCard(filtered[i]),
+          noResults
+              ? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: _primaryLight,
+                    shape: BoxShape.circle,
                   ),
+                  child: const Icon(
+                    Icons.search_off_rounded,
+                    color: _primary,
+                    size: 36,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'No employees match',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '"$_employeeSearchQuery"',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: _inkLight,
+                  ),
+                ),
+              ],
+            ),
+          )
+              : ListView.separated(
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+            itemCount: filtered.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (_, i) => _buildEmployeeListCard(filtered[i]),
+          ),
         ),
       ],
     );
@@ -776,7 +776,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
                         fontSize: 11,
                         color: hasDesignation ? _inkLight : _primary,
                         fontWeight:
-                            hasDesignation ? FontWeight.w400 : FontWeight.w600,
+                        hasDesignation ? FontWeight.w400 : FontWeight.w600,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -925,12 +925,12 @@ class _SopManagerScreenState extends State<SopManagerScreen>
                     ),
                     style: const TextStyle(fontSize: 13, color: _ink),
                     items:
-                        _departments.map((dept) {
-                          return DropdownMenuItem(
-                            value: dept,
-                            child: Text(dept),
-                          );
-                        }).toList(),
+                    _departments.map((dept) {
+                      return DropdownMenuItem(
+                        value: dept,
+                        child: Text(dept),
+                      );
+                    }).toList(),
                     onChanged: (value) {
                       setState(() => _selectedDepartment = value!);
                       HapticFeedback.lightImpact();
@@ -966,20 +966,20 @@ class _SopManagerScreenState extends State<SopManagerScreen>
                         color: _inkLighter,
                       ),
                       suffixIcon:
-                          _taskSearchQuery.isNotEmpty
-                              ? IconButton(
-                                padding: EdgeInsets.zero,
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  size: 16,
-                                  color: _inkLighter,
-                                ),
-                                onPressed: () {
-                                  _taskSearchController.clear();
-                                  setState(() => _taskSearchQuery = '');
-                                },
-                              )
-                              : null,
+                      _taskSearchQuery.isNotEmpty
+                          ? IconButton(
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: _inkLighter,
+                        ),
+                        onPressed: () {
+                          _taskSearchController.clear();
+                          setState(() => _taskSearchQuery = '');
+                        },
+                      )
+                          : null,
                       border: InputBorder.none,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -1028,82 +1028,82 @@ class _SopManagerScreenState extends State<SopManagerScreen>
         // SOP List
         Expanded(
           child:
-              _isLoadingSops
-                  ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const CircularProgressIndicator(color: _primary),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Loading tasks...',
-                          style: TextStyle(color: _inkLight),
-                        ),
-                      ],
-                    ),
-                  )
-                  : _filteredSops.isEmpty
-                  ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            color: _primaryLight,
-                            borderRadius: BorderRadius.circular(25),
-                          ),
-                          child: Icon(
-                            Icons.assignment_outlined,
-                            size: 40,
-                            color: _primary.withOpacity(0.5),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'No Tasks Found',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: _ink,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Create your first task by tapping "Add New Task"',
-                          style: TextStyle(fontSize: 13, color: _inkLight),
-                        ),
-                      ],
-                    ),
-                  )
-                  : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                    itemCount: _filteredSops.length,
-                    itemBuilder: (context, index) {
-                      final sop = _filteredSops[index];
-                      return _SopTaskCard(
-                        sop: sop,
-                        duration: _calculateDuration(
-                          sop.startTime,
-                          sop.endTime,
-                        ),
-                        startTime: _formatTime(sop.startTime),
-                        endTime: _formatTime(sop.endTime),
-                        onStatusToggle:
-                            (newStatus) => _toggleSopStatus(sop, newStatus),
-                        onEdit: () => _showAddEditSopModal(sop: sop),
-                        primary: _primary,
-                        primaryLight: _primaryLight,
-                        success: _success,
-                        danger: _danger,
-                        white: _white,
-                        ink: _ink,
-                        inkLight: _inkLight,
-                        border: _border,
-                      );
-                    },
+          _isLoadingSops
+              ? Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const CircularProgressIndicator(color: _primary),
+                const SizedBox(height: 12),
+                Text(
+                  'Loading tasks...',
+                  style: TextStyle(color: _inkLight),
+                ),
+              ],
+            ),
+          )
+              : _filteredSops.isEmpty
+              ? Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 80,
+                  height: 80,
+                  decoration: BoxDecoration(
+                    color: _primaryLight,
+                    borderRadius: BorderRadius.circular(25),
                   ),
+                  child: Icon(
+                    Icons.assignment_outlined,
+                    size: 40,
+                    color: _primary.withOpacity(0.5),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'No Tasks Found',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Create your first task by tapping "Add New Task"',
+                  style: TextStyle(fontSize: 13, color: _inkLight),
+                ),
+              ],
+            ),
+          )
+              : ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            itemCount: _filteredSops.length,
+            itemBuilder: (context, index) {
+              final sop = _filteredSops[index];
+              return _SopTaskCard(
+                sop: sop,
+                duration: _calculateDuration(
+                  sop.startTime,
+                  sop.endTime,
+                ),
+                startTime: _formatTime(sop.startTime),
+                endTime: _formatTime(sop.endTime),
+                onStatusToggle:
+                    (newStatus) => _toggleSopStatus(sop, newStatus),
+                onEdit: () => _showAddEditSopModal(sop: sop),
+                primary: _primary,
+                primaryLight: _primaryLight,
+                success: _success,
+                danger: _danger,
+                white: _white,
+                ink: _ink,
+                inkLight: _inkLight,
+                border: _border,
+              );
+            },
+          ),
         ),
       ],
     );
@@ -1125,7 +1125,7 @@ class _SopManagerScreenState extends State<SopManagerScreen>
         );
         if (response['content']?['error'] == false) {
           taskDetailData =
-              response['content']?['data'] as Map<String, dynamic>?;
+          response['content']?['data'] as Map<String, dynamic>?;
         }
       } catch (_) {
         // Fall back to existing sop data if detail fetch fails
@@ -1146,15 +1146,15 @@ class _SopManagerScreenState extends State<SopManagerScreen>
         fullscreenDialog: true,
         builder:
             (context) => _SopFormModal(
-              employee: _selectedEmployee!,
-              existingSop: sop,
-              taskDetailData: taskDetailData,
-              suggestedStartTime: suggestedStartTime,
-              onSave: () {
-                _loadSops();
-                Navigator.pop(context);
-              },
-            ),
+          employee: _selectedEmployee!,
+          existingSop: sop,
+          taskDetailData: taskDetailData,
+          suggestedStartTime: suggestedStartTime,
+          onSave: () {
+            _loadSops();
+            Navigator.pop(context);
+          },
+        ),
       ),
     );
   }
@@ -1171,16 +1171,16 @@ class _SopManagerScreenState extends State<SopManagerScreen>
 
       // Extract end times from the nested scheduled_time object
       final endTimes =
-          tasks
-              .map((t) {
-                final scheduledTime =
-                    (t as Map<String, dynamic>)['scheduled_time']
-                        as Map<String, dynamic>?;
-                return scheduledTime?['end'] as String?;
-              })
-              .where((e) => e != null && e.isNotEmpty && e != '00:00')
-              .cast<String>()
-              .toList();
+      tasks
+          .map((t) {
+        final scheduledTime =
+        (t as Map<String, dynamic>)['scheduled_time']
+        as Map<String, dynamic>?;
+        return scheduledTime?['end'] as String?;
+      })
+          .where((e) => e != null && e.isNotEmpty && e != '00:00')
+          .cast<String>()
+          .toList();
 
       if (endTimes.isNotEmpty) {
         // Sort descending to get the latest end time
@@ -1412,428 +1412,428 @@ class _SopTaskCardState extends State<_SopTaskCard>
       isScrollControlled: true,
       builder:
           (dCtx) => DraggableScrollableSheet(
-            initialChildSize: 0.55,
-            minChildSize: 0.35,
-            maxChildSize: 0.92,
-            expand: false,
-            builder:
-                (_, scrollCtrl) => Container(
-                  decoration: const BoxDecoration(
-                    color: surface,
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(24),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Drag handle
-                      Center(
-                        child: Container(
-                          margin: const EdgeInsets.only(top: 10, bottom: 2),
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: border,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-                      // Title bar
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: accentSoft,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Icon(
-                                Icons.info_outline_rounded,
-                                size: 16,
-                                color: accent,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                widget.sop.taskName,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w800,
-                                  color: ink,
-                                  letterSpacing: -0.2,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            GestureDetector(
-                              onTap: () => Navigator.pop(dCtx),
-                              child: Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  color: white,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: border),
-                                ),
-                                child: const Icon(
-                                  Icons.close_rounded,
-                                  size: 15,
-                                  color: inkLight,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // Scrollable content
-                      Expanded(
-                        child: ListView(
-                          controller: scrollCtrl,
-                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 32),
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                color: white,
-                                borderRadius: BorderRadius.circular(18),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withOpacity(0.05),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 3),
-                                  ),
-                                ],
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Card header
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      14,
-                                      14,
-                                      14,
-                                      10,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.all(6),
-                                          decoration: BoxDecoration(
-                                            color: accentSoft,
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                          ),
-                                          child: const Icon(
-                                            Icons.description_outlined,
-                                            size: 14,
-                                            color: accent,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        const Text(
-                                          'Task Info',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: accent,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const Divider(height: 1, color: border),
-                                  // Objective
-                                  if (objective.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        14,
-                                        14,
-                                        0,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Container(
-                                                width: 3,
-                                                height: 14,
-                                                decoration: BoxDecoration(
-                                                  color: objColor,
-                                                  borderRadius:
-                                                      BorderRadius.circular(2),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              const Text(
-                                                'Objective',
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: objColor,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            objective,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              color: ink,
-                                              height: 1.65,
-                                            ),
-                                          ),
-                                          if (description.isNotEmpty)
-                                            const SizedBox(height: 16),
-                                        ],
-                                      ),
-                                    ),
-                                  // Description
-                                  if (description.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        0,
-                                        14,
-                                        14,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          if (objective.isNotEmpty) ...[
-                                            const Divider(
-                                              height: 1,
-                                              color: border,
-                                            ),
-                                            const SizedBox(height: 14),
-                                          ],
-                                          Row(
-                                            children: [
-                                              Container(
-                                                width: 3,
-                                                height: 14,
-                                                decoration: BoxDecoration(
-                                                  color: descColor,
-                                                  borderRadius:
-                                                      BorderRadius.circular(2),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              const Text(
-                                                'Description',
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: descColor,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            description,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              color: inkLight,
-                                              height: 1.65,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  // Department
-                                  if (department.isNotEmpty) ...[
-                                    const Divider(height: 1, color: border),
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        12,
-                                        14,
-                                        12,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Container(
-                                            width: 3,
-                                            height: 14,
-                                            decoration: BoxDecoration(
-                                              color: deptColor,
-                                              borderRadius:
-                                                  BorderRadius.circular(2),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          const Text(
-                                            'Department',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                              color: deptColor,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 3,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: deptColor.withOpacity(0.1),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              department,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: deptColor,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                  // Total Weightage
-                                  const Divider(height: 1, color: border),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      14,
-                                      12,
-                                      14,
-                                      12,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 3,
-                                          height: 14,
-                                          decoration: BoxDecoration(
-                                            color: weightColor,
-                                            borderRadius: BorderRadius.circular(
-                                              2,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        const Text(
-                                          'Total Weightage',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: weightColor,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: weightColor.withOpacity(0.1),
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                Icons.percent_rounded,
-                                                size: 10,
-                                                color: weightColor,
-                                              ),
-                                              const SizedBox(width: 2),
-                                              Text(
-                                                '$totalWeightage',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: weightColor,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  // Frequency
-                                  const Divider(height: 1, color: border),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      14,
-                                      12,
-                                      14,
-                                      14,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 3,
-                                          height: 14,
-                                          decoration: BoxDecoration(
-                                            color: freqColor,
-                                            borderRadius: BorderRadius.circular(
-                                              2,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        const Text(
-                                          'Frequency',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: freqColor,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: freqColor.withOpacity(0.1),
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            frequency,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                              color: freqColor,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+        initialChildSize: 0.55,
+        minChildSize: 0.35,
+        maxChildSize: 0.92,
+        expand: false,
+        builder:
+            (_, scrollCtrl) => Container(
+          decoration: const BoxDecoration(
+            color: surface,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(24),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Drag handle
+              Center(
+                child: Container(
+                  margin: const EdgeInsets.only(top: 10, bottom: 2),
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: border,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
+              ),
+              // Title bar
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: accentSoft,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.info_outline_rounded,
+                        size: 16,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        widget.sop.taskName,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: ink,
+                          letterSpacing: -0.2,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () => Navigator.pop(dCtx),
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: white,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: border),
+                        ),
+                        child: const Icon(
+                          Icons.close_rounded,
+                          size: 15,
+                          color: inkLight,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Scrollable content
+              Expanded(
+                child: ListView(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 32),
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        color: white,
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.05),
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Card header
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              14,
+                              14,
+                              14,
+                              10,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: accentSoft,
+                                    borderRadius: BorderRadius.circular(
+                                      8,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.description_outlined,
+                                    size: 14,
+                                    color: accent,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Task Info',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 1, color: border),
+                          // Objective
+                          if (objective.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                14,
+                                14,
+                                0,
+                              ),
+                              child: Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 3,
+                                        height: 14,
+                                        decoration: BoxDecoration(
+                                          color: objColor,
+                                          borderRadius:
+                                          BorderRadius.circular(2),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Text(
+                                        'Objective',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: objColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    objective,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: ink,
+                                      height: 1.65,
+                                    ),
+                                  ),
+                                  if (description.isNotEmpty)
+                                    const SizedBox(height: 16),
+                                ],
+                              ),
+                            ),
+                          // Description
+                          if (description.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                0,
+                                14,
+                                14,
+                              ),
+                              child: Column(
+                                crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                                children: [
+                                  if (objective.isNotEmpty) ...[
+                                    const Divider(
+                                      height: 1,
+                                      color: border,
+                                    ),
+                                    const SizedBox(height: 14),
+                                  ],
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 3,
+                                        height: 14,
+                                        decoration: BoxDecoration(
+                                          color: descColor,
+                                          borderRadius:
+                                          BorderRadius.circular(2),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Text(
+                                        'Description',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: descColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    description,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: inkLight,
+                                      height: 1.65,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          // Department
+                          if (department.isNotEmpty) ...[
+                            const Divider(height: 1, color: border),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                12,
+                                14,
+                                12,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 3,
+                                    height: 14,
+                                    decoration: BoxDecoration(
+                                      color: deptColor,
+                                      borderRadius:
+                                      BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'Department',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: deptColor,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: deptColor.withOpacity(0.1),
+                                      borderRadius:
+                                      BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      department,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: deptColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          // Total Weightage
+                          const Divider(height: 1, color: border),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              14,
+                              12,
+                              14,
+                              12,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 3,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: weightColor,
+                                    borderRadius: BorderRadius.circular(
+                                      2,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Total Weightage',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: weightColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: weightColor.withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(
+                                      8,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.percent_rounded,
+                                        size: 10,
+                                        color: weightColor,
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        '$totalWeightage',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: weightColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          // Frequency
+                          const Divider(height: 1, color: border),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              14,
+                              12,
+                              14,
+                              14,
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 3,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: freqColor,
+                                    borderRadius: BorderRadius.circular(
+                                      2,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Frequency',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: freqColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: freqColor.withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(
+                                      8,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    frequency,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: freqColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
+        ),
+      ),
     );
   }
 
@@ -1884,9 +1884,9 @@ class _SopTaskCardState extends State<_SopTaskCard>
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       color:
-                                          widget.sop.isActive
-                                              ? widget.success
-                                              : widget.danger,
+                                      widget.sop.isActive
+                                          ? widget.success
+                                          : widget.danger,
                                     ),
                                   ),
                                   const SizedBox(width: 6),
@@ -1929,7 +1929,7 @@ class _SopTaskCardState extends State<_SopTaskCard>
                                   const SizedBox(width: 4),
                                   Text(
                                     '${widget.startTime} – ${widget.endTime}'
-                                    '${widget.duration.isNotEmpty ? " · ${widget.duration}" : ""}',
+                                        '${widget.duration.isNotEmpty ? " · ${widget.duration}" : ""}',
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
@@ -2036,43 +2036,43 @@ class _SopTaskCardState extends State<_SopTaskCard>
                         spacing: 6,
                         runSpacing: 6,
                         children:
-                            widget.sop.keyResultAreas.map((kra) {
-                              return Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: widget.primaryLight,
-                                  borderRadius: BorderRadius.circular(9),
-                                  border: Border.all(
-                                    color: widget.primary.withOpacity(0.25),
+                        widget.sop.keyResultAreas.map((kra) {
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: widget.primaryLight,
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(
+                                color: widget.primary.withOpacity(0.25),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: widget.primary,
+                                    shape: BoxShape.circle,
                                   ),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(
-                                        color: widget.primary,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      kra.kraName,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: widget.primary,
-                                      ),
-                                    ),
-                                  ],
+                                const SizedBox(width: 5),
+                                Text(
+                                  kra.kraName,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: widget.primary,
+                                  ),
                                 ),
-                              );
-                            }).toList(),
+                              ],
+                            ),
+                          );
+                        }).toList(),
                       ),
                     ] else
                       Text(
@@ -2240,7 +2240,7 @@ class _SopFormModalState extends State<_SopFormModal>
               freqConfig['segments'] != null) {
             _selectedSegments = List<Map<String, int>>.from(
               (freqConfig['segments'] as List).map(
-                (s) => {'start': s['start'] as int, 'end': s['end'] as int},
+                    (s) => {'start': s['start'] as int, 'end': s['end'] as int},
               ),
             );
           }
@@ -2252,28 +2252,28 @@ class _SopFormModalState extends State<_SopFormModal>
             rawKras.map((kraRaw) {
               final kra = kraRaw as Map<String, dynamic>;
               final rawKpis = kra['kpis'] as List<dynamic>? ?? [];
-              return {
+              return <String, dynamic>{
                 'name': kra['kra_name'] ?? '',
                 'weightage': (kra['weightage'] ?? 0) as num,
                 'department': kra['department'] ?? _selectedDepartment,
                 'kpis':
-                    rawKpis.map((kpiRaw) {
-                      final kpi = kpiRaw as Map<String, dynamic>;
-                      final rawScores =
-                          kpi['score_labels'] as List<dynamic>? ?? [];
-                      return {
-                        'name': kpi['kpi_name'] ?? '',
-                        'target': (kpi['target_value'] ?? 100) as num,
-                        'scores':
-                            rawScores.map((sl) {
-                              final s = sl as Map<String, dynamic>;
-                              return {
-                                'label': s['label'] ?? '',
-                                'score': (s['score'] ?? 0) as num,
-                              };
-                            }).toList(),
+                rawKpis.map((kpiRaw) {
+                  final kpi = kpiRaw as Map<String, dynamic>;
+                  final rawScores =
+                      kpi['score_labels'] as List<dynamic>? ?? [];
+                  return <String, dynamic>{
+                    'name': kpi['kpi_name'] ?? '',
+                    'target': (kpi['target_value'] ?? 100) as num,
+                    'scores':
+                    rawScores.map((sl) {
+                      final s = sl as Map<String, dynamic>;
+                      return <String, dynamic>{
+                        'label': s['label'] ?? '',
+                        'score': (s['score'] ?? 0) as num,
                       };
                     }).toList(),
+                  };
+                }).toList(),
               };
             }).toList();
       } else if (sop != null) {
@@ -2290,30 +2290,30 @@ class _SopFormModalState extends State<_SopFormModal>
         _kras =
             sop.keyResultAreas
                 .map(
-                  (kra) => {
-                    'name': kra.kraName,
-                    'weightage': kra.weightage,
-                    'department': kra.department,
-                    'kpis':
-                        kra.kpiIndicators
-                            .map(
-                              (kpi) => {
-                                'name': kpi.kpiName,
-                                'target': kpi.targetValue,
-                                'scores':
-                                    kpi.scoreLabels
-                                        .map(
-                                          (score) => {
-                                            'label': score.label,
-                                            'score': score.score,
-                                          },
-                                        )
-                                        .toList(),
-                              },
-                            )
-                            .toList(),
+                  (kra) => <String, dynamic>{
+                'name': kra.kraName,
+                'weightage': kra.weightage,
+                'department': kra.department,
+                'kpis':
+                kra.kpiIndicators
+                    .map(
+                      (kpi) => <String, dynamic>{
+                    'name': kpi.kpiName,
+                    'target': kpi.targetValue,
+                    'scores':
+                    kpi.scoreLabels
+                        .map(
+                          (score) => <String, dynamic>{
+                        'label': score.label,
+                        'score': score.score,
+                      },
+                    )
+                        .toList(),
                   },
                 )
+                    .toList(),
+              },
+            )
                 .toList();
 
         if (sop.frequencyConfig != null) {
@@ -2324,7 +2324,7 @@ class _SopFormModalState extends State<_SopFormModal>
               sop.frequencyConfig!['segments'] != null) {
             _selectedSegments = List<Map<String, int>>.from(
               (sop.frequencyConfig!['segments'] as List).map(
-                (s) => {'start': s['start'] as int, 'end': s['end'] as int},
+                    (s) => {'start': s['start'] as int, 'end': s['end'] as int},
               ),
             );
           }
@@ -2342,7 +2342,7 @@ class _SopFormModalState extends State<_SopFormModal>
           int minute = int.parse(parts[1]);
           hour = (hour + 1) % 24;
           _endTimeController.text =
-              '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+          '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
         }
       }
 
@@ -2356,11 +2356,11 @@ class _SopFormModalState extends State<_SopFormModal>
 
   void _addKra() {
     setState(() {
-      _kras.add({
+      _kras.add(<String, dynamic>{
         'name': '',
-        'weightage': 0.0,
+        'weightage': null,
         'department': _selectedDepartment,
-        'kpis': [],
+        'kpis': <Map<String, dynamic>>[],
       });
     });
     _addKpiToKra(_kras.length - 1);
@@ -2375,7 +2375,11 @@ class _SopFormModalState extends State<_SopFormModal>
 
   void _addKpiToKra(int kraIndex) {
     setState(() {
-      _kras[kraIndex]['kpis'].add({'name': '', 'target': 0.0, 'scores': []});
+      _kras[kraIndex]['kpis'].add(<String, dynamic>{
+        'name': '',
+        'target': null,
+        'scores': <Map<String, dynamic>>[],
+      });
     });
     _addScoreToKpi(kraIndex, (_kras[kraIndex]['kpis'] as List).length - 1);
   }
@@ -2388,9 +2392,9 @@ class _SopFormModalState extends State<_SopFormModal>
 
   void _addScoreToKpi(int kraIndex, int kpiIndex) {
     setState(() {
-      _kras[kraIndex]['kpis'][kpiIndex]['scores'].add({
+      _kras[kraIndex]['kpis'][kpiIndex]['scores'].add(<String, dynamic>{
         'label': '',
-        'score': 0.0,
+        'score': null,
       });
     });
   }
@@ -2404,7 +2408,7 @@ class _SopFormModalState extends State<_SopFormModal>
   double _calculateTotalKraWeightage() {
     double total = 0;
     for (var kra in _kras) {
-      total += (kra['weightage'] as num).toDouble();
+      total += (kra['weightage'] as num?)?.toDouble() ?? 0;
     }
     return total;
   }
@@ -2499,51 +2503,51 @@ class _SopFormModalState extends State<_SopFormModal>
           'department': _selectedDepartment,
           'task_name': _taskNameController.text,
           'start_time':
-              _startTimeController.text.isEmpty
-                  ? null
-                  : _startTimeController.text,
+          _startTimeController.text.isEmpty
+              ? null
+              : _startTimeController.text,
           'end_time':
-              _endTimeController.text.isEmpty ? null : _endTimeController.text,
+          _endTimeController.text.isEmpty ? null : _endTimeController.text,
           'buffer_time': int.tryParse(_bufferTimeController.text) ?? 0,
           'description':
-              _descriptionController.text.isEmpty
-                  ? null
-                  : _descriptionController.text,
+          _descriptionController.text.isEmpty
+              ? null
+              : _descriptionController.text,
           'objective':
-              _objectiveController.text.isEmpty
-                  ? null
-                  : _objectiveController.text,
+          _objectiveController.text.isEmpty
+              ? null
+              : _objectiveController.text,
           'total_weightage': taskWeightage,
           'frequency_type': _frequencyType,
           'frequency_config': _buildFrequencyConfig(),
           'key_result_areas':
-              _kras
+          _kras
+              .map(
+                (kra) => {
+              'kra_name': kra['name'],
+              'weightage': kra['weightage'],
+              'department': kra['department'],
+              'kpi_indicators':
+              (kra['kpis'] as List)
                   .map(
-                    (kra) => {
-                      'kra_name': kra['name'],
-                      'weightage': kra['weightage'],
-                      'department': kra['department'],
-                      'kpi_indicators':
-                          (kra['kpis'] as List)
-                              .map(
-                                (kpi) => {
-                                  'kpi_name': kpi['name'],
-                                  'target_value': kpi['target'],
-                                  'score_labels':
-                                      (kpi['scores'] as List)
-                                          .map(
-                                            (score) => {
-                                              'label': score['label'],
-                                              'score': score['score'],
-                                            },
-                                          )
-                                          .toList(),
-                                },
-                              )
-                              .toList(),
+                    (kpi) => {
+                  'kpi_name': kpi['name'],
+                  'target_value': kpi['target'],
+                  'score_labels':
+                  (kpi['scores'] as List)
+                      .map(
+                        (score) => {
+                      'label': score['label'],
+                      'score': score['score'],
                     },
                   )
+                      .toList(),
+                },
+              )
                   .toList(),
+            },
+          )
+              .toList(),
         };
 
         await _apiService.callApi(
@@ -2559,51 +2563,51 @@ class _SopFormModalState extends State<_SopFormModal>
           'department': _selectedDepartment,
           'task_name': _taskNameController.text,
           'start_time':
-              _startTimeController.text.isEmpty
-                  ? null
-                  : _startTimeController.text,
+          _startTimeController.text.isEmpty
+              ? null
+              : _startTimeController.text,
           'end_time':
-              _endTimeController.text.isEmpty ? null : _endTimeController.text,
+          _endTimeController.text.isEmpty ? null : _endTimeController.text,
           'buffer_time': int.tryParse(_bufferTimeController.text) ?? 0,
           'description':
-              _descriptionController.text.isEmpty
-                  ? null
-                  : _descriptionController.text,
+          _descriptionController.text.isEmpty
+              ? null
+              : _descriptionController.text,
           'objective':
-              _objectiveController.text.isEmpty
-                  ? null
-                  : _objectiveController.text,
+          _objectiveController.text.isEmpty
+              ? null
+              : _objectiveController.text,
           'weightage': taskWeightage,
           'frequency_type': _frequencyType,
           'frequency_config': _buildFrequencyConfig(),
           'key_results_area':
-              _kras
+          _kras
+              .map(
+                (kra) => {
+              'name': kra['name'],
+              'weightage': kra['weightage'],
+              'department': kra['department'],
+              'kpis':
+              (kra['kpis'] as List)
                   .map(
-                    (kra) => {
-                      'name': kra['name'],
-                      'weightage': kra['weightage'],
-                      'department': kra['department'],
-                      'kpis':
-                          (kra['kpis'] as List)
-                              .map(
-                                (kpi) => {
-                                  'name': kpi['name'],
-                                  'target_value': kpi['target'],
-                                  'possible_scores':
-                                      (kpi['scores'] as List)
-                                          .map(
-                                            (score) => {
-                                              'label': score['label'],
-                                              'score': score['score'],
-                                            },
-                                          )
-                                          .toList(),
-                                },
-                              )
-                              .toList(),
+                    (kpi) => {
+                  'name': kpi['name'],
+                  'target_value': kpi['target'],
+                  'possible_scores':
+                  (kpi['scores'] as List)
+                      .map(
+                        (score) => {
+                      'label': score['label'],
+                      'score': score['score'],
                     },
                   )
+                      .toList(),
+                },
+              )
                   .toList(),
+            },
+          )
+              .toList(),
         };
 
         await _apiService.callApi(
@@ -2635,6 +2639,284 @@ class _SopFormModalState extends State<_SopFormModal>
     }
     if (_selectedSegments.isEmpty) return null;
     return {'segments': _selectedSegments};
+  }
+
+  // ---------- KRA / KPI form ----------
+  String _numText(dynamic value) {
+    if (value == null) return '';
+    final n = value as num;
+    return n == n.roundToDouble() ? n.toInt().toString() : n.toString();
+  }
+
+  InputDecoration _fieldDecoration(String label, {String? hint, String? suffix}) {
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      suffixText: suffix,
+      filled: true,
+      fillColor: _white,
+      alignLabelWithHint: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      border: border(_border),
+      enabledBorder: border(_border),
+      focusedBorder: border(_primary, 1.5),
+      errorBorder: border(Colors.red),
+      focusedErrorBorder: border(Colors.red, 1.5),
+    );
+  }
+
+  Widget _textField(
+      Map<String, dynamic> item,
+      String field,
+      String label, {
+        String? hint,
+      }) {
+    return TextFormField(
+      initialValue: item[field]?.toString() ?? '',
+      validator: _requiredValidator,
+      minLines: 1,
+      maxLines: 3,
+      keyboardType: TextInputType.text,
+      textInputAction: TextInputAction.next,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: _fieldDecoration(label, hint: hint),
+      onChanged: (value) => item[field] = value,
+    );
+  }
+
+  Widget _numberField(
+      Map<String, dynamic> item,
+      String field,
+      String label, {
+        String? suffix,
+        VoidCallback? onChanged,
+      }) {
+    return TextFormField(
+      initialValue: _numText(item[field]),
+      validator: _requiredNumberValidator,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      textInputAction: TextInputAction.next,
+      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+      decoration: _fieldDecoration(label, suffix: suffix),
+      onChanged: (value) {
+        item[field] = double.tryParse(value) ?? 0;
+        onChanged?.call();
+      },
+    );
+  }
+
+  Widget _sectionHeader(
+      String title,
+      String removeTip,
+      VoidCallback onRemove, {
+        Widget? action,
+      }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: _ink,
+            ),
+          ),
+        ),
+        if (action != null) action,
+        IconButton(
+          tooltip: removeTip,
+          icon: const Icon(Icons.delete_outline_rounded, size: 20),
+          color: Colors.red,
+          onPressed: onRemove,
+        ),
+      ],
+    );
+  }
+
+  Widget _addButton(String label, VoidCallback onPressed) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: const Icon(Icons.add_rounded, size: 16),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        foregroundColor: _primary,
+        backgroundColor: _primaryLight,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+    );
+  }
+
+  Future<void> _confirmRemove(String what, VoidCallback remove) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+        title: Text('Delete $what?'),
+        content: const Text('Everything filled inside it will be removed.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) remove();
+  }
+
+  Widget _buildKraCard(int kraIndex) {
+    final kra = _kras[kraIndex];
+    final kpis = kra['kpis'] as List;
+    return Container(
+      // The key keeps typed text with the right KRA after one is deleted
+      key: ObjectKey(kra),
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          _sectionHeader(
+            'KRA ${kraIndex + 1}',
+            'Delete KRA',
+                () => _confirmRemove(
+              'KRA ${kraIndex + 1}',
+                  () => _removeKra(_kras.indexOf(kra)),
+            ),
+            action: _addButton('Add KPI', () => _addKpiToKra(kraIndex)),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _textField(kra, 'name', 'KRA name', hint: 'e.g. Lead follow-up'),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 110,
+                child: _numberField(
+                  kra,
+                  'weightage',
+                  'Weight',
+                  suffix: '%',
+                  onChanged: _validateWeightages,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (var p = 0; p < kpis.length; p++)
+            _buildKpiCard(kraIndex, p, kpis[p] as Map<String, dynamic>),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildKpiCard(int kraIndex, int kpiIndex, Map<String, dynamic> kpi) {
+    final scores = kpi['scores'] as List;
+    return Container(
+      key: ObjectKey(kpi),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionHeader(
+            'KPI ${kpiIndex + 1}',
+            'Delete KPI',
+                () => _confirmRemove(
+              'KPI ${kpiIndex + 1}',
+                  () => _removeKpiFromKra(
+                kraIndex,
+                (_kras[kraIndex]['kpis'] as List).indexOf(kpi),
+              ),
+            ),
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _textField(kpi, 'name', 'KPI name', hint: 'e.g. Calls made per day'),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 110,
+                child: _numberField(kpi, 'target', 'Target'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Score levels',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _inkLight,
+                  ),
+                ),
+              ),
+              _addButton('Add score', () => _addScoreToKpi(kraIndex, kpiIndex)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < scores.length; i++)
+            Padding(
+              key: ObjectKey(scores[i]),
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _textField(
+                      scores[i] as Map<String, dynamic>,
+                      'label',
+                      'Label',
+                      hint: 'e.g. Good',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 100,
+                    child: _numberField(
+                      scores[i] as Map<String, dynamic>,
+                      'score',
+                      'Score',
+                      suffix: '%',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Delete score level',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    color: Colors.red,
+                    onPressed: () => _removeScoreFromKpi(kraIndex, kpiIndex, i),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -2829,16 +3111,16 @@ class _SopFormModalState extends State<_SopFormModal>
                                       color: _primary,
                                     ),
                                     items:
-                                        _departments.map((dept) {
-                                          return DropdownMenuItem(
-                                            value: dept,
-                                            child: Text(dept),
-                                          );
-                                        }).toList(),
+                                    _departments.map((dept) {
+                                      return DropdownMenuItem(
+                                        value: dept,
+                                        child: Text(dept),
+                                      );
+                                    }).toList(),
                                     onChanged:
                                         (value) => setState(
                                           () => _selectedDepartment = value!,
-                                        ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -2997,7 +3279,7 @@ class _SopFormModalState extends State<_SopFormModal>
                           ],
                           onChanged:
                               (value) =>
-                                  setState(() => _frequencyType = value!),
+                              setState(() => _frequencyType = value!),
                         ),
                       ),
                     ),
@@ -3036,9 +3318,9 @@ class _SopFormModalState extends State<_SopFormModal>
                             labelStyle: TextStyle(
                               color: isSelected ? _primary : _ink,
                               fontWeight:
-                                  isSelected
-                                      ? FontWeight.w600
-                                      : FontWeight.normal,
+                              isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
                             ),
                           );
                         }),
@@ -3062,7 +3344,7 @@ class _SopFormModalState extends State<_SopFormModal>
                         children: List.generate(10, (index) {
                           final segment = _monthlySegments[index];
                           final isSelected = _selectedSegments.any(
-                            (s) => '${s['start']}-${s['end']}' == segment,
+                                (s) => '${s['start']}-${s['end']}' == segment,
                           );
                           final parts = segment.split('-');
                           return FilterChip(
@@ -3077,8 +3359,8 @@ class _SopFormModalState extends State<_SopFormModal>
                                   });
                                 } else {
                                   _selectedSegments.removeWhere(
-                                    (s) =>
-                                        '${s['start']}-${s['end']}' == segment,
+                                        (s) =>
+                                    '${s['start']}-${s['end']}' == segment,
                                   );
                                 }
                               });
@@ -3089,9 +3371,9 @@ class _SopFormModalState extends State<_SopFormModal>
                             labelStyle: TextStyle(
                               color: isSelected ? _primary : _ink,
                               fontWeight:
-                                  isSelected
-                                      ? FontWeight.w600
-                                      : FontWeight.normal,
+                              isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
                             ),
                           );
                         }),
@@ -3136,9 +3418,9 @@ class _SopFormModalState extends State<_SopFormModal>
                           ),
                           decoration: BoxDecoration(
                             color:
-                                weightageValid
-                                    ? Colors.green.withOpacity(0.1)
-                                    : Colors.red.withOpacity(0.1),
+                            weightageValid
+                                ? Colors.green.withOpacity(0.1)
+                                : Colors.red.withOpacity(0.1),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Row(
@@ -3150,7 +3432,7 @@ class _SopFormModalState extends State<_SopFormModal>
                                     : Icons.warning_rounded,
                                 size: 14,
                                 color:
-                                    weightageValid ? Colors.green : Colors.red,
+                                weightageValid ? Colors.green : Colors.red,
                               ),
                               const SizedBox(width: 4),
                               Text(
@@ -3159,9 +3441,9 @@ class _SopFormModalState extends State<_SopFormModal>
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                   color:
-                                      weightageValid
-                                          ? Colors.green
-                                          : Colors.red,
+                                  weightageValid
+                                      ? Colors.green
+                                      : Colors.red,
                                 ),
                               ),
                             ],
@@ -3172,440 +3454,7 @@ class _SopFormModalState extends State<_SopFormModal>
                     const SizedBox(height: 12),
 
                     // KRAs List
-                    ...List.generate(_kras.length, (kraIndex) {
-                      final kra = _kras[kraIndex];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        decoration: BoxDecoration(
-                          color: _surface,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 28,
-                                    height: 28,
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(
-                                        colors: [_primary, _primaryDark],
-                                      ),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        '${kraIndex + 1}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: _white,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: TextFormField(
-                                      initialValue: kra['name'],
-                                      validator: _requiredValidator,
-                                      decoration: const InputDecoration(
-                                        hintText: 'KRA Name',
-                                        border: InputBorder.none,
-                                        isDense: true,
-                                      ),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                      onChanged: (value) => kra['name'] = value,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  SizedBox(
-                                    width: 80,
-                                    child: TextFormField(
-                                      initialValue: kra['weightage'].toString(),
-                                      validator: _requiredNumberValidator,
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        hintText: 'Weight',
-                                        border: InputBorder.none,
-                                        suffixText: '%',
-                                        isDense: true,
-                                      ),
-                                      textAlign: TextAlign.right,
-                                      onChanged: (value) {
-                                        kra['weightage'] =
-                                            double.tryParse(value) ?? 0;
-                                        _validateWeightages();
-                                      },
-                                    ),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.close_rounded,
-                                      size: 18,
-                                    ),
-                                    onPressed: () => _removeKra(kraIndex),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                    color: Colors.red,
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                            // KPIs
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                              child: Column(
-                                children: [
-                                  ...List.generate((kra['kpis'] as List).length, (
-                                    kpiIndex,
-                                  ) {
-                                    final kpi = kra['kpis'][kpiIndex];
-                                    return Container(
-                                      margin: const EdgeInsets.only(bottom: 12),
-                                      decoration: BoxDecoration(
-                                        color: _white,
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Column(
-                                        children: [
-                                          Padding(
-                                            padding: const EdgeInsets.all(10),
-                                            child: Column(
-                                              children: [
-                                                Row(
-                                                  children: [
-                                                    Container(
-                                                      width: 22,
-                                                      height: 22,
-                                                      decoration: BoxDecoration(
-                                                        color: _primaryLight,
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              6,
-                                                            ),
-                                                      ),
-                                                      child: Center(
-                                                        child: Text(
-                                                          '${kpiIndex + 1}',
-                                                          style: TextStyle(
-                                                            fontSize: 10,
-                                                            fontWeight:
-                                                                FontWeight.w700,
-                                                            color: _primary,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                    Expanded(
-                                                      child: TextFormField(
-                                                        initialValue:
-                                                            kpi['name'],
-                                                        validator:
-                                                            _requiredValidator,
-                                                        decoration:
-                                                            const InputDecoration(
-                                                              hintText:
-                                                                  'KPI Name',
-                                                              border:
-                                                                  InputBorder
-                                                                      .none,
-                                                              isDense: true,
-                                                            ),
-                                                        onChanged:
-                                                            (value) =>
-                                                                kpi['name'] =
-                                                                    value,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                    SizedBox(
-                                                      width: 80,
-                                                      child: TextFormField(
-                                                        initialValue:
-                                                            kpi['target']
-                                                                .toString(),
-                                                        validator:
-                                                            _requiredNumberValidator,
-                                                        keyboardType:
-                                                            TextInputType
-                                                                .number,
-                                                        decoration:
-                                                            const InputDecoration(
-                                                              hintText:
-                                                                  'Target',
-                                                              border:
-                                                                  InputBorder
-                                                                      .none,
-                                                              isDense: true,
-                                                            ),
-                                                        textAlign:
-                                                            TextAlign.right,
-                                                        onChanged:
-                                                            (value) =>
-                                                                kpi['target'] =
-                                                                    double.tryParse(
-                                                                      value,
-                                                                    ) ??
-                                                                    0,
-                                                      ),
-                                                    ),
-                                                    IconButton(
-                                                      icon: const Icon(
-                                                        Icons.close_rounded,
-                                                        size: 16,
-                                                      ),
-                                                      onPressed:
-                                                          () =>
-                                                              _removeKpiFromKra(
-                                                                kraIndex,
-                                                                kpiIndex,
-                                                              ),
-                                                      padding: EdgeInsets.zero,
-                                                      constraints:
-                                                          const BoxConstraints(),
-                                                      color: Colors.red
-                                                          .withOpacity(0.7),
-                                                    ),
-                                                  ],
-                                                ),
-
-                                                // Scores
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        top: 8,
-                                                      ),
-                                                  child: Column(
-                                                    children: [
-                                                      ...List.generate(
-                                                        (kpi['scores'] as List)
-                                                            .length,
-                                                        (scoreIndex) {
-                                                          final score =
-                                                              kpi['scores'][scoreIndex];
-                                                          return Padding(
-                                                            padding:
-                                                                const EdgeInsets.only(
-                                                                  bottom: 6,
-                                                                ),
-                                                            child: Row(
-                                                              children: [
-                                                                Container(
-                                                                  width: 20,
-                                                                  height: 20,
-                                                                  decoration: BoxDecoration(
-                                                                    color: Colors
-                                                                        .green
-                                                                        .withOpacity(
-                                                                          0.1,
-                                                                        ),
-                                                                    borderRadius:
-                                                                        BorderRadius.circular(
-                                                                          4,
-                                                                        ),
-                                                                  ),
-                                                                  child: Center(
-                                                                    child: Text(
-                                                                      '${scoreIndex + 1}',
-                                                                      style: TextStyle(
-                                                                        fontSize:
-                                                                            9,
-                                                                        fontWeight:
-                                                                            FontWeight.w700,
-                                                                        color:
-                                                                            Colors.green,
-                                                                      ),
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                                const SizedBox(
-                                                                  width: 6,
-                                                                ),
-                                                                Expanded(
-                                                                  child: TextFormField(
-                                                                    initialValue:
-                                                                        score['label'],
-                                                                    validator:
-                                                                        _requiredValidator,
-                                                                    decoration: const InputDecoration(
-                                                                      hintText:
-                                                                          'Label',
-                                                                      border:
-                                                                          InputBorder
-                                                                              .none,
-                                                                      isDense:
-                                                                          true,
-                                                                      contentPadding:
-                                                                          EdgeInsets
-                                                                              .zero,
-                                                                    ),
-                                                                    style: const TextStyle(
-                                                                      fontSize:
-                                                                          12,
-                                                                    ),
-                                                                    onChanged:
-                                                                        (
-                                                                          value,
-                                                                        ) =>
-                                                                            score['label'] =
-                                                                                value,
-                                                                  ),
-                                                                ),
-                                                                const SizedBox(
-                                                                  width: 8,
-                                                                ),
-                                                                SizedBox(
-                                                                  width: 60,
-                                                                  child: TextFormField(
-                                                                    initialValue:
-                                                                        score['score']
-                                                                            .toString(),
-                                                                    validator:
-                                                                        _requiredNumberValidator,
-                                                                    keyboardType:
-                                                                        TextInputType
-                                                                            .number,
-                                                                    decoration: const InputDecoration(
-                                                                      hintText:
-                                                                          'Score',
-                                                                      border:
-                                                                          InputBorder
-                                                                              .none,
-                                                                      suffixText:
-                                                                          '%',
-                                                                      isDense:
-                                                                          true,
-                                                                    ),
-                                                                    textAlign:
-                                                                        TextAlign
-                                                                            .right,
-                                                                    style: const TextStyle(
-                                                                      fontSize:
-                                                                          12,
-                                                                    ),
-                                                                    onChanged:
-                                                                        (
-                                                                          value,
-                                                                        ) =>
-                                                                            score['score'] =
-                                                                                double.tryParse(value) ??
-                                                                                0,
-                                                                  ),
-                                                                ),
-                                                                IconButton(
-                                                                  icon: const Icon(
-                                                                    Icons
-                                                                        .close_rounded,
-                                                                    size: 14,
-                                                                  ),
-                                                                  onPressed:
-                                                                      () => _removeScoreFromKpi(
-                                                                        kraIndex,
-                                                                        kpiIndex,
-                                                                        scoreIndex,
-                                                                      ),
-                                                                  padding:
-                                                                      EdgeInsets
-                                                                          .zero,
-                                                                  constraints:
-                                                                      const BoxConstraints(),
-                                                                  color: Colors
-                                                                      .red
-                                                                      .withOpacity(
-                                                                        0.5,
-                                                                      ),
-                                                                ),
-                                                              ],
-                                                            ),
-                                                          );
-                                                        },
-                                                      ),
-                                                      Align(
-                                                        alignment:
-                                                            Alignment
-                                                                .centerLeft,
-                                                        child: TextButton.icon(
-                                                          onPressed:
-                                                              () =>
-                                                                  _addScoreToKpi(
-                                                                    kraIndex,
-                                                                    kpiIndex,
-                                                                  ),
-                                                          icon: const Icon(
-                                                            Icons.add_rounded,
-                                                            size: 14,
-                                                          ),
-                                                          label: const Text(
-                                                            'Add Score',
-                                                            style: TextStyle(
-                                                              fontSize: 11,
-                                                            ),
-                                                          ),
-                                                          style: TextButton.styleFrom(
-                                                            foregroundColor:
-                                                                _primary,
-                                                            padding:
-                                                                const EdgeInsets.symmetric(
-                                                                  horizontal: 8,
-                                                                  vertical: 4,
-                                                                ),
-                                                            minimumSize:
-                                                                Size.zero,
-                                                            tapTargetSize:
-                                                                MaterialTapTargetSize
-                                                                    .shrinkWrap,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  }),
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: TextButton.icon(
-                                      onPressed: () => _addKpiToKra(kraIndex),
-                                      icon: const Icon(
-                                        Icons.add_rounded,
-                                        size: 14,
-                                      ),
-                                      label: const Text(
-                                        'Add KPI',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: _primary,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 8,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
+                    for (var i = 0; i < _kras.length; i++) _buildKraCard(i),
 
                     // Add KRA button
                     Center(
@@ -3675,19 +3524,19 @@ class _SopFormModalState extends State<_SopFormModal>
                       elevation: 0,
                     ),
                     child:
-                        _isLoading
-                            ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                            : const Text(
-                              'Save',
-                              style: TextStyle(fontWeight: FontWeight.w600),
-                            ),
+                    _isLoading
+                        ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                        : const Text(
+                      'Save',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ),
               ],

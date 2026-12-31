@@ -107,6 +107,12 @@ class _LedgerRow {
   final String paymentMode;
   final String orderStatus;
 
+  /// Order's payment status on collection rows: "Paid" / "Partially Paid".
+  final String paymentStatusLabel;
+
+  /// Number of items in the order, on payment and cancel-return rows.
+  final int orderItemsCount;
+
   /// `is_cancelled` / `item_status: cancelled` from the API.
   final bool isCancelled;
 
@@ -124,6 +130,8 @@ class _LedgerRow {
     required this.createdAt,
     required this.categoryId,
     required this.categoryName,
+    this.paymentStatusLabel = '',
+    this.orderItemsCount = 0,
     this.planType = '',
     this.orderFlag = '',
     this.isGrouped = false,
@@ -146,15 +154,17 @@ class _LedgerRow {
   bool get isSalesReturn => type == 'sales_return';
 
   /// Money going back to the customer's balance.
-  bool get isReturn => isSalesReturn || type == 'order_returned';
+  bool get isReturn => isSalesReturn || isCancelRefund;
+
+  /// Payment given back for a cancelled order.
+  bool get isCancelRefund => type == 'cancelled_order' && credit > 0;
   bool get isCredit => isCollection || isReturn;
 
-  /// A cancelled line, or either row of a fully cancelled order.
+  /// A cancelled line (includes a cancelled order with no payment). A paid
+  /// order (`order_placed`) is always shown as a normal order.
   bool get showsCancelled =>
-      isCancelled ||
       type == 'cancelled_item' ||
-      type == 'cancelled_order' ||
-      type == 'order_returned';
+      (isCancelled && type != 'order_placed' && !isCancelRefund);
 
   /// Several payments against one guoru_id. Checked from the items, because
   /// a sales group's own `type` comes from whichever row is newest.
@@ -213,6 +223,8 @@ class _LedgerRow {
         categoryName: '',
         planType: '',
         orderFlag: j['order_flag']?.toString() ?? '',
+        paymentStatusLabel: j['payment_status_label']?.toString() ?? '',
+        orderItemsCount: int.tryParse('${j['order_items_count']}') ?? 0,
         isGrouped: true,
         guoruId: j['guoru_id']?.toString() ?? '',
         itemsCount:
@@ -249,6 +261,8 @@ class _LedgerRow {
       planType: j['plan_type']?.toString() ?? '',
       orderFlag: j['order_flag']?.toString() ?? '',
       guoruId: j['guoru_id']?.toString() ?? '',
+      paymentStatusLabel: j['payment_status_label']?.toString() ?? '',
+      orderItemsCount: int.tryParse('${j['order_items_count']}') ?? 0,
       isCancelled:
           j['is_cancelled'] == true ||
           j['is_cancelled']?.toString() == '1' ||
@@ -1676,8 +1690,19 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
     String billId, [
     String productName = '',
     _LedgerRow? row,
+    String parentGuoruId = '',
   ]) {
-    if (billId.isEmpty) return;
+    // Items inside a payment group carry no guoru_id of their own.
+    final guoruId =
+        (row?.guoruId.isNotEmpty ?? false) ? row!.guoruId : parentGuoruId;
+    final partlyPaid = row?.paymentStatusLabel == 'Partially Paid';
+    // Payment and return rows open the whole order: items, payment, changes.
+    final wantsSummary =
+        partlyPaid ||
+        (row?.isCollection ?? false) ||
+        (row?.isReturn ?? false);
+    // Cancel Return rows have no bill_id; open them by guoru_id.
+    if (billId.isEmpty && !(wantsSummary && guoruId.isNotEmpty)) return;
     HapticFeedback.lightImpact();
     showModalBottomSheet(
       context: context,
@@ -1687,6 +1712,7 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
           (_) => _BillTrackingSheet(
             apiService: _apiService,
             billId: billId,
+            guoruId: wantsSummary ? guoruId : '',
             productName: productName,
             initialPlanType: row?.planType ?? '',
             initialIsSubscription: row?.isSubscriptionPlan ?? false,
@@ -1707,6 +1733,42 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
   /// and the invoice download action for the whole order.
   void _showGroupOrderBill(_LedgerRow row) {
     HapticFeedback.lightImpact();
+    Future<void> downloadInvoice() => _downloadInvoice(
+      orderId: row.guoruId.isNotEmpty ? row.guoruId : row.date,
+      orderDate: row.date,
+      items: row.groupItems,
+      deliveryFee: row.deliveryFee,
+      gstAmount: row.gstAmount,
+      taxAmount: row.taxAmount,
+      packagingFee: row.packagingFee,
+      discountAmount: row.discountAmount,
+      paymentMode: row.paymentMode,
+      // A fully returned order totals 0, not the item sum.
+      billTotalOverride:
+          row.overValue > 0 || row.hasReturnedItems
+              ? (row.overValue > 0 ? row.overValue : 0.0)
+              : null,
+    );
+    // Same single sheet as a payment row.
+    if (row.guoruId.isNotEmpty) {
+      final billIds = row.groupItems
+          .map((i) => i.billId)
+          .where((id) => id.isNotEmpty);
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder:
+            (_) => _BillTrackingSheet(
+              apiService: _apiService,
+              billId: billIds.isEmpty ? '' : billIds.first,
+              guoruId: row.guoruId,
+              invoiceWithSummary: true,
+              onDownloadInvoice: downloadInvoice,
+            ),
+      );
+      return;
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1716,23 +1778,7 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
             order: row,
             customerName: _selectedUserName,
             customerId: _shortUserId,
-            onDownloadInvoice:
-                () => _downloadInvoice(
-                  orderId: row.guoruId.isNotEmpty ? row.guoruId : row.date,
-                  orderDate: row.date,
-                  items: row.groupItems,
-                  deliveryFee: row.deliveryFee,
-                  gstAmount: row.gstAmount,
-                  taxAmount: row.taxAmount,
-                  packagingFee: row.packagingFee,
-                  discountAmount: row.discountAmount,
-                  paymentMode: row.paymentMode,
-                  // A fully returned order totals 0, not the item sum.
-                  billTotalOverride:
-                      row.overValue > 0 || row.hasReturnedItems
-                          ? (row.overValue > 0 ? row.overValue : 0.0)
-                          : null,
-                ),
+            onDownloadInvoice: downloadInvoice,
           ),
     );
   }
@@ -6111,8 +6157,6 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
       final today = DateTime(now.year, now.month, now.day);
       final that = DateTime(dt.year, dt.month, dt.day);
       final diff = today.difference(that).inDays;
-      if (diff == 0) return 'Today';
-      if (diff == 1) return 'Yesterday';
       const weekdays = [
         'Monday',
         'Tuesday',
@@ -6136,7 +6180,11 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
         'Nov',
         'Dec',
       ];
-      return '${weekdays[dt.weekday - 1]}, ${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
+      final name =
+          diff == 0
+              ? 'Today'
+              : (diff == 1 ? 'Yesterday' : weekdays[dt.weekday - 1]);
+      return '$name, ${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
     } catch (_) {
       return _fmtStrDDMMYYYY(raw);
     }
@@ -6238,6 +6286,28 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
     return null;
   }
 
+  /// "25 Dec 2026, 08:48 pm" from the payment's `created_at`; falls back to
+  /// the row's date when no time is available.
+  String _paymentDateTime(_LedgerRow r) {
+    final d = DateTime.tryParse(r.createdAt.trim());
+    if (d == null) {
+      return r.createdAt.isNotEmpty ? r.createdAt : _fmtStrDDMMMYYYY(r.date);
+    }
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${d.day} ${months[d.month - 1]} ${d.year}, '
+        '${two(h)}:${two(d.minute)} ${d.hour >= 12 ? 'pm' : 'am'}';
+  }
+
+  Widget _paymentStatusTag(String label) =>
+      label == 'Paid'
+          ? _statusTag(label, const Color(0xFF047857), const Color(0xFFD1FAE5))
+          : _statusTag(label, const Color(0xFFB45309), const Color(0xFFFEF3C7));
+
   Widget _statusTag(String label, Color color, Color bg) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
     decoration: BoxDecoration(
@@ -6329,6 +6399,10 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
 
   Widget _buildLedgerRow(_LedgerRow row, {bool showBalance = true}) {
     final isCol = row.isCollection;
+    // Returns that belong to an order are titled like its payment.
+    final isOrderReturn = row.isReturn && row.guoruId.isNotEmpty;
+    final itemCount =
+        isOrderReturn && row.orderItemsCount == 0 ? 1 : row.orderItemsCount;
     // Payments and returns are both credits to the customer.
     final isCreditRow = row.isCredit;
     final isVoid = row.showsCancelled && !row.isReturn;
@@ -6374,6 +6448,8 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                             : row.description,
                         if (row.guoruId.isNotEmpty) row.guoruId,
                       ].join(' · ')
+                      : isOrderReturn
+                      ? 'Return · ${row.guoruId}'
                       : (row.description.isNotEmpty ? row.description : 'Sale'),
                   style: const TextStyle(
                     fontSize: 13,
@@ -6388,7 +6464,14 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   runSpacing: 3,
                   children: [
-                    if (row.noon.isNotEmpty)
+                    if ((isCol || isOrderReturn) && itemCount > 0) ...[
+                      Text(
+                        '$itemCount ${itemCount == 1 ? 'item' : 'items'}',
+                        style: const TextStyle(fontSize: 11, color: _inkLight),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (row.noon.isNotEmpty && !isOrderReturn)
                       Text(
                         row.noon,
                         style: const TextStyle(
@@ -6397,7 +6480,7 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                           color: _inkLight,
                         ),
                       ),
-                    if (row.qty != '0' && row.qty != '0.00') ...[
+                    if (!isOrderReturn && row.qty != '0' && row.qty != '0.00') ...[
                       if (row.noon.isNotEmpty) const SizedBox(width: 6),
                       Text(
                         'Qty ${row.qty}',
@@ -6405,7 +6488,8 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                       ),
                     ],
                     // Upcoming and return rows: order id in thin text after qty.
-                    if ((row.isUpcoming || row.isReturn) &&
+                    if (!isOrderReturn &&
+                        (row.isUpcoming || row.isReturn) &&
                         row.guoruId.isNotEmpty) ...[
                       const SizedBox(width: 6),
                       Text(
@@ -6438,8 +6522,23 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                         ),
                       ),
                     ],
-                    if (row.isReturn) ...[
-                      const SizedBox(width: 6),
+                    if (isCol && row.paymentStatusLabel != 'Partially Paid')
+                      Text(
+                        _paymentDateTime(row),
+                        style: const TextStyle(fontSize: 11, color: _inkLight),
+                      ),
+                    if (isCol && row.paymentStatusLabel.isNotEmpty) ...[
+                      // The item count already leaves a gap when no date shows
+                      if (row.paymentStatusLabel != 'Partially Paid' ||
+                          itemCount == 0)
+                        const SizedBox(width: 6),
+                      _paymentStatusTag(row.paymentStatusLabel),
+                    ],
+                    if (row.isCancelRefund) ...[
+                      _statusTag('Cancel Return', _returnColor, _returnBg),
+                    ],
+                    if (row.isSalesReturn) ...[
+                      if (!isOrderReturn) const SizedBox(width: 6),
                       _statusTag('Return', _returnColor, _returnBg),
                     ],
                     if (row.isUpcoming) ...[
@@ -6593,6 +6692,17 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                             ),
                             const SizedBox(width: 6),
                           ],
+                          if (isPay &&
+                              row.paymentStatusLabel != 'Partially Paid') ...[
+                            Text(
+                              _paymentDateTime(row),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: _inkLight,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           Text(
                             '${row.itemsCount} ${isPay ? 'payments' : 'items'}',
                             style: const TextStyle(
@@ -6600,6 +6710,18 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                               color: _inkLight,
                             ),
                           ),
+                          if (isPay && row.paymentStatusLabel.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            _paymentStatusTag(row.paymentStatusLabel),
+                          ],
+                          if (isPay && row.orderItemsCount > 0)
+                            Text(
+                              ' · ${row.orderItemsCount} ${row.orderItemsCount == 1 ? 'item' : 'items'}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: _inkLight,
+                              ),
+                            ),
                           if (row.hasReturnedItems) ...[
                             const SizedBox(width: 6),
                             _statusTag('Return', _returnColor, _returnBg),
@@ -6672,6 +6794,7 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                               item.billId,
                               item.description,
                               item,
+                              row.guoruId,
                             ),
                         child: _buildGroupItemTile(item),
                       ),
@@ -6732,8 +6855,6 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
     final hasQty = !item.isCollection && item.qty != '0' && item.qty != '0.00';
     // Installments can fall on different days, so show each one's date.
     final detail = [
-      if (item.isCollection) _fmtStrDDMMYYYY(item.date),
-      if (item.isCollection && item.noon.isNotEmpty) item.noon,
       if (hasQty) 'Qty ${item.qty}',
     ].join(' · ');
     return Padding(
@@ -6776,6 +6897,13 @@ class _AddCollectionScreenState extends State<AddCollectionScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                if (item.isCollection) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    _paymentDateTime(item),
+                    style: const TextStyle(fontSize: 10, color: _inkLight),
+                  ),
+                ],
                 if (detail.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(
@@ -6996,6 +7124,9 @@ class _TrackingStage {
 class _BillTrackingSheet extends StatefulWidget {
   final ApiService apiService;
   final String billId;
+  final String guoruId;
+  /// Keeps "Download Invoice" under the order summary (View Bill).
+  final bool invoiceWithSummary;
   final String productName;
 
   /// Best-known plan type before the API responds — derived from the
@@ -7012,6 +7143,8 @@ class _BillTrackingSheet extends StatefulWidget {
   const _BillTrackingSheet({
     required this.apiService,
     required this.billId,
+    this.guoruId = '',
+    this.invoiceWithSummary = false,
     this.productName = '',
     this.initialPlanType = '',
     this.initialIsSubscription = false,
@@ -7037,6 +7170,9 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
   bool _downloading = false;
   String _error = '';
   List<_TrackingStage> _stages = [];
+
+  /// Whole-order summary; when present it replaces the other views.
+  Map<String, dynamic>? _summary;
   String _billNo = '';
   String _productName = '';
   String _billType = '';
@@ -7088,7 +7224,14 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
     _load();
   }
 
+  /// A package bill itself has no delivery tracking and no product list.
+  bool get _isPackageBill => _planType == 'Package';
+
   Future<void> _load() async {
+    if (_isPackageBill) {
+      _loading = false;
+      return;
+    }
     setState(() {
       _loading = true;
       _error = '';
@@ -7096,7 +7239,7 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
     try {
       final res = await widget.apiService.callApi(
         requestTag: 'get_bill_tracking',
-        vcon: {'bill_id': widget.billId},
+        vcon: {'bill_id': widget.billId, 'guoru_id': widget.guoruId},
         requireAuth: true,
       );
       final content = res['content'] as Map<String, dynamic>? ?? {};
@@ -7109,7 +7252,10 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
       }
       final raw = content['tracking'] as List? ?? [];
       final payment = content['payment'] as Map<String, dynamic>?;
+      final summary = content['order_summary'];
       setState(() {
+        _summary =
+            summary is Map ? Map<String, dynamic>.from(summary) : null;
         _billNo = content['bill_no']?.toString() ?? '';
         _billType = content['bill_type']?.toString() ?? '';
         // Prefer the product name returned by the API, if any; otherwise
@@ -7181,7 +7327,7 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Icon(
-                        _isPayment
+                        _isPayment && _summary == null
                             ? Icons.payments_rounded
                             : Icons.local_shipping_rounded,
                         size: 17,
@@ -7196,7 +7342,9 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
                           Row(
                             children: [
                               Text(
-                                _isPayment
+                                _summary != null
+                                    ? 'Order Summary'
+                                    : _isPayment
                                     ? 'Payment Details'
                                     : 'Order Tracking',
                                 style: const TextStyle(
@@ -7228,7 +7376,9 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
                               ],
                             ],
                           ),
-                          if (_productName.isNotEmpty) ...[
+                          if (_productName.isNotEmpty &&
+                              _summary == null &&
+                              !(_loading && widget.guoruId.isNotEmpty)) ...[
                             const SizedBox(height: 2),
                             Text(
                               _productName,
@@ -7265,6 +7415,34 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
                             strokeWidth: 2,
                           ),
                         )
+                        : _isPackageBill
+                        ? ListView(
+                          controller: scrollController,
+                          padding: const EdgeInsets.all(24),
+                          children: const [
+                            Icon(
+                              Icons.info_outline_rounded,
+                              color: _inkLighter,
+                              size: 32,
+                            ),
+                            SizedBox(height: 10),
+                            Text(
+                              'No Tracking Available',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: _ink,
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'No products',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: _inkLight),
+                            ),
+                          ],
+                        )
                         : _error.isNotEmpty
                         ? ListView(
                           controller: scrollController,
@@ -7292,6 +7470,8 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
                             ),
                           ],
                         )
+                        : _summary != null
+                        ? _summaryView(scrollController)
                         : _isPayment
                         ? ListView(
                           controller: scrollController,
@@ -7334,7 +7514,10 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
                           },
                         ),
               ),
-              if (widget.onDownloadInvoice != null && !_isPayment) ...[
+              if (widget.onDownloadInvoice != null &&
+                  (_summary == null
+                      ? !_isPayment
+                      : widget.invoiceWithSummary)) ...[
                 const Divider(height: 1, color: _border),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -7389,6 +7572,184 @@ class _BillTrackingSheetState extends State<_BillTrackingSheet> {
           ),
         );
       },
+    );
+  }
+
+  // ── Order summary: one sheet, placed → payment → cancelled / returned ─────
+
+  String _money(dynamic v) =>
+      '₹ ${(double.tryParse('$v') ?? 0).toStringAsFixed(2)}';
+
+  Widget _summaryView(ScrollController controller) {
+    final data = _summary!;
+    List<Map> list(String key) =>
+        (data[key] as List? ?? []).whereType<Map>().toList();
+    double num_(String key) => double.tryParse('${data[key]}') ?? 0;
+
+    final items = list('items');
+    final payments = list('payments');
+    final updates = list('updates');
+    final placedAt = '${data['placed_at'] ?? ''}';
+    final status = '${data['payment_status_label'] ?? ''}';
+    final cancelled = num_('cancelled_value');
+    final returned = num_('returned_value');
+    final credited = num_('credited_back');
+
+    return ListView(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+      children: [
+        // 1. The order exactly as it was placed
+        _sectionTitle('Order placed', placedAt),
+        for (final item in items) _itemLine(item),
+        _amountLine('Order value', data['order_value'], bold: true),
+
+        // 2. Payment
+        const Divider(height: 28, color: _border),
+        _sectionTitle('Payment', status),
+        if (payments.isEmpty)
+          const Text(
+            'No payment entry for this order',
+            style: TextStyle(fontSize: 12, color: _inkLight),
+          ),
+        for (final p in payments)
+          _paymentDetailTile(
+            Icons.payment_rounded,
+            [
+              '${p['paid_at'] ?? ''}',
+              '${p['payment_mode'] ?? ''}',
+            ].where((t) => t.isNotEmpty).join(', '),
+            _money(p['amount']),
+          ),
+
+        // 3. What changed afterwards
+        if (updates.isNotEmpty) ...[
+          const Divider(height: 28, color: _border),
+          _sectionTitle('Cancelled / Returned', ''),
+          for (final u in updates) _updateLine(u),
+        ],
+
+        // 4. Where the money stands
+        const Divider(height: 28, color: _border),
+        _amountLine('Order value', data['order_value']),
+        if (cancelled > 0) _amountLine('Cancelled', cancelled, color: _danger),
+        if (returned > 0) _amountLine('Returned', returned, color: _danger),
+        if (cancelled > 0 || returned > 0)
+          _amountLine('Final value', data['net_value'], bold: true),
+        if (payments.isNotEmpty)
+          _amountLine('Paid', data['amount_paid'], color: _success),
+        if (data['balance_due'] != null)
+          _amountLine('Balance due', data['balance_due'], bold: true),
+        if (credited > 0)
+          _amountLine('Credited to balance', credited, color: _success),
+      ],
+    );
+  }
+
+  Widget _sectionTitle(String title, String trailing) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: _ink,
+            ),
+          ),
+        ),
+        Text(
+          trailing,
+          style: const TextStyle(fontSize: 11, color: _inkLight),
+        ),
+      ],
+    ),
+  );
+
+  String _qtyText(dynamic v) {
+    final qty = double.tryParse('$v') ?? 0;
+    return qty == qty.roundToDouble() ? '${qty.toInt()}' : '$qty';
+  }
+
+  Widget _itemLine(Map item) => _detailLine(
+    '${item['product_name'] ?? ''}',
+    'Qty ${_qtyText(item['qty'])} × ${_money(item['price'])}',
+    _money(item['total']),
+  );
+
+  Widget _updateLine(Map u) {
+    final amount = double.tryParse('${u['amount']}') ?? 0;
+    return _detailLine(
+      '${u['product_name'] ?? ''}',
+      [
+        '${u['type'] ?? ''}',
+        'Qty ${_qtyText(u['qty'])}',
+        '${u['at'] ?? ''}',
+      ].where((t) => t.isNotEmpty).join(', '),
+      amount > 0 ? '- ${_money(amount)}' : '',
+      color: _danger,
+    );
+  }
+
+  Widget _detailLine(
+    String title,
+    String subtitle,
+    String amount, {
+    Color color = _ink,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 11, color: _inkLight),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(amount, style: TextStyle(fontSize: 13, color: color)),
+        ],
+      ),
+    );
+  }
+
+  Widget _amountLine(
+    String label,
+    dynamic value, {
+    bool bold = false,
+    Color color = _ink,
+  }) {
+    final style = TextStyle(
+      fontSize: 13,
+      fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+      color: color,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: style)),
+          Text(_money(value), style: style),
+        ],
+      ),
     );
   }
 

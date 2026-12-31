@@ -677,5 +677,24 @@ class DepartmentConfig {
         ),
       ],
     ),
+
+    // ── Nativer Shops ─────────────────────────────────────────────────────────
+    DeptConfig(
+      id: 'nativer_shops',
+      label: 'Nativer Shops',
+      icon: Icons.storefront_rounded,
+      gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+      badgeColor: Color(0xFF3B6FFF),
+      pages: [
+        DeptPageConfig(
+          id: 'shop_management',
+          moduleTag: 'shop_management_crista',
+          icon: Icons.store_mall_directory_rounded,
+          title: 'Shop Management',
+          subtitle: 'View & filter registered shops',
+          gradientColors: [Color(0xFF3B6FFF), Color(0xFF6C4EFF)],
+        ),
+      ],
+    ),
   ];
 }

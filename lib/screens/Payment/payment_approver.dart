@@ -181,6 +181,43 @@ class PaymentItem {
   );
 }
 
+/// One entry of the order's payment split (`payments[]` from ApprovalList.php).
+class PaymentSplit {
+  final int installmentNo;
+  final double amount;
+  final String mode;
+  final String paidAt;
+  final String paymentId;
+  final String note;
+  final String staffName;
+
+  const PaymentSplit({
+    this.installmentNo = 0,
+    this.amount = 0,
+    this.mode = '',
+    this.paidAt = '',
+    this.paymentId = '',
+    this.note = '',
+    this.staffName = '',
+  });
+
+  factory PaymentSplit.fromJson(Map<String, dynamic> j) {
+    final received = j['received_by_name']?.toString() ?? '';
+    return PaymentSplit(
+      installmentNo: PaymentItem._num(j['installment_no']).toInt(),
+      amount: PaymentItem._num(j['amount']),
+      mode: j['payment_mode']?.toString() ?? '',
+      paidAt: j['paid_at']?.toString() ?? '',
+      paymentId: j['payment_id']?.toString() ?? '',
+      note: j['note']?.toString() ?? '',
+      staffName:
+          received.isNotEmpty
+              ? received
+              : j['added_staff_name']?.toString() ?? '',
+    );
+  }
+}
+
 class PaymentApproverUser {
   final String userId;
   final String guoruId;
@@ -200,6 +237,7 @@ class PaymentApproverUser {
   final bool isPartialPayment;
   final double amountPaid;
   final double balanceAmount;
+  final List<PaymentSplit> payments;
 
   const PaymentApproverUser({
     required this.userId,
@@ -217,6 +255,7 @@ class PaymentApproverUser {
     this.isPartialPayment = false,
     this.amountPaid = 0.0,
     this.balanceAmount = 0.0,
+    this.payments = const [],
   });
 
   // ── payment badge helpers ──────────────────────────────────────────────
@@ -272,6 +311,11 @@ class PaymentApproverUser {
           j['is_partial_payment']?.toString().toLowerCase() == 'true',
       amountPaid: PaymentItem._num(j['amount_paid']),
       balanceAmount: PaymentItem._num(j['balance_amount']),
+      payments:
+          (j['payments'] as List? ?? [])
+              .whereType<Map>()
+              .map((e) => PaymentSplit.fromJson(Map<String, dynamic>.from(e)))
+              .toList(),
       records:
           (j['records'] as List? ?? [])
               .whereType<Map>()
@@ -2072,7 +2116,7 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
         children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: _openImageViewer,
+            onTap: _showPaymentSplit,
             child: Container(
               width: double.infinity,
               color: _white,
@@ -2178,7 +2222,7 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
           const Divider(height: 1, thickness: 1, color: _border),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: _openImageViewer,
+            onTap: _showPaymentSplit,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
               child: Column(
@@ -2250,7 +2294,10 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
             padding: EdgeInsets.symmetric(horizontal: 14),
             child: Divider(height: 1, color: _border),
           ),
-          Padding(
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _showPaymentSplit,
+            child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
             child: Row(
               children: [
@@ -2326,14 +2373,15 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
                 ),
               ],
             ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  // Paid / Partially Paid / Unpaid chip. The ⓘ icon + popup show whenever
-  // is_partial_payment is true — even if the status now reads "Paid".
+  // Paid / Partially Paid / Unpaid chip. Tapping it opens the payment split;
+  // the ⓘ icon marks orders paid in parts.
   Widget _paymentBadge() {
     final isPaid = user.isPaid;
     final isPartial = user.isPartiallyPaid;
@@ -2350,13 +2398,7 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
 
     return InkWell(
       borderRadius: BorderRadius.circular(6),
-      onTap:
-          user.showPartialInfo
-              ? () {
-                HapticFeedback.selectionClick();
-                _showPartialPaymentPopup();
-              }
-              : null,
+      onTap: _showPaymentSplit,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
@@ -2384,10 +2426,12 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
     );
   }
 
-  // Partial payment popup: order value / amount paid / balance.
-  void _showPartialPaymentPopup() {
+  // Payment split sheet: each payment, then order value / paid / balance.
+  void _showPaymentSplit() {
+    HapticFeedback.selectionClick();
+
     Widget row(String label, double v, Color color) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
           Expanded(
@@ -2408,31 +2452,98 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
       ),
     );
 
+    Widget splitTile(PaymentSplit p, int index) {
+      final details = [
+        if (p.paidAt.isNotEmpty) _formatDateTime(p.paidAt),
+        if (p.staffName.isNotEmpty) p.staffName,
+        if (p.paymentId.isNotEmpty) p.paymentId,
+        if (p.note.isNotEmpty) p.note,
+      ];
+      final number = p.installmentNo > 0 ? p.installmentNo : index + 1;
+      return Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _accentSoft,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Payment $number'
+                    '${p.mode.isNotEmpty ? '  •  ${p.mode}' : ''}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: _ink,
+                    ),
+                  ),
+                  for (final d in details)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        d,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: _inkLight,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            _currencyText(
+              formatCurrency(p.amount),
+              const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w900,
+                color: _accent,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final orderValue =
         user.totalOrderValue > 0 ? user.totalOrderValue : user.totalAmount;
+    // Money counted as paid but missing from the split.
+    final unlisted =
+        user.amountPaid - user.payments.fold(0.0, (sum, p) => sum + p.amount);
 
-    showDialog<void>(
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: _white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder:
-          (ctx) => Dialog(
-            backgroundColor: _white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
+          (ctx) => SafeArea(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: Padding(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+              ),
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Partial Payment',
-                            style: TextStyle(
+                            user.name.isNotEmpty
+                                ? 'Payment Split • ${user.name}'
+                                : 'Payment Split',
+                            style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
                               color: _ink,
@@ -2449,15 +2560,39 @@ class _PaymentUserCardState extends State<_PaymentUserCard> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
+                    if (user.payments.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'No payment entries for this order.',
+                          style: TextStyle(fontSize: 13, color: _inkLight),
+                        ),
+                      )
+                    else
+                      for (int i = 0; i < user.payments.length; i++)
+                        splitTile(user.payments[i], i),
+                    const Divider(height: 14, color: _border),
                     row('Order value', orderValue, _ink),
                     row('Amount paid', user.amountPaid, _success),
-                    const Divider(height: 14, color: _border),
+                    if (unlisted > 0.009)
+                      row('Paid but not in split', unlisted, _warning),
                     row(
                       'Balance',
                       user.balanceAmount,
                       user.balanceAmount > 0 ? _danger : _success,
                     ),
+                    if (user.firstItemImages.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openImageViewer();
+                        },
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: const Text('View delivery photos'),
+                      ),
+                    ],
                   ],
                 ),
               ),

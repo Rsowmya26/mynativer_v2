@@ -3,7 +3,8 @@ plugins {
     // START: FlutterFire Configuration
     id("com.google.gms.google-services")
     // END: FlutterFire Configuration
-    id("kotlin-android")
+    // NOTE: "kotlin-android" removed — AGP 9.0+ has built-in Kotlin support
+    // and the old plugin is incompatible with the new DSL.
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -21,9 +22,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
-    }
+    // NOTE: kotlinOptions {} removed — migrated to top-level kotlin { compilerOptions {} } below.
 
     defaultConfig {
         // Must match the package name in the Google Cloud Android OAuth client
@@ -43,6 +42,12 @@ android {
             // OAuth client in Google Cloud too.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
     }
 }
 

@@ -21,6 +21,7 @@ import 'departments/sales_department_screen.dart';
 import 'departments/operations_department_screen.dart';
 import 'departments/admin_department_screen.dart';
 import 'departments/procurement_department_screen.dart';
+import 'departments/nativer_shops_department_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ROOT SHELL — holds the 3-tab bottom nav (SOP | Home | Departments)
@@ -305,9 +306,9 @@ class _MenuToggleButton extends StatelessWidget {
           boxShadow: [
             BoxShadow(
               color:
-                  isOpen
-                      ? _accent.withOpacity(0.35)
-                      : Colors.black.withOpacity(0.10),
+              isOpen
+                  ? _accent.withOpacity(0.35)
+                  : Colors.black.withOpacity(0.10),
               blurRadius: isOpen ? 16 : 8,
               offset: const Offset(0, 3),
             ),
@@ -363,7 +364,7 @@ class _GlassSidebarState extends State<_GlassSidebar> {
 
   List<Color> get _brand =>
       _headerColors[BusinessTypeController.instance.current] ??
-      _headerColors['hyviun']!;
+          _headerColors['hyviun']!;
 
   void _onBusinessChanged() {
     if (mounted) setState(() {});
@@ -402,74 +403,74 @@ class _GlassSidebarState extends State<_GlassSidebar> {
       context: context,
       builder:
           (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            backgroundColor: Colors.white,
-            title: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF1F1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.logout_rounded,
-                    color: _danger,
-                    size: 18,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Text(
-                  'Logout',
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: _ink,
-                  ),
-                ),
-              ],
-            ),
-            content: const Text(
-              'Are you sure you want to logout from MyNativer?',
-              style: TextStyle(color: _inkLight, fontSize: 14),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: TextButton.styleFrom(
-                  foregroundColor: _inkLight,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: const Text(
-                  'Cancel',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        backgroundColor: Colors.white,
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1F1),
+                borderRadius: BorderRadius.circular(10),
               ),
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(ctx); // close dialog
-                  // ── FIX: Delegate to parent — the parent's context stays
-                  //         alive after the sidebar is removed from the tree.
-                  widget.onLogout();
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: _danger,
-                  backgroundColor: const Color(0xFFFFF1F1),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: const Text(
-                  'Logout',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+              child: const Icon(
+                Icons.logout_rounded,
+                color: _danger,
+                size: 18,
               ),
-            ],
+            ),
+            const SizedBox(width: 10),
+            const Text(
+              'Logout',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: _ink,
+              ),
+            ),
+          ],
+        ),
+        content: const Text(
+          'Are you sure you want to logout from MyNativer?',
+          style: TextStyle(color: _inkLight, fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(
+              foregroundColor: _inkLight,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
           ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx); // close dialog
+              // ── FIX: Delegate to parent — the parent's context stays
+              //         alive after the sidebar is removed from the tree.
+              widget.onLogout();
+            },
+            style: TextButton.styleFrom(
+              foregroundColor: _danger,
+              backgroundColor: const Color(0xFFFFF1F1),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Logout',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -598,103 +599,103 @@ class _GlassSidebarState extends State<_GlassSidebar> {
                         // ── Centered Avatar ──
                         _loadingProfile
                             ? Container(
+                          width: 76,
+                          height: 76,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.2),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Center(
+                            child: SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation(
+                                  Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                            : Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
                               width: 76,
                               height: 76,
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.2),
                                 shape: BoxShape.circle,
+                                color: Colors.white.withOpacity(0.18),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.55),
+                                  width: 2.5,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.18),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
                               ),
                               child: const Center(
-                                child: SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation(
-                                      Colors.white,
-                                    ),
+                                child: BusinessTypeLogo(size: 70),
+                              ),
+                            ),
+                            Positioned(
+                              bottom: 2,
+                              right: 2,
+                              child: Container(
+                                width: 16,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF10B981),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2,
                                   ),
                                 ),
                               ),
-                            )
-                            : Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Container(
-                                  width: 76,
-                                  height: 76,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Colors.white.withOpacity(0.18),
-                                    border: Border.all(
-                                      color: Colors.white.withOpacity(0.55),
-                                      width: 2.5,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withOpacity(0.18),
-                                        blurRadius: 18,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                    ],
-                                  ),
-                                  child: const Center(
-                                    child: BusinessTypeLogo(size: 70),
-                                  ),
-                                ),
-                                Positioned(
-                                  bottom: 2,
-                                  right: 2,
-                                  child: Container(
-                                    width: 16,
-                                    height: 16,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF10B981),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Colors.white,
-                                        width: 2,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
                             ),
+                          ],
+                        ),
                         const SizedBox(height: 14),
 
                         // ── Name ──
                         _loadingProfile
                             ? _ShimmerLine(width: 140, height: 18)
                             : Text(
-                              name.isNotEmpty ? name : 'Employee',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                                letterSpacing: -0.3,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                          name.isNotEmpty ? name : 'Employee',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            letterSpacing: -0.3,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         const SizedBox(height: 4),
 
                         // ── Email ──
                         _loadingProfile
                             ? _ShimmerLine(width: 160, height: 13)
                             : (email.isNotEmpty
-                                ? Text(
-                                  email,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white.withOpacity(0.75),
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                )
-                                : const SizedBox.shrink()),
+                            ? Text(
+                          email,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.white.withOpacity(0.75),
+                            fontWeight: FontWeight.w500,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        )
+                            : const SizedBox.shrink()),
                         const SizedBox(height: 8),
 
                         // ── Designation badge ──
@@ -863,15 +864,15 @@ class _ProfileInfoTile extends StatelessWidget {
                 value == null
                     ? _ShimmerLine(width: 120, height: 12)
                     : Text(
-                      value!,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF111318),
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  value!,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF111318),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ),
           ),
@@ -923,21 +924,21 @@ class _ShimmerLineState extends State<_ShimmerLine>
       animation: _anim,
       builder:
           (_, __) => Container(
-            width: widget.width,
-            height: widget.height,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              gradient: LinearGradient(
-                begin: Alignment(-1 + _anim.value, 0),
-                end: Alignment(1 + _anim.value, 0),
-                colors: [
-                  Colors.white.withOpacity(0.1),
-                  Colors.white.withOpacity(0.35),
-                  Colors.white.withOpacity(0.1),
-                ],
-              ),
-            ),
+        width: widget.width,
+        height: widget.height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          gradient: LinearGradient(
+            begin: Alignment(-1 + _anim.value, 0),
+            end: Alignment(1 + _anim.value, 0),
+            colors: [
+              Colors.white.withOpacity(0.1),
+              Colors.white.withOpacity(0.35),
+              Colors.white.withOpacity(0.1),
+            ],
           ),
+        ),
+      ),
     );
   }
 }
@@ -1026,7 +1027,7 @@ class _CristaBottomNavState extends State<_CristaBottomNav>
   Widget _buildNav(BuildContext context) {
     final brand =
         _brandColors[BusinessTypeController.instance.current] ??
-        _brandColors['hyviun']!;
+            _brandColors['hyviun']!;
     final bottomPad = MediaQuery.of(context).padding.bottom;
     return Container(
       decoration: BoxDecoration(
@@ -1079,9 +1080,9 @@ class _CristaBottomNavState extends State<_CristaBottomNav>
                           _items[i].icon,
                           size: 20,
                           color:
-                              isActive
-                                  ? const Color(0xFFFFFFFF)
-                                  : const Color(0xFF9CA3AF),
+                          isActive
+                              ? const Color(0xFFFFFFFF)
+                              : const Color(0xFF9CA3AF),
                         ),
                       ],
                     ),
@@ -1300,7 +1301,7 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
         final raw = response['content']['data'];
         setState(() {
           _revenueData =
-              raw != null ? Map<String, dynamic>.from(raw as Map) : {};
+          raw != null ? Map<String, dynamic>.from(raw as Map) : {};
           _isLoadingRevenue = false;
         });
       } else {
@@ -1414,13 +1415,13 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final currentMonth =
-        _revenueData['current_month'] != null
-            ? Map<String, dynamic>.from(_revenueData['current_month'] as Map)
-            : <String, dynamic>{};
+    _revenueData['current_month'] != null
+        ? Map<String, dynamic>.from(_revenueData['current_month'] as Map)
+        : <String, dynamic>{};
     final yesterday =
-        _revenueData['yesterday'] != null
-            ? Map<String, dynamic>.from(_revenueData['yesterday'] as Map)
-            : <String, dynamic>{};
+    _revenueData['yesterday'] != null
+        ? Map<String, dynamic>.from(_revenueData['yesterday'] as Map)
+        : <String, dynamic>{};
 
     return Scaffold(
       backgroundColor: _surface,
@@ -1445,46 +1446,46 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
                         'Revenue Summary',
                         Icons.bar_chart_rounded,
                         subtitle:
-                            _isLoadingRevenue
-                                ? ''
-                                : () {
-                                  final rawPeriod = currentMonth['period'];
-                                  if (rawPeriod == null) return '';
-                                  final p = Map<String, dynamic>.from(
-                                    rawPeriod as Map,
-                                  );
-                                  final f = _formatDate(p['from'] ?? '');
-                                  final t = _formatDate(p['to'] ?? '');
-                                  return (f.isNotEmpty && t.isNotEmpty)
-                                      ? '$f – $t'
-                                      : '';
-                                }(),
+                        _isLoadingRevenue
+                            ? ''
+                            : () {
+                          final rawPeriod = currentMonth['period'];
+                          if (rawPeriod == null) return '';
+                          final p = Map<String, dynamic>.from(
+                            rawPeriod as Map,
+                          );
+                          final f = _formatDate(p['from'] ?? '');
+                          final t = _formatDate(p['to'] ?? '');
+                          return (f.isNotEmpty && t.isNotEmpty)
+                              ? '$f – $t'
+                              : '';
+                        }(),
                       ),
                       const SizedBox(height: 14),
                       _isLoadingRevenue
                           ? _buildLoadingCard()
                           : _buildRevenueSummaryCard(
-                            currentMonth,
-                            _revenueData['trajectory'] != null
-                                ? Map<String, dynamic>.from(
-                                  _revenueData['trajectory'] as Map,
-                                )
-                                : {},
-                          ),
+                        currentMonth,
+                        _revenueData['trajectory'] != null
+                            ? Map<String, dynamic>.from(
+                          _revenueData['trajectory'] as Map,
+                        )
+                            : {},
+                      ),
                       const SizedBox(height: 24),
 
                       _buildSectionHeader(
                         "Yesterday's Revenue",
                         Icons.calendar_today_rounded,
                         subtitle:
-                            yesterday['period'] != null
-                                ? _formatDate(
-                                  Map<String, dynamic>.from(
-                                        yesterday['period'] as Map,
-                                      )['date'] ??
-                                      '',
-                                )
-                                : '',
+                        yesterday['period'] != null
+                            ? _formatDate(
+                          Map<String, dynamic>.from(
+                            yesterday['period'] as Map,
+                          )['date'] ??
+                              '',
+                        )
+                            : '',
                       ),
                       const SizedBox(height: 14),
                       _isLoadingRevenue
@@ -1507,15 +1508,15 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
   // ────────────────────────────────────────────────────────────────────────────
   Widget _buildYesterdayTaskSnapshot() {
     final aggregate =
-        _taskSnapshot['aggregate_summary'] != null
-            ? Map<String, dynamic>.from(
-              _taskSnapshot['aggregate_summary'] as Map,
-            )
-            : <String, dynamic>{};
+    _taskSnapshot['aggregate_summary'] != null
+        ? Map<String, dynamic>.from(
+      _taskSnapshot['aggregate_summary'] as Map,
+    )
+        : <String, dynamic>{};
     final dateRange =
-        _taskSnapshot['date_range'] != null
-            ? Map<String, dynamic>.from(_taskSnapshot['date_range'] as Map)
-            : <String, dynamic>{};
+    _taskSnapshot['date_range'] != null
+        ? Map<String, dynamic>.from(_taskSnapshot['date_range'] as Map)
+        : <String, dynamic>{};
 
     final totalTasks = (aggregate['total_tasks'] as num?)?.toInt() ?? 0;
     final sopTasks = (aggregate['total_sop_tasks'] as num?)?.toInt() ?? 0;
@@ -1604,17 +1605,17 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
             : _taskSnapshot.isEmpty
             ? _buildSnapshotEmpty()
             : _buildSnapshotContent(
-              totalTasks: totalTasks,
-              sopTasks: sopTasks,
-              approvedTasks: approvedTasks,
-              missedSop: missedSop,
-              workedDuration: workedDuration,
-              unreportedDuration: unreportedDuration,
-              approvalRate: approvalRate,
-              avgScore: avgScore,
-              scoreColor: scoreColor,
-              motivTag: motivTag,
-            ),
+          totalTasks: totalTasks,
+          sopTasks: sopTasks,
+          approvedTasks: approvedTasks,
+          missedSop: missedSop,
+          workedDuration: workedDuration,
+          unreportedDuration: unreportedDuration,
+          approvalRate: approvalRate,
+          avgScore: avgScore,
+          scoreColor: scoreColor,
+          motivTag: motivTag,
+        ),
       ],
     );
   }
@@ -2040,10 +2041,10 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
   }
 
   Widget _buildSectionHeader(
-    String title,
-    IconData icon, {
-    String subtitle = '',
-  }) {
+      String title,
+      IconData icon, {
+        String subtitle = '',
+      }) {
     return Row(
       children: [
         Container(
@@ -2102,9 +2103,9 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
   }
 
   Widget _buildRevenueSummaryCard(
-    Map<String, dynamic> currentMonth,
-    Map<String, dynamic> trajectory,
-  ) {
+      Map<String, dynamic> currentMonth,
+      Map<String, dynamic> trajectory,
+      ) {
     Map<String, dynamic> sub(String key) =>
         currentMonth[key] != null
             ? Map<String, dynamic>.from(currentMonth[key] as Map)
@@ -2122,9 +2123,9 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
             ? Map<String, dynamic>.from(trajectory[key] as Map)
             : {};
     final trajPeriod =
-        trajectory['period'] != null
-            ? Map<String, dynamic>.from(trajectory['period'] as Map)
-            : <String, dynamic>{};
+    trajectory['period'] != null
+        ? Map<String, dynamic>.from(trajectory['period'] as Map)
+        : <String, dynamic>{};
     final projTotal =
         (trajSub('total')['projected_revenue'] as num?)?.toDouble() ?? 0.0;
     final projMilk =
@@ -2196,9 +2197,9 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
                           fontSize: 16,
                           fontWeight: FontWeight.w900,
                           color:
-                              hasData
-                                  ? Colors.white
-                                  : Colors.white.withOpacity(0.4),
+                          hasData
+                              ? Colors.white
+                              : Colors.white.withOpacity(0.4),
                         ),
                       ),
                     ),
@@ -2256,9 +2257,9 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
                           fontSize: 20,
                           fontWeight: FontWeight.w900,
                           color:
-                              hasData
-                                  ? Colors.white
-                                  : Colors.white.withOpacity(0.35),
+                          hasData
+                              ? Colors.white
+                              : Colors.white.withOpacity(0.35),
                           letterSpacing: -0.5,
                           height: 1.1,
                         ),
@@ -2613,9 +2614,9 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child:
-                  paceIcon != null
-                      ? Icon(paceIcon, size: 13, color: paceColor)
-                      : const SizedBox(width: 13),
+              paceIcon != null
+                  ? Icon(paceIcon, size: 13, color: paceColor)
+                  : const SizedBox(width: 13),
             ),
             Expanded(
               flex: 3,
@@ -2781,84 +2782,84 @@ class _HomePageState extends State<_HomePage> with TickerProviderStateMixin {
           // Horizontal bar chart
           Column(
             children:
-                bars.map((bar) {
-                  final fraction = (maxVal > 0) ? bar.value / maxVal : 0.0;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Row(
-                      children: [
-                        // Label + icon
-                        SizedBox(
-                          width: 68,
-                          child: Row(
-                            children: [
-                              Icon(bar.icon, size: 13, color: bar.color),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  bar.label,
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: _inkLight,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+            bars.map((bar) {
+              final fraction = (maxVal > 0) ? bar.value / maxVal : 0.0;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    // Label + icon
+                    SizedBox(
+                      width: 68,
+                      child: Row(
+                        children: [
+                          Icon(bar.icon, size: 13, color: bar.color),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              bar.label,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: _inkLight,
                               ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Bar
-                        Expanded(
-                          child: Stack(
-                            children: [
-                              Container(
-                                height: 22,
-                                decoration: BoxDecoration(
-                                  color: bar.color.withOpacity(0.10),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                              ),
-                              FractionallySizedBox(
-                                widthFactor: fraction.clamp(0.0, 1.0),
-                                child: Container(
-                                  height: 22,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        bar.color,
-                                        bar.color.withOpacity(0.7),
-                                      ],
-                                      begin: Alignment.centerLeft,
-                                      end: Alignment.centerRight,
-                                    ),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Amount
-                        SizedBox(
-                          width: 68,
-                          child: Text(
-                            _formatCurrency(bar.value),
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: bar.value > 0 ? bar.color : _inkLighter,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  );
-                }).toList(),
+                    const SizedBox(width: 8),
+                    // Bar
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Container(
+                            height: 22,
+                            decoration: BoxDecoration(
+                              color: bar.color.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                          ),
+                          FractionallySizedBox(
+                            widthFactor: fraction.clamp(0.0, 1.0),
+                            child: Container(
+                              height: 22,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    bar.color,
+                                    bar.color.withOpacity(0.7),
+                                  ],
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                ),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Amount
+                    SizedBox(
+                      width: 68,
+                      child: Text(
+                        _formatCurrency(bar.value),
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: bar.value > 0 ? bar.color : _inkLighter,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
           ),
         ],
       ),
@@ -2944,18 +2945,18 @@ class _ScoreArcPainter extends CustomPainter {
     const sweepFull = 4.71239; // 270deg
 
     final bgPaint =
-        Paint()
-          ..color = bgColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.round;
+    Paint()
+      ..color = bgColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
 
     final fgPaint =
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.round;
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
 
     canvas.drawArc(
       Rect.fromCircle(center: center, radius: radius),
@@ -3003,10 +3004,10 @@ class _DonutChartPainter extends CustomPainter {
 
     if (!hasData) {
       final paint =
-          Paint()
-            ..color = emptyColor
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = strokeWidth;
+      Paint()
+        ..color = emptyColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth;
       canvas.drawCircle(center, outerRadius, paint);
       return;
     }
@@ -3014,10 +3015,10 @@ class _DonutChartPainter extends CustomPainter {
     final total = segments.fold<double>(0, (s, e) => s + e.value);
     if (total <= 0) {
       final paint =
-          Paint()
-            ..color = emptyColor
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = strokeWidth;
+      Paint()
+        ..color = emptyColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth;
       canvas.drawCircle(center, outerRadius, paint);
       return;
     }
@@ -3029,11 +3030,11 @@ class _DonutChartPainter extends CustomPainter {
       final sweep = (seg.value / total) * (2 * 3.14159265) - gapAngle;
       if (sweep <= 0) continue;
       final paint =
-          Paint()
-            ..color = seg.color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = strokeWidth
-            ..strokeCap = StrokeCap.round;
+      Paint()
+        ..color = seg.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round;
 
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: outerRadius),
@@ -3073,7 +3074,7 @@ class _LiveDateTimeState extends State<_LiveDateTime> {
     _now = DateTime.now();
     _stream = Stream.periodic(
       const Duration(seconds: 30),
-      (_) => DateTime.now(),
+          (_) => DateTime.now(),
     );
   }
 
@@ -3220,6 +3221,12 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
           loading: notifier.loading,
         );
         break;
+      case 'nativer_shops':
+        screen = NativerShopsDepartmentScreen(
+          activeModules: notifier.modules,
+          loading: notifier.loading,
+        );
+        break;
       default:
         return;
     }
@@ -3232,9 +3239,9 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
     final notifier = context.watch<ActiveModulesNotifier>();
 
     final visibleDepts =
-        DepartmentConfig.all
-            .where((d) => d.isVisible(notifier.modules))
-            .toList();
+    DepartmentConfig.all
+        .where((d) => d.isVisible(notifier.modules))
+        .toList();
 
     return SafeArea(
       child: Column(
@@ -3294,45 +3301,45 @@ class _DepartmentsPageState extends State<_DepartmentsPage>
           ),
           Expanded(
             child:
-                notifier.loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : visibleDepts.isEmpty
-                    ? const Center(
-                      child: Text(
-                        'No departments accessible.',
-                        style: TextStyle(color: Color(0xFF6B7280)),
+            notifier.loading
+                ? const Center(child: CircularProgressIndicator())
+                : visibleDepts.isEmpty
+                ? const Center(
+              child: Text(
+                'No departments accessible.',
+                style: TextStyle(color: Color(0xFF6B7280)),
+              ),
+            )
+                : RefreshIndicator(
+              color: _accent,
+              onRefresh: _handleRefresh,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (int i = 0; i < visibleDepts.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 14),
+                      _DepartmentCard(
+                        icon: visibleDepts[i].icon,
+                        label: visibleDepts[i].label,
+                        gradientColors: visibleDepts[i].gradientColors,
+                        badgeColor: visibleDepts[i].badgeColor,
+                        pageCount:
+                        visibleDepts[i]
+                            .visiblePages(notifier.modules)
+                            .length,
+                        onTap:
+                            () => _openDept(context, visibleDepts[i]),
                       ),
-                    )
-                    : RefreshIndicator(
-                      color: _accent,
-                      onRefresh: _handleRefresh,
-                      child: SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (int i = 0; i < visibleDepts.length; i++) ...[
-                              if (i > 0) const SizedBox(height: 14),
-                              _DepartmentCard(
-                                icon: visibleDepts[i].icon,
-                                label: visibleDepts[i].label,
-                                gradientColors: visibleDepts[i].gradientColors,
-                                badgeColor: visibleDepts[i].badgeColor,
-                                pageCount:
-                                    visibleDepts[i]
-                                        .visiblePages(notifier.modules)
-                                        .length,
-                                onTap:
-                                    () => _openDept(context, visibleDepts[i]),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ),
         ],
       ),

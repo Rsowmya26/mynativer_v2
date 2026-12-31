@@ -47,7 +47,7 @@ String _money(num v, {bool signed = false}) {
     var rest = intPart.substring(0, intPart.length - 3);
     rest = rest.replaceAllMapped(
       RegExp(r'(\d)(?=(\d\d)+$)'),
-      (m) => '${m[1]},',
+          (m) => '${m[1]},',
     );
     intPart = '$rest,$last3';
   }
@@ -164,12 +164,12 @@ class _FieldChange {
   final dynamic previousRaw;
   final dynamic currentRaw;
   const _FieldChange(
-    this.field,
-    this.previous,
-    this.current, [
-    this.previousRaw,
-    this.currentRaw,
-  ]);
+      this.field,
+      this.previous,
+      this.current, [
+        this.previousRaw,
+        this.currentRaw,
+      ]);
 
   static List<_FieldChange> parseList(dynamic raw) {
     // New API shape: { before: {..}, after: {..}, changed_fields: [..] }
@@ -177,22 +177,22 @@ class _FieldChange {
       final before = raw['before'] is Map ? raw['before'] as Map : const {};
       final after = raw['after'] is Map ? raw['after'] as Map : const {};
       final fields =
-          raw['changed_fields'] is List
-              ? (raw['changed_fields'] as List).map((e) => e.toString())
-              : <String>{
-                ...before.keys.map((k) => k.toString()),
-                ...after.keys.map((k) => k.toString()),
-              };
+      raw['changed_fields'] is List
+          ? (raw['changed_fields'] as List).map((e) => e.toString())
+          : <String>{
+        ...before.keys.map((k) => k.toString()),
+        ...after.keys.map((k) => k.toString()),
+      };
       return fields
           .map(
             (f) => _FieldChange(
-              f,
-              before[f]?.toString() ?? '',
-              after[f]?.toString() ?? '',
-              before[f],
-              after[f],
-            ),
-          )
+          f,
+          before[f]?.toString() ?? '',
+          after[f]?.toString() ?? '',
+          before[f],
+          after[f],
+        ),
+      )
           .toList();
     }
     // Old API shape: [ {field, previous, current}, ... ]
@@ -201,13 +201,13 @@ class _FieldChange {
         .whereType<Map>()
         .map(
           (m) => _FieldChange(
-            m['field']?.toString() ?? '',
-            m['previous']?.toString() ?? '',
-            m['current']?.toString() ?? '',
-            m['previous'],
-            m['current'],
-          ),
-        )
+        m['field']?.toString() ?? '',
+        m['previous']?.toString() ?? '',
+        m['current']?.toString() ?? '',
+        m['previous'],
+        m['current'],
+      ),
+    )
         .toList();
   }
 }
@@ -309,9 +309,9 @@ class _SpuPrice {
       source: j['source']?.toString() ?? '',
       unitId: j['unit_id']?.toString() ?? '',
       isAppListing:
-          j['is_app_listing'] == true || j['is_app_listing']?.toString() == '1',
+      j['is_app_listing'] == true || j['is_app_listing']?.toString() == '1',
       isInternalListing:
-          j['is_internal_listing'] == true ||
+      j['is_internal_listing'] == true ||
           j['is_internal_listing']?.toString() == '1',
       updatedAt: j['updated_at']?.toString() ?? '',
       recommendedSales: _numOrNull(j['recommended_sales_price']),
@@ -390,9 +390,9 @@ class _OfferPrice {
       vsRecommended: vs is Map ? _numOrNull(vs['offer_price']) : null,
       belowPurchaseCost: j['below_purchase_cost'] == true,
       isAppListing:
-          j['is_app_listing'] == true || j['is_app_listing']?.toString() == '1',
+      j['is_app_listing'] == true || j['is_app_listing']?.toString() == '1',
       isInternalListing:
-          j['is_internal_listing'] == true ||
+      j['is_internal_listing'] == true ||
           j['is_internal_listing']?.toString() == '1',
       recommendedSales: _numOrNull(j['recommended_sales_price']),
     );
@@ -415,13 +415,13 @@ class _ChildCost {
   final double purchasePrice;
   final String billDate;
   const _ChildCost(
-    this.productId,
-    this.name,
-    this.qty,
-    this.unitPrice,
-    this.purchasePrice, [
-    this.billDate = '',
-  ]);
+      this.productId,
+      this.name,
+      this.qty,
+      this.unitPrice,
+      this.purchasePrice, [
+        this.billDate = '',
+      ]);
 }
 
 // ── Combo detail model (one entry per Combo_Product) ──
@@ -530,14 +530,14 @@ class _ComboProduct {
       billDate: pu['bill_date']?.toString() ?? '',
       changeType: ch['change_type']?.toString().toLowerCase() ?? '',
       previous:
-          before is Map && before.isNotEmpty
-              ? _ComboProduct.fromJson(
-                _overlay(c, before),
-                before.containsKey('max_weight_limit')
-                    ? _numOrNull(before['max_weight_limit'])
-                    : maxWeight,
-              )
-              : null,
+      before is Map && before.isNotEmpty
+          ? _ComboProduct.fromJson(
+        _overlay(c, before),
+        before.containsKey('max_weight_limit')
+            ? _numOrNull(before['max_weight_limit'])
+            : maxWeight,
+      )
+          : null,
     );
   }
 }
@@ -614,7 +614,7 @@ class _PackageProduct {
       isPending: j['is_pending'] == true,
       deliveryRule: j['delivery_rule']?.toString() ?? '',
       allowedWeekdays:
-          wd is List ? wd.map((e) => e.toString()).toList() : const [],
+      wd is List ? wd.map((e) => e.toString()).toList() : const [],
       totalQty: _num(j['total_qty']),
       fixedPerDeliveryQty: _numOrNull(j['fixed_per_delivery_qty']),
       roundingUnit: _numOrNull(j['rounding_unit']),
@@ -735,21 +735,21 @@ class _PackageInfo {
               maps
                   .map(
                     (m) => _DayDelivery.fromJson(Map<String, dynamic>.from(m)),
-                  )
+              )
                   .toList();
         }
       });
     }
     final prodRaw = j['package_products'];
     final products =
-        prodRaw is List
-            ? prodRaw
-                .whereType<Map>()
-                .map(
-                  (m) => _PackageProduct.fromJson(Map<String, dynamic>.from(m)),
-                )
-                .toList()
-            : <_PackageProduct>[];
+    prodRaw is List
+        ? prodRaw
+        .whereType<Map>()
+        .map(
+          (m) => _PackageProduct.fromJson(Map<String, dynamic>.from(m)),
+    )
+        .toList()
+        : <_PackageProduct>[];
     final spuRaw = j['spu_product_list'];
     return _PackageInfo(
       packageId: j['package_id']?.toString() ?? '',
@@ -759,7 +759,7 @@ class _PackageInfo {
       buffer: j['buffer']?.toString() ?? '',
       packagePrice: j['package_price']?.toString() ?? '',
       spuProductList:
-          spuRaw is List ? spuRaw.map((e) => e.toString()).toList() : const [],
+      spuRaw is List ? spuRaw.map((e) => e.toString()).toList() : const [],
       packageDetails: details,
       milkCategory: j['milk_category']?.toString() ?? '',
       packageProducts: products,
@@ -771,15 +771,15 @@ class _PackageInfo {
 /// name stored on the proposed SPU / offer rows. The backend writes the
 /// literal placeholder "Staff" on some rows — ignore that.
 String _resolveSubmittedBy(
-  String? name,
-  List<_SpuPrice> spus,
-  List<_OfferPrice> offers,
-) {
+    String? name,
+    List<_SpuPrice> spus,
+    List<_OfferPrice> offers,
+    ) {
   bool ok(String? v) =>
       v != null &&
-      v.trim().isNotEmpty &&
-      v.trim().toLowerCase() != 'null' &&
-      v.trim().toLowerCase() != 'staff';
+          v.trim().isNotEmpty &&
+          v.trim().toLowerCase() != 'null' &&
+          v.trim().toLowerCase() != 'staff';
   if (ok(name)) return name!.trim();
   for (final o in offers) {
     if (ok(o.staffName)) return o.staffName.trim();
@@ -914,24 +914,24 @@ class _PendingProduct {
 
   bool get belowCost =>
       proposedSpu.any((s) => s.belowPurchaseCost) ||
-      proposedOffers.any((o) => o.belowPurchaseCost);
+          proposedOffers.any((o) => o.belowPurchaseCost);
   String get title => displayName.trim().isNotEmpty ? displayName : productName;
   int get totalChanges =>
       productFields.length +
-      comboSettings.length +
-      packageSettings.length +
-      (priceChanged ? proposedSpu.length + proposedOffers.length : 0);
+          comboSettings.length +
+          packageSettings.length +
+          (priceChanged ? proposedSpu.length + proposedOffers.length : 0);
 
   factory _PendingProduct.fromJson(Map<String, dynamic> j) {
     final changes = j['changes'] is Map ? j['changes'] as Map : const {};
     final price = changes['price'] is Map ? changes['price'] as Map : const {};
     final prev = price['previous'] is Map ? price['previous'] as Map : const {};
     final summary =
-        j['change_summary'] is Map ? j['change_summary'] as Map : const {};
+    j['change_summary'] is Map ? j['change_summary'] as Map : const {};
     final cost =
-        j['purchase_cost'] is Map ? j['purchase_cost'] as Map : const {};
+    j['purchase_cost'] is Map ? j['purchase_cost'] as Map : const {};
     final submitted =
-        j['submitted_by'] is Map ? j['submitted_by'] as Map : const {};
+    j['submitted_by'] is Map ? j['submitted_by'] as Map : const {};
     final active = j['active'] is Map ? j['active'] as Map : const {};
     final prodMap = j['product'] is Map ? j['product'] as Map : const {};
     final pricesMap = j['prices'] is Map ? j['prices'] as Map : const {};
@@ -942,30 +942,30 @@ class _PendingProduct {
 
     final rawChildren = cost['children'];
     final children =
-        rawChildren is List
-            ? rawChildren
-                .whereType<Map>()
-                .map(
-                  (c) => _ChildCost(
-                    c['product_id']?.toString() ?? '',
-                    c['product_name']?.toString() ?? '',
-                    _num(c['qs_qty']),
-                    _num(c['unit_price']),
-                    _num(c['purchase_price']),
-                    c['bill_date']?.toString() ?? '',
-                  ),
-                )
-                .toList()
-            : <_ChildCost>[];
+    rawChildren is List
+        ? rawChildren
+        .whereType<Map>()
+        .map(
+          (c) => _ChildCost(
+        c['product_id']?.toString() ?? '',
+        c['product_name']?.toString() ?? '',
+        _num(c['qs_qty']),
+        _num(c['unit_price']),
+        _num(c['purchase_price']),
+        c['bill_date']?.toString() ?? '',
+      ),
+    )
+        .toList()
+        : <_ChildCost>[];
 
     final pkgRaw = j['package'];
 
     // Combo index + combo products (max_weight_limit is positional).
     final ci = j['combo_index'] is Map ? j['combo_index'] as Map : const {};
     final maxList =
-        ci['max_weight_limit'] is List
-            ? (ci['max_weight_limit'] as List).map(_numOrNull).toList()
-            : <double?>[];
+    ci['max_weight_limit'] is List
+        ? (ci['max_weight_limit'] as List).map(_numOrNull).toList()
+        : <double?>[];
     final rawCombo = j['combo_products'];
     final comboProducts = <_ComboProduct>[];
     if (rawCombo is List) {
@@ -992,7 +992,7 @@ class _PendingProduct {
       productRaw: Map<String, dynamic>.from(prodMap),
       area: (j['area'] ?? prodMap['area'])?.toString() ?? '',
       preorder:
-          (j['preorder'] ?? prodMap['preorder'])?.toString() == '1' ||
+      (j['preorder'] ?? prodMap['preorder'])?.toString() == '1' ||
           (j['preorder'] ?? prodMap['preorder']) == true,
       productPriceLimit: _numOrNull(ci['product_price_limit']),
       bufferPrice: _numOrNull(ci['buffer_price']),
@@ -1005,12 +1005,12 @@ class _PendingProduct {
       aliasName: j['alias_name']?.toString() ?? '',
       tamilName: j['tamil_name']?.toString() ?? '',
       description:
-          (j['product'] is Map ? (j['product'] as Map)['description'] : null)
-              ?.toString() ??
+      (j['product'] is Map ? (j['product'] as Map)['description'] : null)
+          ?.toString() ??
           '',
       type: j['type']?.toString() ?? 'Regular',
       categoryName:
-          (j['category_name'] ?? prodMap['category_name'])?.toString() ?? '',
+      (j['category_name'] ?? prodMap['category_name'])?.toString() ?? '',
       unit: (j['unit'] ?? prodMap['unit'])?.toString() ?? '',
       submittedByName: _resolveSubmittedBy(
         submitted['name']?.toString(),
@@ -1020,12 +1020,12 @@ class _PendingProduct {
       submittedAt: j['submitted_at']?.toString() ?? '',
       currentlyActive: active['current']?.toString() == 'true',
       isNewProduct:
-          j['is_new_product'] == true ||
+      j['is_new_product'] == true ||
           j['change_type']?.toString().toLowerCase() == 'new',
       changeType: j['change_type']?.toString() ?? '',
       typeId: j['type_id']?.toString() ?? '',
       categoryId:
-          (j['category_id'] ?? prodMap['category_id'])?.toString() ?? '',
+      (j['category_id'] ?? prodMap['category_id'])?.toString() ?? '',
       productQty: _num(j['product_qty'] ?? prodMap['product_qty']),
       qsProductId: j['qs_product_id']?.toString() ?? '',
       qsQty: _num(j['qs_qty'] ?? prodMap['qs_qty']),
@@ -1039,10 +1039,10 @@ class _PendingProduct {
         final parsed = _FieldChange.parseList(changes['product_fields']);
         final isNew =
             j['is_new_product'] == true ||
-            j['change_type']?.toString().toLowerCase() == 'new';
+                j['change_type']?.toString().toLowerCase() == 'new';
         final isComboUpdate =
             !isNew &&
-            (comboProducts.isNotEmpty || removedComboProducts.isNotEmpty);
+                (comboProducts.isNotEmpty || removedComboProducts.isNotEmpty);
         if (parsed.isNotEmpty || (!isNew && !isComboUpdate)) return parsed;
         // COMBO update with an empty changed_fields: the API can still differ
         // between details.before and details.after (e.g. `active`).
@@ -1069,9 +1069,9 @@ class _PendingProduct {
         // product (before = empty → "—", after = current value).
         final det = j['details'] is Map ? j['details'] as Map : const {};
         final after =
-            det['after'] is Map
-                ? det['after'] as Map
-                : (j['product'] is Map ? j['product'] as Map : const {});
+        det['after'] is Map
+            ? det['after'] as Map
+            : (j['product'] is Map ? j['product'] as Map : const {});
         final rows = <_FieldChange>[
           for (final e in after.entries)
             if (e.value != null &&
@@ -1109,9 +1109,9 @@ class _PendingProduct {
       proposedSpu: spuList,
       proposedOffers: offerList,
       package:
-          pkgRaw is Map
-              ? _PackageInfo.fromJson(Map<String, dynamic>.from(pkgRaw))
-              : null,
+      pkgRaw is Map
+          ? _PackageInfo.fromJson(Map<String, dynamic>.from(pkgRaw))
+          : null,
       purchasePrice: _numOrNull(j['purchase_price'] ?? cost['purchase_price']),
       recommendedPrice: _numOrNull(
         j['recommended_sales_price'] ?? cost['recommended_sales_price'],
@@ -1329,9 +1329,9 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
       if (!mounted || token != _token) return;
 
       final content =
-          response['content'] is Map
-              ? Map<String, dynamic>.from(response['content'] as Map)
-              : <String, dynamic>{};
+      response['content'] is Map
+          ? Map<String, dynamic>.from(response['content'] as Map)
+          : <String, dynamic>{};
 
       if (content['error'] == true) {
         setState(() {
@@ -1348,20 +1348,20 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
 
       final raw = content['pending_products'];
       final pageItems =
-          raw is List
-              ? raw
-                  .whereType<Map>()
-                  .map(
-                    (m) =>
-                        _PendingProduct.fromJson(Map<String, dynamic>.from(m)),
-                  )
-                  .toList()
-              : <_PendingProduct>[];
+      raw is List
+          ? raw
+          .whereType<Map>()
+          .map(
+            (m) =>
+            _PendingProduct.fromJson(Map<String, dynamic>.from(m)),
+      )
+          .toList()
+          : <_PendingProduct>[];
 
       final pg =
-          content['pagination'] is Map
-              ? content['pagination'] as Map
-              : const {};
+      content['pagination'] is Map
+          ? content['pagination'] as Map
+          : const {};
       final rawTypes = content['pending_by_type'];
 
       setState(() {
@@ -1379,12 +1379,12 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
         _applySummary(content['summary']);
         if (rawTypes is Map) {
           _typeCounts = rawTypes.map(
-            (k, v) => MapEntry(k.toString(), int.tryParse('$v') ?? 0),
+                (k, v) => MapEntry(k.toString(), int.tryParse('$v') ?? 0),
           );
         }
         _totalRecords =
             int.tryParse(pg['total_records']?.toString() ?? '') ??
-            _items.length;
+                _items.length;
         _page = pageToLoad;
         _hasMore = pg['has_next'] == true;
         if (_typeFilter != 'all' && (_byType[_typeFilter]?[0] ?? 0) == 0) {
@@ -1404,6 +1404,92 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
           _loading = false;
         }
       });
+    }
+  }
+
+  /// Re-fetches every page already on screen and swaps the list in one go:
+  /// no shimmer, so scroll position, loaded pages, search and filter stay.
+  Future<void> _refreshInPlace() async {
+    if (!mounted) return;
+    final int token = ++_token; // drops any older request still in flight
+    final int pages = _page < 1 ? 1 : _page;
+
+    // Blocks "load more" until the refresh is done.
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
+
+    try {
+      final fresh = <_PendingProduct>[];
+      final seen = <String>{};
+      var lastPage = 0;
+      var hasMore = true;
+      var total = _totalRecords;
+      dynamic summary;
+      dynamic rawTypes;
+
+      while (lastPage < pages && hasMore) {
+        final response = await _apiService.callApi(
+          requestTag: 'get_pending_approval_list',
+          vcon: {
+            'search': _search,
+            'page': lastPage + 1,
+            'per_page': _perPage,
+            'business_type': _businessType,
+            if (_typeFilter != 'all') 'type': _serverType(_typeFilter),
+          },
+          requireAuth: true,
+        );
+        if (!mounted || token != _token) return;
+
+        final content =
+        response['content'] is Map
+            ? Map<String, dynamic>.from(response['content'] as Map)
+            : <String, dynamic>{};
+        if (content['error'] == true) return; // keep the current list
+
+        final raw = content['pending_products'];
+        if (raw is List) {
+          fresh.addAll(
+            raw
+                .whereType<Map>()
+                .map(
+                  (m) => _PendingProduct.fromJson(Map<String, dynamic>.from(m)),
+            )
+                .where((p) => seen.add(p.productId)),
+          );
+        }
+
+        final pg =
+        content['pagination'] is Map
+            ? content['pagination'] as Map
+            : const {};
+        hasMore = pg['has_next'] == true;
+        total =
+            int.tryParse(pg['total_records']?.toString() ?? '') ?? fresh.length;
+        summary = content['summary'];
+        rawTypes = content['pending_by_type'];
+        lastPage++;
+      }
+
+      setState(() {
+        _items = fresh;
+        _page = lastPage;
+        _hasMore = hasMore;
+        _totalRecords = total;
+        _applySummary(summary);
+        if (rawTypes is Map) {
+          _typeCounts = rawTypes.map(
+                (k, v) => MapEntry(k.toString(), int.tryParse('$v') ?? 0),
+          );
+        }
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadMoreIfShort());
+    } catch (_) {
+      // The approved item is already removed locally, so keep what is shown.
+    } finally {
+      if (mounted && token == _token) setState(() => _loadingMore = false);
     }
   }
 
@@ -1460,9 +1546,9 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
       if (!mounted) return false;
 
       final content =
-          response['content'] is Map
-              ? Map<String, dynamic>.from(response['content'] as Map)
-              : <String, dynamic>{};
+      response['content'] is Map
+          ? Map<String, dynamic>.from(response['content'] as Map)
+          : <String, dynamic>{};
 
       if (content['error'] == true) {
         _showSnack(
@@ -1473,6 +1559,7 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
       } else {
         ok = true;
         HapticFeedback.mediumImpact();
+        final filterBefore = _typeFilter;
         setState(() {
           _items.removeWhere((e) => e.productId == p.productId);
           final left = (_typeCounts[p.type] ?? 1) - 1;
@@ -1490,8 +1577,14 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
               (action == 'approve' ? 'Product approved' : 'Product rejected'),
           action == 'approve' ? _success : _danger,
         );
-        // Success → reload the listing from the server.
-        _load();
+        // Success → sync with the server without losing the person's place.
+        if (_typeFilter == filterBefore) {
+          _refreshInPlace();
+        } else {
+          // The filtered type is now empty, so the full list is shown.
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+          _load(showShimmer: false);
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -1516,7 +1609,7 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
       MaterialPageRoute(
         builder:
             (_) =>
-                _ProductDetailSheet(product: p, onSubmit: (d) => _submit(p, d)),
+            _ProductDetailSheet(product: p, onSubmit: (d) => _submit(p, d)),
       ),
     );
   }
@@ -1560,13 +1653,13 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
               ),
             Expanded(
               child:
-                  _loading
-                      ? _buildShimmer()
-                      : _error.isNotEmpty
-                      ? _buildError()
-                      : visible.isEmpty
-                      ? _buildEmpty()
-                      : _buildList(visible),
+              _loading
+                  ? _buildShimmer()
+                  : _error.isNotEmpty
+                  ? _buildError()
+                  : visible.isEmpty
+                  ? _buildEmpty()
+                  : _buildList(visible),
             ),
           ],
         ),
@@ -1816,27 +1909,27 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color:
-                        _businessType == o.value
-                            ? Colors.white
-                            : Colors.transparent,
+                    _businessType == o.value
+                        ? Colors.white
+                        : Colors.transparent,
                     borderRadius: BorderRadius.circular(9),
                     border: Border.all(
                       color:
-                          _businessType == o.value
-                              ? o.color.withOpacity(0.55)
-                              : Colors.transparent,
+                      _businessType == o.value
+                          ? o.color.withOpacity(0.55)
+                          : Colors.transparent,
                       width: 1.2,
                     ),
                     boxShadow:
-                        _businessType == o.value
-                            ? [
-                              BoxShadow(
-                                color: o.color.withOpacity(0.15),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
-                              ),
-                            ]
-                            : null,
+                    _businessType == o.value
+                        ? [
+                      BoxShadow(
+                        color: o.color.withOpacity(0.15),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                        : null,
                   ),
                   child: Opacity(
                     opacity: _businessType == o.value ? 1.0 : 0.55,
@@ -1854,10 +1947,10 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
                           fit: BoxFit.cover,
                           errorBuilder:
                               (_, __, ___) => Icon(
-                                Icons.storefront_outlined,
-                                size: 14,
-                                color: o.color,
-                              ),
+                            Icons.storefront_outlined,
+                            size: 14,
+                            color: o.color,
+                          ),
                         ),
                       ),
                     ),
@@ -1892,12 +1985,12 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
     final fg = zero ? const Color(0xFF6B7280) : _white;
     return GestureDetector(
       onTap:
-          zero
-              ? null
-              : () {
-                HapticFeedback.selectionClick();
-                _setTypeFilter(active ? 'all' : key);
-              },
+      zero
+          ? null
+          : () {
+        HapticFeedback.selectionClick();
+        _setTypeFilter(active ? 'all' : key);
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
@@ -1909,15 +2002,15 @@ class _ProductApprovalScreenState extends State<ProductApprovalScreen> {
             width: 2,
           ),
           boxShadow:
-              zero
-                  ? null
-                  : [
-                    BoxShadow(
-                      color: color.withOpacity(active ? 0.40 : 0.22),
-                      blurRadius: active ? 8 : 5,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+          zero
+              ? null
+              : [
+            BoxShadow(
+              color: color.withOpacity(active ? 0.40 : 0.22),
+              blurRadius: active ? 8 : 5,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
@@ -2117,12 +2210,12 @@ class _RupeeText extends StatelessWidget {
   final TextAlign? textAlign;
 
   const _RupeeText(
-    this.text, {
-    this.style,
-    this.maxLines,
-    this.overflow,
-    this.textAlign,
-  });
+      this.text, {
+        this.style,
+        this.maxLines,
+        this.overflow,
+        this.textAlign,
+      });
 
   static const Color _symbolGrey = Color(0xFF9AA1AC);
 
@@ -2210,17 +2303,17 @@ List<String> _parseApprovalImageNames(dynamic raw) {
   if (v is! List) return const [];
   return v
       .map((e) {
-        if (e is Map) {
-          return (e['filename'] ??
-                  e['file_name'] ??
-                  e['url'] ??
-                  e['path'] ??
-                  e['name'] ??
-                  '')
-              .toString();
-        }
-        return e?.toString() ?? '';
-      })
+    if (e is Map) {
+      return (e['filename'] ??
+          e['file_name'] ??
+          e['url'] ??
+          e['path'] ??
+          e['name'] ??
+          '')
+          .toString();
+    }
+    return e?.toString() ?? '';
+  })
       .map(_approvalBaseName)
       .where((e) => e.isNotEmpty && e.toLowerCase() != 'null')
       .toList();
@@ -2275,9 +2368,9 @@ class _ApprovalImageState extends State<_ApprovalImage> {
 
   Widget _placeholder() {
     final side =
-        widget.width.isFinite && widget.height.isFinite
-            ? (widget.width < widget.height ? widget.width : widget.height)
-            : 44.0;
+    widget.width.isFinite && widget.height.isFinite
+        ? (widget.width < widget.height ? widget.width : widget.height)
+        : 44.0;
     return SizedBox(
       width: widget.width,
       height: widget.height,
@@ -2354,10 +2447,10 @@ class _DefaultProductIcon extends StatelessWidget {
         fit: BoxFit.contain,
         errorBuilder:
             (_, __, ___) => Icon(
-              Icons.inventory_2_rounded,
-              size: size * 0.6,
-              color: const Color(0xFF9AA1AC),
-            ),
+          Icons.inventory_2_rounded,
+          size: size * 0.6,
+          color: const Color(0xFF9AA1AC),
+        ),
       ),
     );
   }
@@ -2430,11 +2523,11 @@ class _ApprovalDecision {
   final List<_PriceDecision> spus; // one per pending SPU price
   final List<_PriceDecision> offers; // one per pending offer price
   const _ApprovalDecision(
-    this.action, [
-    this.reason,
-    this.spus = const [],
-    this.offers = const [],
-  ]);
+      this.action, [
+        this.reason,
+        this.spus = const [],
+        this.offers = const [],
+      ]);
 }
 
 /// Small centred confirmation popup shown before a product is verified.
@@ -2445,101 +2538,101 @@ Future<bool> _confirmApproveDialog(BuildContext context) async {
     barrierColor: Colors.black.withOpacity(0.45),
     builder:
         (ctx) => Dialog(
-          backgroundColor: Colors.white,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 44),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      backgroundColor: Colors.white,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 44),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withOpacity(0.14),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.verified_rounded,
+                size: 30,
+                color: Color(0xFF10B981),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Verify this product?',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF111318),
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'The product will be approved and listed in the app.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.35,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF6B7280),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
               children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF10B981).withOpacity(0.14),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.verified_rounded,
-                    size: 30,
-                    color: Color(0xFF10B981),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Verify this product?',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 16.5,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF111318),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'The product will be approved and listed in the app.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF6B7280),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 42,
-                        child: OutlinedButton(
-                          onPressed: () => Navigator.of(ctx).pop(false),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF6B7280),
-                            side: const BorderSide(color: Color(0xFFE4E8F0)),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          child: const Text('Cancel'),
+                Expanded(
+                  child: SizedBox(
+                    height: 42,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(ctx).pop(false),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF6B7280),
+                        side: const BorderSide(color: Color(0xFFE4E8F0)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
+                      child: const Text('Cancel'),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SizedBox(
-                        height: 42,
-                        child: ElevatedButton(
-                          onPressed: () => Navigator.of(ctx).pop(true),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF10B981),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            textStyle: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          child: const Text('Yes, verify'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 42,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.of(ctx).pop(true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF10B981),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
+                      child: const Text('Yes, verify'),
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),
-          ),
+          ],
         ),
+      ),
+    ),
   );
   return ok == true;
 }
@@ -2632,9 +2725,9 @@ class _IconPreviewDialogState extends State<_IconPreviewDialog> {
     final found = <int>[
       for (int i = 1; i <= 4; i++)
         if (_approvalFileFor(
-              files,
-              _approvalSlotId(widget.product.productId, i),
-            ) !=
+          files,
+          _approvalSlotId(widget.product.productId, i),
+        ) !=
             null)
           i,
     ];
@@ -2809,11 +2902,11 @@ class _ApprovalCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color:
-                p.belowCost
-                    ? _danger.withOpacity(0.35)
-                    : p.isNewProduct
-                    ? _success.withOpacity(0.45)
-                    : _border.withOpacity(0.6),
+            p.belowCost
+                ? _danger.withOpacity(0.35)
+                : p.isNewProduct
+                ? _success.withOpacity(0.45)
+                : _border.withOpacity(0.6),
           ),
           boxShadow: [
             BoxShadow(
@@ -2965,12 +3058,12 @@ class _ApprovalCard extends StatelessWidget {
         children: [
           Expanded(
             child:
-                chips.isEmpty
-                    ? Align(
-                      alignment: Alignment.centerLeft,
-                      child: _businessBadge(),
-                    )
-                    : Wrap(spacing: 6, runSpacing: 6, children: chips),
+            chips.isEmpty
+                ? Align(
+              alignment: Alignment.centerLeft,
+              child: _businessBadge(),
+            )
+                : Wrap(spacing: 6, runSpacing: 6, children: chips),
           ),
           const SizedBox(width: 8),
           if (processing)
@@ -3091,11 +3184,11 @@ class _DashedBorderPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (color.opacity == 0) return;
     final paint =
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.round;
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
     final rrect = RRect.fromRectAndRadius(
       Offset.zero & size,
       Radius.circular(radius),
@@ -3113,8 +3206,8 @@ class _DashedBorderPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DashedBorderPainter old) =>
       old.color != color ||
-      old.radius != radius ||
-      old.strokeWidth != strokeWidth;
+          old.radius != radius ||
+          old.strokeWidth != strokeWidth;
 }
 
 class _DashedLine extends StatelessWidget {
@@ -3138,9 +3231,9 @@ class _DashedLinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint =
-        Paint()
-          ..color = color
-          ..strokeWidth = 1.2;
+    Paint()
+      ..color = color
+      ..strokeWidth = 1.2;
     const dash = 4.0, gap = 3.0;
     for (double d = 0; d < size.width; d += dash + gap) {
       final end = (d + dash).clamp(0.0, size.width);
@@ -3186,7 +3279,7 @@ class _ProductDetailView extends StatelessWidget {
 
   bool get _showPriceHeader =>
       _perPriceDecisions ||
-      (p.proposedOffers.length + p.proposedSpu.length) > 1;
+          (p.proposedOffers.length + p.proposedSpu.length) > 1;
 
   /// NEW Package products (pending approval).
   bool get _isNewPackage => p.isPackage && p.isNewProduct;
@@ -3227,7 +3320,7 @@ class _ProductDetailView extends StatelessWidget {
     if (_perPriceDecisions) {
       final undecided =
           p.proposedOffers.any((o) => decisions.stateOf(o.offerId) == null) ||
-          p.proposedSpu.any((sp) => decisions.stateOf(sp.spuId) == null);
+              p.proposedSpu.any((sp) => decisions.stateOf(sp.spuId) == null);
       if (undecided) {
         _toast(context, 'Tap every price card to select it');
         return;
@@ -3263,13 +3356,13 @@ class _ProductDetailView extends StatelessWidget {
     // Extra safety net only when an APPROVED price sells below purchase cost.
     final approvedBelowCost =
         p.proposedSpu.any(
-          (sp) =>
-              sp.belowPurchaseCost && decisions.actionOf(sp.spuId) == 'approve',
+              (sp) =>
+          sp.belowPurchaseCost && decisions.actionOf(sp.spuId) == 'approve',
         ) ||
-        p.proposedOffers.any(
-          (o) =>
+            p.proposedOffers.any(
+                  (o) =>
               o.belowPurchaseCost && decisions.actionOf(o.offerId) == 'approve',
-        );
+            );
     if (approvedBelowCost) {
       final ok = await showModalBottomSheet<bool>(
         context: context,
@@ -3292,9 +3385,9 @@ class _ProductDetailView extends StatelessWidget {
       barrierDismissible: false,
       builder:
           (_) => const PopScope(
-            canPop: false,
-            child: Center(child: CircularProgressIndicator()),
-          ),
+        canPop: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
     );
     final ok = await onSubmit(d);
     if (!context.mounted) return;
@@ -3335,19 +3428,19 @@ class _ProductDetailView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final edits =
-        <MapEntry<bool, _FieldChange>>[
-          ...p.comboSettings.map((c) => MapEntry(true, c)),
-          ...p.packageSettings.map((c) => MapEntry(true, c)),
-          ...p.productFields.map((c) => MapEntry(false, c)),
-        ].where((e) {
-          // Package product / schedule dumps are shown in structured form.
-          if (_isStructuredPkgChange(e.value)) return false;
-          if (p.isCombo && _isStructuredComboChange(e.value)) return false;
-          // Combo & package popup: don't show ID-related rows.
-          if (!(p.isCombo || p.isPackage)) return true;
-          final f = e.value.field.toLowerCase();
-          return !(f == 'id' || f.endsWith('_id') || f.endsWith(' id'));
-        }).toList();
+    <MapEntry<bool, _FieldChange>>[
+      ...p.comboSettings.map((c) => MapEntry(true, c)),
+      ...p.packageSettings.map((c) => MapEntry(true, c)),
+      ...p.productFields.map((c) => MapEntry(false, c)),
+    ].where((e) {
+      // Package product / schedule dumps are shown in structured form.
+      if (_isStructuredPkgChange(e.value)) return false;
+      if (p.isCombo && _isStructuredComboChange(e.value)) return false;
+      // Combo & package popup: don't show ID-related rows.
+      if (!(p.isCombo || p.isPackage)) return true;
+      final f = e.value.field.toLowerCase();
+      return !(f == 'id' || f.endsWith('_id') || f.endsWith(' id'));
+    }).toList();
 
     final hasPrice = p.proposedOffers.isNotEmpty || p.proposedSpu.isNotEmpty;
 
@@ -3633,9 +3726,9 @@ class _ProductDetailView extends StatelessWidget {
 
   /// Two-column label/value tiles; `wide` entries get a full-width row.
   Widget _gridTiles(
-    List<MapEntry<String, String>> items, {
-    List<MapEntry<String, String>> wide = const [],
-  }) {
+      List<MapEntry<String, String>> items, {
+        List<MapEntry<String, String>> wide = const [],
+      }) {
     final rows = <Widget>[];
     for (int i = 0; i < items.length; i += 2) {
       final a = items[i];
@@ -3793,13 +3886,13 @@ class _ProductDetailView extends StatelessWidget {
 
   /// Collapsible card (used for each combo / package child product).
   Widget _expandCard(
-    BuildContext context, {
-    required int index,
-    required String title,
-    required String subtitle,
-    String? badge,
-    required Widget body,
-  }) {
+      BuildContext context, {
+        required int index,
+        required String title,
+        required String subtitle,
+        String? badge,
+        required Widget body,
+      }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -3855,41 +3948,41 @@ class _ProductDetailView extends StatelessWidget {
               ),
             ),
             subtitle:
-                subtitle.isEmpty
-                    ? null
-                    : Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: _inkLight,
-                        ),
-                      ),
-                    ),
+            subtitle.isEmpty
+                ? null
+                : Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: _inkLight,
+                ),
+              ),
+            ),
             trailing:
-                badge == null
-                    ? null
-                    : Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _accentSoft,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        badge,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: _accent,
-                        ),
-                      ),
-                    ),
+            badge == null
+                ? null
+                : Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
+              ),
+              decoration: BoxDecoration(
+                color: _accentSoft,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                badge,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: _accent,
+                ),
+              ),
+            ),
             children: [
               const Divider(height: 1, color: _border),
               const SizedBox(height: 14),
@@ -4008,30 +4101,30 @@ class _ProductDetailView extends StatelessWidget {
     // preorder: 0 → Preorder, 1 → stock dependent, 2 → stock independent listing
     final pre = int.tryParse(raw['preorder']?.toString() ?? '') ?? 0;
     final String preLabel =
-        pre == 1
-            ? 'Stock dependent listing'
-            : pre == 2
-            ? 'Stock independent listing'
-            : 'Preorder';
+    pre == 1
+        ? 'Stock dependent listing'
+        : pre == 2
+        ? 'Stock independent listing'
+        : 'Preorder';
 
     List<String> urls(String k) =>
         raw[k] is List
             ? (raw[k] as List)
-                .map((e) => e.toString())
-                .where((e) => e.trim().isNotEmpty)
-                .toList()
+            .map((e) => e.toString())
+            .where((e) => e.trim().isNotEmpty)
+            .toList()
             : <String>[];
     final audios = urls('product_audio');
     final videos = urls('product_video');
 
     final unitTxt = pick('unit', p.unit);
     final qtyTxt =
-        '${_qtyText(_num(raw['product_qty']))} ${unitTxt == '—' ? '' : unitTxt}'
-            .trim();
+    '${_qtyText(_num(raw['product_qty']))} ${unitTxt == '—' ? '' : unitTxt}'
+        .trim();
     final qsUnitTxt = rs('qs_unit');
     final qsTxt =
-        '${_qtyText(_num(raw['qs_qty']))} ${qsUnitTxt == '—' ? '' : qsUnitTxt}'
-            .trim();
+    '${_qtyText(_num(raw['qs_qty']))} ${qsUnitTxt == '—' ? '' : qsUnitTxt}'
+        .trim();
 
     final displayName = pick('display_name', p.displayName);
     final productName = pick('product_name', p.productName);
@@ -4275,9 +4368,9 @@ class _ProductDetailView extends StatelessWidget {
   // ───────────────────────── Combo ─────────────────────────
 
   List<Widget> _comboInfoSections(
-    BuildContext context, {
-    required bool pricing,
-  }) {
+      BuildContext context, {
+        required bool pricing,
+      }) {
     String d(String v) => v.trim().isEmpty ? '—' : v;
 
     return [
@@ -4315,9 +4408,9 @@ class _ProductDetailView extends StatelessWidget {
             builder: (_) {
               final c = p.comboProducts[i];
               final name =
-                  c.displayName.trim().isNotEmpty
-                      ? c.displayName
-                      : c.productName;
+              c.displayName.trim().isNotEmpty
+                  ? c.displayName
+                  : c.productName;
               return _expandCard(
                 context,
                 index: i + 1,
@@ -4385,9 +4478,9 @@ class _ProductDetailView extends StatelessWidget {
   // ───────────────────────── Package ─────────────────────────
 
   List<Widget> _packageInfoSections(
-    BuildContext context, {
-    required bool pricing,
-  }) {
+      BuildContext context, {
+        required bool pricing,
+      }) {
     final pkg = p.package;
     if (pkg == null) return const [];
 
@@ -4413,9 +4506,9 @@ class _ProductDetailView extends StatelessWidget {
                 Icons.inventory_rounded,
                 'Package pricing',
                 trailing:
-                    pkg.packageDuration.isEmpty
-                        ? null
-                        : '${pkg.packageDuration} days',
+                pkg.packageDuration.isEmpty
+                    ? null
+                    : '${pkg.packageDuration} days',
               ),
               _statRow([
                 _statTile(
@@ -4444,16 +4537,16 @@ class _ProductDetailView extends StatelessWidget {
             builder: (_) {
               final it = pkg.packageProducts[i];
               final name =
-                  it.displayName.trim().isNotEmpty
-                      ? it.displayName
-                      : it.productName;
+              it.displayName.trim().isNotEmpty
+                  ? it.displayName
+                  : it.productName;
               return _expandCard(
                 context,
                 index: i + 1,
                 title: name,
                 subtitle:
-                    '${_qtyText(it.productQty)} ${it.unit} · Total ${_qtyText(it.totalQty)} ${it.qsUnit}'
-                        .trim(),
+                '${_qtyText(it.productQty)} ${it.unit} · Total ${_qtyText(it.totalQty)} ${it.qsUnit}'
+                    .trim(),
                 badge: ruleText(it.deliveryRule),
                 body: _gridTiles([
                   MapEntry('Product name', d(it.productName)),
@@ -4562,15 +4655,15 @@ class _ProductDetailView extends StatelessWidget {
     final spu = p.proposedSpu.isNotEmpty ? p.proposedSpu.first : null;
     final offer = p.proposedOffers.isNotEmpty ? p.proposedOffers.first : null;
     final qsName =
-        (spu != null && spu.qsProductName.isNotEmpty)
-            ? spu.qsProductName
-            : (offer != null && offer.qsProductName.isNotEmpty)
-            ? offer.qsProductName
-            : (_hideIds ? '' : p.qsProductId);
+    (spu != null && spu.qsProductName.isNotEmpty)
+        ? spu.qsProductName
+        : (offer != null && offer.qsProductName.isNotEmpty)
+        ? offer.qsProductName
+        : (_hideIds ? '' : p.qsProductId);
     final status =
-        p.approvalStatus.isEmpty
-            ? ''
-            : '${p.approvalStatus[0].toUpperCase()}${p.approvalStatus.substring(1)}';
+    p.approvalStatus.isEmpty
+        ? ''
+        : '${p.approvalStatus[0].toUpperCase()}${p.approvalStatus.substring(1)}';
     return [
       [
         if (!_hideIds) MapEntry('Product ID', p.productId),
@@ -4716,7 +4809,7 @@ class _ProductDetailView extends StatelessWidget {
 
   Widget _newPackageProductCard(_PackageProduct it) {
     final name =
-        it.displayName.trim().isEmpty ? it.productName : it.displayName;
+    it.displayName.trim().isEmpty ? it.productName : it.displayName;
     final isDaily = it.deliveryRule.toUpperCase() == 'DAILY';
     final days = it.allowedWeekdays;
     String rule;
@@ -4881,11 +4974,11 @@ class _ProductDetailView extends StatelessWidget {
   // ── Package products table ──
   Widget _packageProductsTable(List<_PackageProduct> items) {
     Widget cell(
-      String text, {
-      Color color = _ink,
-      FontWeight weight = FontWeight.w500,
-      double size = 12,
-    }) {
+        String text, {
+          Color color = _ink,
+          FontWeight weight = FontWeight.w500,
+          double size = 12,
+        }) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
         child: _RupeeText(
@@ -5116,7 +5209,7 @@ class _ProductDetailView extends StatelessWidget {
       case 'allowed_weekdays':
         {
           final days =
-              v is List ? v.map((e) => e.toString()).toList() : <String>[];
+          v is List ? v.map((e) => e.toString()).toList() : <String>[];
           if (days.isEmpty) {
             return m['delivery_rule']?.toString().toUpperCase() == 'DAILY'
                 ? 'Every day'
@@ -5238,16 +5331,16 @@ class _ProductDetailView extends StatelessWidget {
     String fmt(List<Map>? items) => (items ?? const <Map>[])
         .map(
           (m) =>
-              '${m['product_name'] ?? ''}  ·  ${_qtyText(_num(m['product_qty']))} ${m['unit'] ?? ''}'
-                  .trim(),
-        )
+          '${m['product_name'] ?? ''}  ·  ${_qtyText(_num(m['product_qty']))} ${m['unit'] ?? ''}'
+              .trim(),
+    )
         .join('\n');
 
     final prev = toDays(c.previousRaw);
     final cur = toDays(c.currentRaw);
     final days =
-        <String>{...prev.keys, ...cur.keys}.toList()
-          ..sort((a, b) => _dayIndex(a).compareTo(_dayIndex(b)));
+    <String>{...prev.keys, ...cur.keys}.toList()
+      ..sort((a, b) => _dayIndex(a).compareTo(_dayIndex(b)));
 
     final rows = <MapEntry<bool, _FieldChange>>[];
     for (final d in days) {
@@ -5440,23 +5533,23 @@ class _ProductDetailView extends StatelessWidget {
         transitionBuilder:
             (child, anim) => ScaleTransition(scale: anim, child: child),
         child:
-            selected
-                ? const Icon(
-                  Icons.check_rounded,
-                  key: ValueKey('tick'),
-                  size: 15,
-                  color: Colors.white,
-                )
-                : Text(
-                  '$n',
-                  key: const ValueKey('num'),
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w900,
-                    color: _accent,
-                    height: 1.0,
-                  ),
-                ),
+        selected
+            ? const Icon(
+          Icons.check_rounded,
+          key: ValueKey('tick'),
+          size: 15,
+          color: Colors.white,
+        )
+            : Text(
+          '$n',
+          key: const ValueKey('num'),
+          style: const TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w900,
+            color: _accent,
+            height: 1.0,
+          ),
+        ),
       ),
     );
     if (!tappable) return circle(false);
@@ -5491,11 +5584,11 @@ class _ProductDetailView extends StatelessWidget {
   }
 
   Widget _priceChip(
-    IconData icon,
-    String text, {
-    required Color bg,
-    required Color fg,
-  }) {
+      IconData icon,
+      String text, {
+        required Color bg,
+        required Color fg,
+      }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
@@ -5607,7 +5700,7 @@ class _ProductDetailView extends StatelessWidget {
                       style: TextStyle(
                         fontSize: who.isEmpty ? 12.5 : 11.5,
                         fontWeight:
-                            who.isEmpty ? FontWeight.w800 : FontWeight.w600,
+                        who.isEmpty ? FontWeight.w800 : FontWeight.w600,
                         color: who.isEmpty ? color : _inkLight,
                       ),
                     ),
@@ -5679,19 +5772,19 @@ class _ProductDetailView extends StatelessWidget {
         decoration: BoxDecoration(
           // Light green wash once selected.
           color:
-              selected
-                  ? Color.alphaBlend(_success.withOpacity(0.07), _white)
-                  : _white,
+          selected
+              ? Color.alphaBlend(_success.withOpacity(0.07), _white)
+              : _white,
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
             // Solid green when selected; dashed amber (painted below) while
             // waiting; plain grey for cards that can't be selected.
             color:
-                selected
-                    ? _success
-                    : (needsSelect
-                        ? Colors.transparent
-                        : const Color(0xFFCBD2DF)),
+            selected
+                ? _success
+                : (needsSelect
+                ? Colors.transparent
+                : const Color(0xFFCBD2DF)),
             width: selected ? 2.2 : 1.3,
           ),
           boxShadow: [
@@ -5709,18 +5802,18 @@ class _ProductDetailView extends StatelessWidget {
           curve: Curves.easeOut,
           builder:
               (context, t, child) => CustomPaint(
-                foregroundPainter: _DashedBorderPainter(
-                  // amber → green tint while the finger is down
-                  color: Color.lerp(
-                    _warning,
-                    _success,
-                    pressed ? 0.6 : 0.0,
-                  )!.withOpacity(0.9 * t),
-                  radius: 23,
-                  strokeWidth: pressed ? 2.4 : 1.8,
-                ),
-                child: child,
-              ),
+            foregroundPainter: _DashedBorderPainter(
+              // amber → green tint while the finger is down
+              color: Color.lerp(
+                _warning,
+                _success,
+                pressed ? 0.6 : 0.0,
+              )!.withOpacity(0.9 * t),
+              radius: 23,
+              strokeWidth: pressed ? 2.4 : 1.8,
+            ),
+            child: child,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -5765,7 +5858,7 @@ class _ProductDetailView extends StatelessWidget {
                                             fontWeight: FontWeight.w700,
                                             color: _inkLight,
                                             decoration:
-                                                TextDecoration.lineThrough,
+                                            TextDecoration.lineThrough,
                                             decorationColor: _inkLight,
                                           ),
                                         ),
@@ -5808,17 +5901,17 @@ class _ProductDetailView extends StatelessWidget {
                               if (type.isNotEmpty) _priceTypeBadge(type),
                               listing.isEmpty
                                   ? _priceChip(
-                                    Icons.inventory_2_outlined,
-                                    'List: None',
-                                    bg: const Color(0xFFF0F3F3),
-                                    fg: _inkLight,
-                                  )
+                                Icons.inventory_2_outlined,
+                                'List: None',
+                                bg: const Color(0xFFF0F3F3),
+                                fg: _inkLight,
+                              )
                                   : _priceChip(
-                                    Icons.inventory_2_outlined,
-                                    'List: ${listing.join(', ')}',
-                                    bg: const Color(0xFFFFF0D6),
-                                    fg: const Color(0xFFB45309),
-                                  ),
+                                Icons.inventory_2_outlined,
+                                'List: ${listing.join(', ')}',
+                                bg: const Color(0xFFFFF0D6),
+                                fg: const Color(0xFFB45309),
+                              ),
                             ],
                           ),
                         ),
@@ -5848,17 +5941,17 @@ class _ProductDetailView extends StatelessWidget {
                     top: 0,
                     right: 0,
                     child:
-                        isOffer
-                            ? _priceCornerRibbon(
-                              'Offer',
-                              _danger,
-                              Icons.local_fire_department_rounded,
-                            )
-                            : _priceCornerRibbon(
-                              type.isNotEmpty ? type : 'Regular',
-                              _success,
-                              Icons.sell_outlined,
-                            ),
+                    isOffer
+                        ? _priceCornerRibbon(
+                      'Offer',
+                      _danger,
+                      Icons.local_fire_department_rounded,
+                    )
+                        : _priceCornerRibbon(
+                      type.isNotEmpty ? type : 'Regular',
+                      _success,
+                      Icons.sell_outlined,
+                    ),
                   ),
                 ],
               ),
@@ -5987,11 +6080,11 @@ class _ProductDetailView extends StatelessWidget {
   // ── Purchase cost + recommended price ──
   Widget _costSection() {
     final note =
-        !p.costComplete
-            ? (p.costReason.isNotEmpty
-                ? p.costReason
-                : 'Purchase cost is incomplete')
-            : '';
+    !p.costComplete
+        ? (p.costReason.isNotEmpty
+        ? p.costReason
+        : 'Purchase cost is incomplete')
+        : '';
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -6089,7 +6182,7 @@ class _ProductDetailView extends StatelessWidget {
   Widget _comboTitle() {
     final total =
         p.purchasePrice ??
-        p.children.fold<double>(0, (a, c) => a + c.purchasePrice);
+            p.children.fold<double>(0, (a, c) => a + c.purchasePrice);
     final n = p.children.length;
     return Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 8),
@@ -6222,9 +6315,9 @@ class _ProductDetailView extends StatelessWidget {
     final spu = p.proposedSpu.isNotEmpty ? p.proposedSpu.first : null;
     final offer = p.proposedOffers.isNotEmpty ? p.proposedOffers.first : null;
     final qsName =
-        (spu != null && spu.qsProductName.isNotEmpty)
-            ? spu.qsProductName
-            : (offer?.qsProductName ?? '');
+    (spu != null && spu.qsProductName.isNotEmpty)
+        ? spu.qsProductName
+        : (offer?.qsProductName ?? '');
     final qsUnit = spu?.qsUnit ?? offer?.qsUnit ?? '';
     return [
       _sectionTitle('Product details'),
@@ -6291,9 +6384,9 @@ class _ProductDetailView extends StatelessWidget {
                     p.preorder ? 'Pre-order' : 'No pre-order',
                     p.preorder ? _success : _inkLight,
                     icon:
-                        p.preorder
-                            ? Icons.event_available_rounded
-                            : Icons.event_busy_rounded,
+                    p.preorder
+                        ? Icons.event_available_rounded
+                        : Icons.event_busy_rounded,
                   ),
                 ],
               ),
@@ -6426,9 +6519,9 @@ class _ProductDetailView extends StatelessWidget {
                   p.preorder ? 'Pre-order' : 'No pre-order',
                   p.preorder ? _success : _inkLight,
                   icon:
-                      p.preorder
-                          ? Icons.event_available_rounded
-                          : Icons.event_busy_rounded,
+                  p.preorder
+                      ? Icons.event_available_rounded
+                      : Icons.event_busy_rounded,
                 ),
               ],
             ),
@@ -6680,9 +6773,9 @@ class _ProductDetailView extends StatelessWidget {
   /// Any combo_settings entry whose value is a list/map blob (children etc.)
   bool _isStructuredComboChange(_FieldChange c) =>
       c.previousRaw is List ||
-      c.currentRaw is List ||
-      c.previousRaw is Map ||
-      c.currentRaw is Map;
+          c.currentRaw is List ||
+          c.previousRaw is Map ||
+          c.currentRaw is Map;
 
   String _comboItemKey(Map m) =>
       (m['product_id'] ?? m['child_product_id'] ?? m['product_name'] ?? '')
@@ -6857,7 +6950,7 @@ class _ProductDetailView extends StatelessWidget {
               compact: true,
               color: color,
               label:
-                  'Audio ${i + 1}'
+              'Audio ${i + 1}'
                   '${other.contains(mine[i]) ? '' : (before ? ' · removed' : ' · new')}',
             ),
         ],
@@ -6871,10 +6964,10 @@ class _ProductDetailView extends StatelessWidget {
     if (pk == null) return const [];
 
     MapEntry<bool, _FieldChange> row(
-      String field,
-      String? value, {
-      bool money = false,
-    }) {
+        String field,
+        String? value, {
+          bool money = false,
+        }) {
       final v = (value ?? '').trim();
       return MapEntry(
         money,
@@ -6891,16 +6984,16 @@ class _ProductDetailView extends StatelessWidget {
 
     // Package settings / pricing
     final settings =
-        <MapEntry<bool, _FieldChange>>[
-          row(
-            'package_duration',
-            pk.packageDuration.isEmpty ? '' : '${pk.packageDuration} days',
-          ),
-          row('milk_category', pk.milkCategory),
-          row('product_price_limit', pk.productPriceLimit, money: true),
-          row('buffer', pk.buffer, money: true),
-          row('package_price', pk.packagePrice, money: true),
-        ].where(has).toList();
+    <MapEntry<bool, _FieldChange>>[
+      row(
+        'package_duration',
+        pk.packageDuration.isEmpty ? '' : '${pk.packageDuration} days',
+      ),
+      row('milk_category', pk.milkCategory),
+      row('product_price_limit', pk.productPriceLimit, money: true),
+      row('buffer', pk.buffer, money: true),
+      row('package_price', pk.packagePrice, money: true),
+    ].where(has).toList();
     if (settings.isNotEmpty) {
       out.add(_sectionTitle('Package pricing'));
       out.add(_editsTable(settings));
@@ -6926,34 +7019,34 @@ class _ProductDetailView extends StatelessWidget {
       }
       final unitP = cost != null && cost.unitPrice > 0 ? cost.unitPrice : null;
       final purP =
-          cost != null && cost.purchasePrice > 0 ? cost.purchasePrice : null;
+      cost != null && cost.purchasePrice > 0 ? cost.purchasePrice : null;
 
       final rows =
-          <MapEntry<bool, _FieldChange>>[
-            row('product_name', c.productName),
-            row('display_name', c.displayName),
-            row('alias_name', c.aliasName),
-            row('tamil_name', c.tamilName),
-            row('category_name', c.categoryName),
-            row('area', c.area),
-            row('description', c.description),
-            row('product_qty', qtyU(c.productQty, c.unit)),
-            row('qs_product_name', c.qsProductName),
-            row('qs_qty', qtyU(c.qsQty, c.qsUnit)),
-            row('delivery_rule', c.deliveryRule),
-            row('allowed_weekdays', c.allowedWeekdays.join(', ')),
-            row('total_qty', c.totalQty > 0 ? q(c.totalQty) : ''),
-            row('fixed_per_delivery_qty', q(c.fixedPerDeliveryQty)),
-            row('rounding_unit', q(c.roundingUnit)),
-            row('min_delivery_qty', q(c.minDeliveryQty)),
-            row('max_weight_limit', q(c.maxWeightLimit)),
-            row('purchase_unit_price', unitP?.toString(), money: true),
-            row('purchase_price', purP?.toString(), money: true),
-            row('purchase_bill_date', cost?.billDate),
-          ].where(has).toList();
+      <MapEntry<bool, _FieldChange>>[
+        row('product_name', c.productName),
+        row('display_name', c.displayName),
+        row('alias_name', c.aliasName),
+        row('tamil_name', c.tamilName),
+        row('category_name', c.categoryName),
+        row('area', c.area),
+        row('description', c.description),
+        row('product_qty', qtyU(c.productQty, c.unit)),
+        row('qs_product_name', c.qsProductName),
+        row('qs_qty', qtyU(c.qsQty, c.qsUnit)),
+        row('delivery_rule', c.deliveryRule),
+        row('allowed_weekdays', c.allowedWeekdays.join(', ')),
+        row('total_qty', c.totalQty > 0 ? q(c.totalQty) : ''),
+        row('fixed_per_delivery_qty', q(c.fixedPerDeliveryQty)),
+        row('rounding_unit', q(c.roundingUnit)),
+        row('min_delivery_qty', q(c.minDeliveryQty)),
+        row('max_weight_limit', q(c.maxWeightLimit)),
+        row('purchase_unit_price', unitP?.toString(), money: true),
+        row('purchase_price', purP?.toString(), money: true),
+        row('purchase_bill_date', cost?.billDate),
+      ].where(has).toList();
 
       final name =
-          c.displayName.trim().isNotEmpty ? c.displayName : c.productName;
+      c.displayName.trim().isNotEmpty ? c.displayName : c.productName;
       out.add(
         Padding(
           padding: EdgeInsets.only(top: i == 0 ? 0 : 16, bottom: 8),
@@ -6987,11 +7080,11 @@ class _ProductDetailView extends StatelessWidget {
     final isNew = p.isNewProduct;
 
     MapEntry<bool, _FieldChange> row(
-      String field,
-      String? previous,
-      String? value, {
-      bool money = false,
-    }) {
+        String field,
+        String? previous,
+        String? value, {
+          bool money = false,
+        }) {
       String clean(String? x) {
         final v = (x ?? '').trim();
         return v == 'null' ? '' : v;
@@ -7052,17 +7145,17 @@ class _ProductDetailView extends StatelessWidget {
     }
 
     final pricing =
-        <MapEntry<bool, _FieldChange>>[
-              priceRow('product_price_limit', p.productPriceLimit),
-              priceRow('buffer_price', p.bufferPrice),
-              priceRow('combo_price', p.comboPrice),
-            ]
-            .where(
-              (e) =>
-                  e.value.current.isNotEmpty &&
-                  (isNew || e.value.previous != e.value.current),
-            )
-            .toList();
+    <MapEntry<bool, _FieldChange>>[
+      priceRow('product_price_limit', p.productPriceLimit),
+      priceRow('buffer_price', p.bufferPrice),
+      priceRow('combo_price', p.comboPrice),
+    ]
+        .where(
+          (e) =>
+      e.value.current.isNotEmpty &&
+          (isNew || e.value.previous != e.value.current),
+    )
+        .toList();
     if (pricing.isNotEmpty) {
       out.add(_sectionTitle('Combo pricing'));
       out.add(_editsTable(pricing));
@@ -7118,9 +7211,9 @@ class _ProductDetailView extends StatelessWidget {
           before = 'Not sent';
         }
         final hasValue =
-            removed
-                ? before.isNotEmpty
-                : now.isNotEmpty || (old?[field] ?? '').isNotEmpty;
+        removed
+            ? before.isNotEmpty
+            : now.isNotEmpty || (old?[field] ?? '').isNotEmpty;
         // A changed product lists only the fields that differ.
         final same = !isNew && !added && !removed && before == after;
         if (hasValue && !same) {
@@ -7131,7 +7224,7 @@ class _ProductDetailView extends StatelessWidget {
       }
 
       final name =
-          c.displayName.trim().isNotEmpty ? c.displayName : c.productName;
+      c.displayName.trim().isNotEmpty ? c.displayName : c.productName;
       final tag = removed ? 'Removed' : (added ? 'Added' : null);
       out.add(
         Padding(
@@ -7208,11 +7301,11 @@ class _ProductDetailView extends StatelessWidget {
     }
 
     Widget cell(
-      String text, {
-      Color color = _ink,
-      FontWeight weight = FontWeight.w500,
-      double size = 12,
-    }) {
+        String text, {
+          Color color = _ink,
+          FontWeight weight = FontWeight.w500,
+          double size = 12,
+        }) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
         child: _RupeeText(
@@ -7330,12 +7423,12 @@ class _ProductDetailView extends StatelessWidget {
   }
 
   Widget _decisionIcon(
-    IconData icon,
-    Color color, {
-    required bool selected,
-    required String tooltip,
-    required VoidCallback onTap,
-  }) {
+      IconData icon,
+      Color color, {
+        required bool selected,
+        required String tooltip,
+        required VoidCallback onTap,
+      }) {
     return Tooltip(
       message: tooltip,
       child: GestureDetector(
@@ -7523,14 +7616,14 @@ class _ProductDetailView extends StatelessWidget {
                 curve: Curves.easeOut,
                 builder:
                     (context, v, _) => ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: v,
-                        minHeight: 5,
-                        backgroundColor: Colors.black.withOpacity(0.07),
-                        valueColor: AlwaysStoppedAnimation<Color>(accent),
-                      ),
-                    ),
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: v,
+                    minHeight: 5,
+                    backgroundColor: Colors.black.withOpacity(0.07),
+                    valueColor: AlwaysStoppedAnimation<Color>(accent),
+                  ),
+                ),
               ),
             ],
           ),
@@ -7823,9 +7916,9 @@ class _PriceRejectSheetState extends State<_PriceRejectSheet> {
                   height: 46,
                   child: ElevatedButton.icon(
                     onPressed:
-                        empty
-                            ? null
-                            : () => Navigator.pop(context, _c.text.trim()),
+                    empty
+                        ? null
+                        : () => Navigator.pop(context, _c.text.trim()),
                     icon: const Icon(Icons.close_rounded, size: 18),
                     label: const Text('Reject price'),
                     style: ElevatedButton.styleFrom(
@@ -8091,9 +8184,9 @@ class _RejectSheetState extends State<_RejectSheet> {
                     ),
                     decoration: BoxDecoration(
                       color:
-                          _ctrl.text == q
-                              ? _danger.withOpacity(0.12)
-                              : _surface,
+                      _ctrl.text == q
+                          ? _danger.withOpacity(0.12)
+                          : _surface,
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
                         color: _ctrl.text == q ? _danger : _border,
@@ -8164,7 +8257,7 @@ class _RejectSheetState extends State<_RejectSheet> {
                   height: 46,
                   child: ElevatedButton(
                     onPressed:
-                        valid ? () => Navigator.pop(context, _ctrl.text) : null,
+                    valid ? () => Navigator.pop(context, _ctrl.text) : null,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _danger,
                       foregroundColor: Colors.white,
@@ -8236,11 +8329,11 @@ class _ShimmerCardState extends State<_ShimmerCard>
       animation: _anim,
       builder: (_, __) {
         final c =
-            Color.lerp(
-              const Color(0xFFE4E8F0),
-              const Color(0xFFF6F7FA),
-              _anim.value,
-            )!;
+        Color.lerp(
+          const Color(0xFFE4E8F0),
+          const Color(0xFFF6F7FA),
+          _anim.value,
+        )!;
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -8425,7 +8518,7 @@ class _AudioPlayTileState extends State<_AudioPlayTile> {
     final c = widget.color;
     final total = _dur.inMilliseconds;
     final progress =
-        total <= 0 ? 0.0 : (_pos.inMilliseconds / total).clamp(0.0, 1.0);
+    total <= 0 ? 0.0 : (_pos.inMilliseconds / total).clamp(0.0, 1.0);
 
     final button = GestureDetector(
       onTap: _toggle,
@@ -8434,19 +8527,19 @@ class _AudioPlayTileState extends State<_AudioPlayTile> {
         height: widget.compact ? 28 : 34,
         decoration: BoxDecoration(color: c, shape: BoxShape.circle),
         child:
-            _loading
-                ? const Padding(
-                  padding: EdgeInsets.all(8),
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-                : Icon(
-                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  color: Colors.white,
-                  size: widget.compact ? 18 : 22,
-                ),
+        _loading
+            ? const Padding(
+          padding: EdgeInsets.all(8),
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: Colors.white,
+          ),
+        )
+            : Icon(
+          playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          color: Colors.white,
+          size: widget.compact ? 18 : 22,
+        ),
       ),
     );
 
@@ -8538,11 +8631,11 @@ class _AudioPlayTileState extends State<_AudioPlayTile> {
             child: Slider(
               value: progress,
               onChanged:
-                  total <= 0
-                      ? null
-                      : (v) => _player?.seek(
-                        Duration(milliseconds: (v * total).round()),
-                      ),
+              total <= 0
+                  ? null
+                  : (v) => _player?.seek(
+                Duration(milliseconds: (v * total).round()),
+              ),
             ),
           ),
         ],

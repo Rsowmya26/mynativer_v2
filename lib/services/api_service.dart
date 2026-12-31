@@ -86,6 +86,33 @@ class ApiService {
     return 'https://ni.nativer.in/ac/gamma/crista/api/Purchase/purchase_image_proxy.php?image_path=$encoded';
   }
 
+  // Shop logo proxy — same pattern as purchaseImageProxyUrl.
+  // [logoPath] is the `logo` value from get_shops_list, e.g.
+  // "uploads/shops/VELN_00000177/logo/VELN_00000177.jpeg"
+  static String shopLogoProxyUrl(String logoPath) {
+    final clean = logoPath.replaceAll('\\', '/');
+    final encoded = Uri.encodeComponent(clean);
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Shops/get_shop_logo.php?image_path=$encoded';
+  }
+
+  // Shop banner and document proxies — same idea as the logo proxy.
+  static String shopBannerProxyUrl(String path) =>
+      _shopProxyUrl('get_shop_banner.php', path);
+
+  static String shopDocumentProxyUrl(String path) =>
+      _shopProxyUrl('get_shop_document.php', path);
+
+  // Accepts a relative path or a full mobility URL.
+  static String _shopProxyUrl(String script, String path) {
+    const mobilityBase = 'https://ni.nativer.in/ac/gamma/mobility/';
+    var clean = path.replaceAll('\\', '/');
+    if (clean.startsWith(mobilityBase)) {
+      clean = clean.substring(mobilityBase.length);
+    }
+    final encoded = Uri.encodeComponent(clean);
+    return 'https://ni.nativer.in/ac/gamma/crista/api/Shops/$script?image_path=$encoded';
+  }
+
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
 
   // ── GLOBAL SESSION-EXPIRY REDIRECT ───────────────────────────────────────
@@ -100,7 +127,7 @@ class ApiService {
     // cannot press Back to return to a screen with stale/empty data.
     navigatorKey.currentState?.pushNamedAndRemoveUntil(
       '/login',
-      (route) => false,
+          (route) => false,
     );
   }
 
@@ -128,9 +155,9 @@ class ApiService {
         await _prefs.getString('employee_designation') ?? '';
 
     final maskedToken =
-        bearerToken.isEmpty
-            ? '(none)'
-            : '••••${bearerToken.substring(bearerToken.length > 8 ? bearerToken.length - 8 : 0)}';
+    bearerToken.isEmpty
+        ? '(none)'
+        : '••••${bearerToken.substring(bearerToken.length > 8 ? bearerToken.length - 8 : 0)}';
     print('🔐 Auth Context - Employee ID: $employeeId');
     print('🔐 Auth Context - Bearer Token: $maskedToken');
     print('🔐 Auth Context - Employee Name: $employeeName');
@@ -160,7 +187,7 @@ class ApiService {
       'is_admin': await AppPrefs.getBoolean('is_admin'),
       // 'hyviun' | 'velon' | '' — saved at login, updated by the toggle
       'current_business_type':
-          await _prefs.getString('current_business_type') ?? '',
+      await _prefs.getString('current_business_type') ?? '',
     };
   }
 
@@ -297,18 +324,18 @@ class ApiService {
     if (required.isEmpty || rank.isEmpty) return false;
 
     final bt =
-        (businessType ?? await _prefs.getString('current_business_type') ?? '')
-            .trim()
-            .toLowerCase();
+    (businessType ?? await _prefs.getString('current_business_type') ?? '')
+        .trim()
+        .toLowerCase();
     final neededRole = required[bt]?.toString();
     if (neededRole == null || !rank.containsKey(neededRole)) return false;
 
     final isSuperAdmin = await AppPrefs.getBoolean('is_super_admin');
     final isAdmin = await AppPrefs.getBoolean('is_admin');
     final has =
-        isSuperAdmin
-            ? (rank['superadmin'] as num? ?? 0)
-            : (isAdmin ? (rank['admin'] as num? ?? 0) : 0);
+    isSuperAdmin
+        ? (rank['superadmin'] as num? ?? 0)
+        : (isAdmin ? (rank['admin'] as num? ?? 0) : 0);
     return has >= (rank[neededRole] as num);
   }
 
@@ -366,20 +393,20 @@ class ApiService {
       final employeeName = content['employee_name']?.toString() ?? '';
       final employeeEmail =
           content['employee_mail_id']?.toString() ??
-          content['employee_email']?.toString() ??
-          '';
+              content['employee_email']?.toString() ??
+              '';
       final employeeDesignation =
           content['designation_name']?.toString() ??
-          content['designation']?.toString() ??
-          content['employee_designation']?.toString() ??
-          '';
+              content['designation']?.toString() ??
+              content['employee_designation']?.toString() ??
+              '';
       final roleAccess =
           (content['role_access'] as Map<String, dynamic>?) ?? {};
       final isSuperAdmin = roleAccess['super_admin'] == true;
       final isAdmin = roleAccess['admin'] == true;
       final currentBusinessType =
           content['current_business_type']?.toString().trim().toLowerCase() ??
-          '';
+              '';
 
       print('✅ Login successful - Employee ID: $employeeId');
 
@@ -531,13 +558,13 @@ class ApiService {
       if (requestTag != 'staff_logout_web' &&
           data['content']?['error'] == true) {
         final msg =
-            ((data['content']['message'] ?? '') as String).toLowerCase();
+        ((data['content']['message'] ?? '') as String).toLowerCase();
         final isAuthExpired =
             msg.contains('session expired') ||
-            msg.contains('token expired') ||
-            msg.contains('invalid token') ||
-            msg.contains('missing authentication token') ||
-            msg.contains('please login again');
+                msg.contains('token expired') ||
+                msg.contains('invalid token') ||
+                msg.contains('missing authentication token') ||
+                msg.contains('please login again');
         if (isAuthExpired) {
           await logout(); // wipe local session
           await _redirectToLogin(); // global redirect — works from any screen
@@ -649,8 +676,8 @@ class ApiService {
   /// product_id, product_name), plus the last qty/rate so the purchase
   /// form can be prefilled.
   Future<List<Map<String, dynamic>>> getSupplierLatestProducts(
-    String supplierId,
-  ) async {
+      String supplierId,
+      ) async {
     final response = await callApi(
       requestTag: 'get_supplier_latest_products',
       vcon: {'supplier_id': supplierId},
@@ -662,8 +689,8 @@ class ApiService {
     List<dynamic> rawEntries;
     final listCandidate =
         content['latest_purchases'] ??
-        content['recent_purchases'] ??
-        content['products'];
+            content['recent_purchases'] ??
+            content['products'];
     if (listCandidate is List) {
       rawEntries = listCandidate;
     } else if (content['latest_purchase'] is Map) {
@@ -678,54 +705,54 @@ class ApiService {
     }
 
     final normalized =
-        rawEntries
-            .map<Map<String, dynamic>>((raw) {
-              final entry =
-                  raw is Map
-                      ? Map<String, dynamic>.from(raw)
-                      : <String, dynamic>{};
-              final purchase =
-                  entry['latest_purchase'] is Map
-                      ? Map<String, dynamic>.from(entry['latest_purchase'])
-                      : entry;
-              final catalog =
-                  entry['quick_store_product'] is Map
-                      ? Map<String, dynamic>.from(entry['quick_store_product'])
-                      : <String, dynamic>{};
+    rawEntries
+        .map<Map<String, dynamic>>((raw) {
+      final entry =
+      raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : <String, dynamic>{};
+      final purchase =
+      entry['latest_purchase'] is Map
+          ? Map<String, dynamic>.from(entry['latest_purchase'])
+          : entry;
+      final catalog =
+      entry['quick_store_product'] is Map
+          ? Map<String, dynamic>.from(entry['quick_store_product'])
+          : <String, dynamic>{};
 
-              return <String, dynamic>{
-                'product_id':
-                    (catalog['product_id'] ?? purchase['product_id'] ?? '')
-                        .toString(),
-                'product_name':
-                    (catalog['product_name'] ??
-                            catalog['display_name'] ??
-                            purchase['product_name'] ??
-                            '')
-                        .toString(),
-                'category_id':
-                    (catalog['category_id'] ??
-                            purchase['product_category_id'] ??
-                            '')
-                        .toString(),
-                'category_name':
-                    (catalog['category_name'] ??
-                            purchase['product_category_name'] ??
-                            '')
-                        .toString(),
-                'unit_id':
-                    (catalog['unit_id'] ?? purchase['unit_id'] ?? '')
-                        .toString(),
-                'unit':
-                    (catalog['unit'] ?? purchase['unit_name'] ?? '').toString(),
-                'last_qty': purchase['qty']?.toString() ?? '',
-                'last_rate': purchase['rate']?.toString() ?? '',
-                'last_price': purchase['calculated_price']?.toString() ?? '',
-                'last_bill_date': purchase['bill_date']?.toString() ?? '',
-              };
-            })
-            .where((m) => (m['product_id'] as String).isNotEmpty)
-            .toList();
+      return <String, dynamic>{
+        'product_id':
+        (catalog['product_id'] ?? purchase['product_id'] ?? '')
+            .toString(),
+        'product_name':
+        (catalog['product_name'] ??
+            catalog['display_name'] ??
+            purchase['product_name'] ??
+            '')
+            .toString(),
+        'category_id':
+        (catalog['category_id'] ??
+            purchase['product_category_id'] ??
+            '')
+            .toString(),
+        'category_name':
+        (catalog['category_name'] ??
+            purchase['product_category_name'] ??
+            '')
+            .toString(),
+        'unit_id':
+        (catalog['unit_id'] ?? purchase['unit_id'] ?? '')
+            .toString(),
+        'unit':
+        (catalog['unit'] ?? purchase['unit_name'] ?? '').toString(),
+        'last_qty': purchase['qty']?.toString() ?? '',
+        'last_rate': purchase['rate']?.toString() ?? '',
+        'last_price': purchase['calculated_price']?.toString() ?? '',
+        'last_bill_date': purchase['bill_date']?.toString() ?? '',
+      };
+    })
+        .where((m) => (m['product_id'] as String).isNotEmpty)
+        .toList();
 
     // De-dupe by product_id in case the same product appears more than once
     // across entries (e.g. multiple bills for the same item).
@@ -895,7 +922,7 @@ class ApiService {
       requestTag: 'get_spu',
       vcon: {
         'current_date':
-            currentDate ?? DateTime.now().toIso8601String().split('T')[0],
+        currentDate ?? DateTime.now().toIso8601String().split('T')[0],
       },
     );
 
@@ -917,7 +944,7 @@ class ApiService {
       requestTag: 'get_offer_list',
       vcon: {
         'start_date':
-            startDate ?? DateTime.now().toIso8601String().split('T')[0],
+        startDate ?? DateTime.now().toIso8601String().split('T')[0],
       },
     );
 
@@ -965,11 +992,11 @@ class ApiService {
     return products
         .map(
           (json) => Product(
-            spuId: json['product_id']?.toString() ?? '',
-            productId: json['product_id']?.toString() ?? '',
-            name: json['product_name'] ?? '',
-          ),
-        )
+        spuId: json['product_id']?.toString() ?? '',
+        productId: json['product_id']?.toString() ?? '',
+        name: json['product_name'] ?? '',
+      ),
+    )
         .toList();
   }
 
@@ -1048,8 +1075,8 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> createAllowance(
-    Map<String, dynamic> vcon,
-  ) async {
+      Map<String, dynamic> vcon,
+      ) async {
     final response = await callApi(
       requestTag: 'create_allowance',
       vcon: vcon,
@@ -1100,9 +1127,9 @@ class ApiService {
   }
 
   Future<String> uploadAllowanceImage(
-    List<int> imageBytes,
-    String fileName,
-  ) async {
+      List<int> imageBytes,
+      String fileName,
+      ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(allowanceImageUploadUrl),
@@ -1131,9 +1158,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
@@ -1366,9 +1393,9 @@ class ApiService {
   // Flattens a nested map into PHP-style form data keys
   // e.g. {'redir': {'for': 'web'}} → {'redir[for]': 'web'}
   Map<String, String> _flattenToFormData(
-    Map<String, dynamic> map, [
-    String prefix = '',
-  ]) {
+      Map<String, dynamic> map, [
+        String prefix = '',
+      ]) {
     final result = <String, String>{};
     map.forEach((key, value) {
       final fullKey = prefix.isEmpty ? key : '$prefix[$key]';
@@ -1498,8 +1525,8 @@ class ApiService {
   ///   modifier_name, modifier_type, description, price, unit,
   ///   added_staff_id, added_staff_name
   Future<Map<String, dynamic>> addModifierAdmin(
-    Map<String, dynamic> data,
-  ) async {
+      Map<String, dynamic> data,
+      ) async {
     final response = await callApi(
       requestTag: 'add_modifier_admin',
       vcon: data,
@@ -1513,8 +1540,8 @@ class ApiService {
   /// Required vcon fields:
   ///   modifier_id + same fields as addModifierAdmin
   Future<Map<String, dynamic>> updateModifierAdmin(
-    Map<String, dynamic> data,
-  ) async {
+      Map<String, dynamic> data,
+      ) async {
     final response = await callApi(
       requestTag: 'update_modifier_admin',
       vcon: data,
@@ -1667,9 +1694,9 @@ class ApiService {
   }
 
   Future<String> uploadExpenseBillImage(
-    List<int> imageBytes,
-    String fileName,
-  ) async {
+      List<int> imageBytes,
+      String fileName,
+      ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(expenseBillImageUploadUrl),
@@ -1691,9 +1718,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
@@ -1711,8 +1738,8 @@ class ApiService {
 
   /// Reorder banners - Direct call to ReorderBanner.php
   Future<Map<String, dynamic>> reorderBannersDirect(
-    List<Map<String, dynamic>> orderData,
-  ) async {
+      List<Map<String, dynamic>> orderData,
+      ) async {
     try {
       final url =
           'https://ni.nativer.in/ac/gamma/crista/api/Product/ReorderBanner.php';
@@ -1771,9 +1798,9 @@ class ApiService {
 
   /// Rename a banner - Direct call to RenameBanner.php
   Future<Map<String, dynamic>> renameBannerDirect(
-    String oldName,
-    String newName,
-  ) async {
+      String oldName,
+      String newName,
+      ) async {
     try {
       final url =
           'https://ni.nativer.in/ac/gamma/crista/api/Product/RenameBanner.php';
@@ -1857,11 +1884,11 @@ class ApiService {
   ///
   /// Throws on HTTP error or if the server returns error=true.
   Future<void> uploadProductIcon(
-    String productId,
-    List<int> imageBytes,
-    String fileName, {
-    String? productImageName,
-  }) async {
+      String productId,
+      List<int> imageBytes,
+      String fileName, {
+        String? productImageName,
+      }) async {
     final authContext = await getAuthContext();
 
     final request = http.MultipartRequest(
@@ -1902,9 +1929,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     print('📥 Icon upload → Clean JSON: $cleanJson');
 
@@ -1971,7 +1998,7 @@ class ApiService {
     );
     print(
       '📤 AV upload → audio: ${audioFileName ?? '-'} '
-      '(${audioBytes == null ? 0 : audioBytes.length ~/ 1024} KB)',
+          '(${audioBytes == null ? 0 : audioBytes.length ~/ 1024} KB)',
     );
     print('📤 AV upload → videos: ${videoUrls.length}');
 
@@ -1989,16 +2016,16 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     // Response shape: { "acon": {...}, "content": { "error": false, ... } }
     final content =
-        (jsonData is Map && jsonData['content'] is Map)
-            ? jsonData['content']
-            : jsonData;
+    (jsonData is Map && jsonData['content'] is Map)
+        ? jsonData['content']
+        : jsonData;
     if (content['error'] == true || content['error'] == 1) {
       throw Exception(content['message'] ?? 'Audio/Video upload failed');
     }
@@ -2036,9 +2063,9 @@ class ApiService {
     final jsonStart = responseBody.indexOf('{');
     final jsonEnd = responseBody.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseBody.substring(jsonStart, jsonEnd)
-            : responseBody;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseBody.substring(jsonStart, jsonEnd)
+        : responseBody;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
@@ -2110,9 +2137,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     print('📥 Banner upload → Clean JSON: $cleanJson');
 
@@ -2153,10 +2180,10 @@ class ApiService {
   ///
   /// Throws on HTTP error or if the server returns error=true.
   Future<void> uploadPackageIcon(
-    String productId,
-    List<int> imageBytes,
-    String fileName,
-  ) async {
+      String productId,
+      List<int> imageBytes,
+      String fileName,
+      ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(packageIconUploadUrl),
@@ -2258,9 +2285,9 @@ class ApiService {
   // proxy serves the bytes with CORS headers so Image.network works on
   // Flutter web, where the direct static file URL is blocked.
   static String bannerImageProxyUrl(
-    String filename, {
-    String businessType = 'hyviun', // kept for compatibility — ignored
-  }) {
+      String filename, {
+        String businessType = 'hyviun', // kept for compatibility — ignored
+      }) {
     final clean = filename.split('/').last;
     final encoded = Uri.encodeComponent(clean);
     return 'https://ni.nativer.in/ac/gamma/crista/api/Product/'
@@ -2296,7 +2323,7 @@ class ApiService {
 
     final uri = Uri.parse(
       'https://ni.nativer.in/ac/gamma/crista/api/Product/GetBannerById.php'
-      '?id=$cleanId&type=$type&t=$cacheBust',
+          '?id=$cleanId&type=$type&t=$cacheBust',
     );
 
     print('🔍 getBannerById → GET $uri');
@@ -2305,12 +2332,12 @@ class ApiService {
       // Use the SAME http client with proper headers
       final response = await http
           .get(
-            uri,
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-            },
-          )
+        uri,
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+      )
           .timeout(const Duration(seconds: 10));
 
       print('📥 getBannerById → HTTP ${response.statusCode}');
@@ -2325,9 +2352,9 @@ class ApiService {
       final jsonStart = body.indexOf('{');
       final jsonEnd = body.lastIndexOf('}') + 1;
       final cleanJson =
-          (jsonStart >= 0 && jsonEnd > jsonStart)
-              ? body.substring(jsonStart, jsonEnd)
-              : body;
+      (jsonStart >= 0 && jsonEnd > jsonStart)
+          ? body.substring(jsonStart, jsonEnd)
+          : body;
 
       final data = jsonDecode(cleanJson) as Map<String, dynamic>;
 
@@ -2409,9 +2436,9 @@ class ApiService {
   /// Returns the actual [fileName] saved by PHP (may differ if a duplicate was
   /// renamed). Throws on any upload or parse error.
   Future<String> uploadPackingImage(
-    List<int> imageBytes,
-    String fileName,
-  ) async {
+      List<int> imageBytes,
+      String fileName,
+      ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(packingImageUploadUrl),
@@ -2440,9 +2467,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     print('📥 Packing upload → Clean JSON: $cleanJson');
 
@@ -2606,8 +2633,8 @@ class ApiService {
   /// get_product_category (products within a category) ->
   /// content.products: [{product_id, product_name, category_id, unit_id, unit}]
   Future<List<Map<String, dynamic>>> getProductsByCategory(
-    String categoryId,
-  ) async {
+      String categoryId,
+      ) async {
     final response = await callApi(
       requestTag: 'get_product_category',
       vcon: {'category_id': categoryId},
@@ -2795,9 +2822,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     final jsonData = jsonDecode(cleanJson) as Map<String, dynamic>;
     if (_isVelonError(jsonData)) {
@@ -2819,8 +2846,8 @@ class ApiService {
   /// required_qty, approved_qty, created_at, is_approved,
   /// purchase_completed, preorder_summary, preorders}]
   Future<Map<String, dynamic>> getPurchaseRequirements(
-    Map<String, dynamic> vcon,
-  ) async {
+      Map<String, dynamic> vcon,
+      ) async {
     final response = await callApi(
       requestTag: 'get_purchase_requirement',
       vcon: vcon,
@@ -2847,8 +2874,8 @@ class ApiService {
   /// requirement with a chosen supplier, quantity and rate. Pass vcon:
   /// pur_req_id, approved_qty, supplier_id, supplier_name, rate, price.
   Future<Map<String, dynamic>> approvePurchaseRequirement(
-    Map<String, dynamic> vcon,
-  ) async {
+      Map<String, dynamic> vcon,
+      ) async {
     final response = await callApi(
       requestTag: 'approve_purchase_requirement',
       vcon: vcon,
@@ -2863,8 +2890,8 @@ class ApiService {
   /// purchase_completed. Pass vcon: pur_req_id, assigned_purchase_person_id,
   /// assigned_purchased_person_name, updated_by_id, updated_by_name.
   Future<Map<String, dynamic>> editPurchasePerson(
-    Map<String, dynamic> vcon,
-  ) async {
+      Map<String, dynamic> vcon,
+      ) async {
     final response = await callApi(
       requestTag: 'edit_purchase_person',
       vcon: vcon,
@@ -2878,9 +2905,9 @@ class ApiService {
   /// *before* calling this, and that same name is what gets stored against
   /// the purchase entry — so the caller should pass that pre-built fileName.
   Future<String> uploadPurchaseImage(
-    List<int> imageBytes,
-    String fileName,
-  ) async {
+      List<int> imageBytes,
+      String fileName,
+      ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(purchaseImageUploadUrl),
@@ -2904,9 +2931,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
@@ -2926,9 +2953,9 @@ class ApiService {
   /// the purchase entry via updatePurchaseQc() — so the caller should pass
   /// that pre-built fileName.
   Future<String> uploadPurchaseQcImage(
-    List<int> imageBytes,
-    String fileName,
-  ) async {
+      List<int> imageBytes,
+      String fileName,
+      ) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse(purchaseQcImageUploadUrl),
@@ -2952,9 +2979,9 @@ class ApiService {
     final jsonStart = responseData.indexOf('{');
     final jsonEnd = responseData.lastIndexOf('}') + 1;
     final cleanJson =
-        (jsonStart >= 0 && jsonEnd > jsonStart)
-            ? responseData.substring(jsonStart, jsonEnd)
-            : responseData;
+    (jsonStart >= 0 && jsonEnd > jsonStart)
+        ? responseData.substring(jsonStart, jsonEnd)
+        : responseData;
 
     final jsonData = jsonDecode(cleanJson);
     if (jsonData['error'] == true) {
